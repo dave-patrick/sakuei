@@ -1,0 +1,367 @@
+namespace sakuei.stock
+
+pub struct StockImportOutcome {
+    pub media_path: str
+    pub media_url: str
+    pub media_kind: str
+    pub provider_used: str
+    pub detail: str
+}
+
+/// Effect service for searching and importing archival & stock media (NASA, Wikimedia Commons, Pexels).
+pub service StockProvider {
+    fn list_providers() -> Vec<sakuei.model.StockProviderInfo>
+    fn search(req: sakuei.model.StockSearchReq) -> Vec<sakuei.model.StockItem> fails { sakuei.model.SakueiError }
+    fn import_item(
+        project_id: i64,
+        shot_id: i64,
+        req: sakuei.model.ImportStockReq,
+        data_dir: str,
+    ) -> StockImportOutcome fails { sakuei.model.SakueiError }
+}
+
+priv fn env_configured(name: str) -> bool needs { std.sys.Env } {
+    match std.sys.Env.var(name) {
+        .Some(v) => !v.trim().is_empty()
+        .None => false
+    }
+}
+
+/// Validates that an outbound download URL uses http(s) and contains no whitespace or control bytes.
+pub fn is_safe_http_url(url: str) -> bool {
+    let s = url.trim()
+    if !s.starts_with("https://") && !s.starts_with("http://") {
+        return false
+    }
+    let len = s.len()
+    for i in 0..len {
+        let b = s.byte(i)
+        if b <= 32u8 || b == 127u8 || b == '"' || b == '\'' || b == '`' {
+            return false
+        }
+    }
+    true
+}
+
+/// Percent-encodes a query string for URL query parameters.
+pub fn url_encode_query(raw: str) -> str {
+    let s = raw.trim()
+    let out = ""
+    let hex = "0123456789ABCDEF"
+    let len = s.len()
+    for i in 0..len {
+        let b = s.byte(i)
+        let unreserved = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '.'
+        if unreserved {
+            out.push(s[i..(i + 1)])
+        } else if b == ' ' {
+            out.push("%20")
+        } else {
+            let hi = (b.to_u64() / 16u64) % 16u64
+            let lo = b.to_u64() % 16u64
+            out.push("%")
+            out.push(hex[hi..(hi + 1)])
+            out.push(hex[lo..(lo + 1)])
+        }
+    }
+    move out
+}
+
+/// Infers a safe file extension from a URL or media kind.
+pub fn infer_extension(url: str, media_kind: str) -> str {
+    let lower = std.text.ascii_lower_str(url)
+    if lower.contains(".mp4") {
+        "mp4"
+    } else if lower.contains(".webm") {
+        "webm"
+    } else if lower.contains(".png") {
+        "png"
+    } else if lower.contains(".webp") {
+        "webp"
+    } else if lower.contains(".jpg") || lower.contains(".jpeg") {
+        "jpg"
+    } else if media_kind == "video" {
+        "mp4"
+    } else {
+        "jpg"
+    }
+}
+
+priv fn run_curl_jq_items(
+    url: str,
+    auth_header: str,
+    jq_filter: str,
+    provider_label: str,
+) -> Vec<sakuei.model.StockItem> needs { std.sys.Process } fails { sakuei.model.SakueiError } {
+    let script = if auth_header.is_empty() {
+        "curl -fsSL --max-time 15 -A 'SakueiStudio/0.2 (https://github.com/dave-patrick/sakuei)' \"$1\" | jq -c \"$2\""
+    } else {
+        "curl -fsSL --max-time 15 -A 'SakueiStudio/0.2 (https://github.com/dave-patrick/sakuei)' -H \"$3\" \"$1\" | jq -c \"$2\""
+    }
+    let cmd = std.sys.command("sh")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, script)
+    std.sys.arg(mut cmd, "_")
+    std.sys.arg(mut cmd, url.clone())
+    std.sys.arg(mut cmd, jq_filter.clone())
+    if !auth_header.is_empty() {
+        std.sys.arg(mut cmd, auth_header.clone())
+    }
+
+    let res = std.sys.Process.run_status(cmd) catch {
+        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to query $provider_label stock API" }
+    }
+    let ok = match res.status {
+        .Code { code } => code == 0u8
+        _ => false
+    }
+    if !ok {
+        fail sakuei.model.SakueiError.ProviderFailed { message: "$provider_label search failed: ${res.stderr}" }
+    }
+    let json_text = res.stdout.trim()
+    if json_text.is_empty() {
+        return []
+    }
+    std.json.decode<Vec<sakuei.model.StockItem>>(json_text) catch {
+        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Could not parse $provider_label search results" }
+    }
+}
+
+priv fn search_nasa(query: str, limit: i64) -> Vec<sakuei.model.StockItem> needs { std.sys.Process } fails { sakuei.model.SakueiError } {
+    let encoded = url_encode_query(query)
+    let url = "https://images-api.nasa.gov/search?q=${encoded}&media_type=image&page_size=${limit}"
+    let jq = r##"[.collection.items[]? | select((.links | length) > 0) | {
+        id: (.data[0].nasa_id // "nasa"),
+        provider: "nasa",
+        title: ((.data[0].title // "NASA Archival Image") | tostring),
+        media_kind: "image",
+        thumb_url: (.links[0].href // ""),
+        download_url: (.links[0].href // ""),
+        attribution: ((.data[0].center // "NASA") + " / NASA Image Library"),
+        license: "Public Domain (NASA)"
+    }]"##
+    run_curl_jq_items(url, "", jq, "NASA")?
+}
+
+priv fn search_wikimedia(query: str, limit: i64) -> Vec<sakuei.model.StockItem> needs { std.sys.Process } fails { sakuei.model.SakueiError } {
+    let encoded = url_encode_query(query)
+    let url = "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encoded}&gsrlimit=${limit}&prop=imageinfo&iiprop=url%7Cextmetadata%7Cmime&iiurlwidth=640&format=json"
+    let jq = r##"[(.query.pages // {}) | to_entries[] | .value | select(.imageinfo != null and (.imageinfo | length) > 0) | select((.imageinfo[0].mime // "") | startswith("image/")) | {
+        id: (.pageid | tostring),
+        provider: "wikimedia",
+        title: ((.title // "Wikimedia File") | sub("^File:"; "") | sub("\\.[^.]+$"; "")),
+        media_kind: "image",
+        thumb_url: (.imageinfo[0].thumburl // .imageinfo[0].url // ""),
+        download_url: (.imageinfo[0].thumburl // .imageinfo[0].url // ""),
+        attribution: ((.imageinfo[0].extmetadata.Artist.value // "Wikimedia Commons") | gsub("<[^>]*>"; "") | .[0:80]),
+        license: (.imageinfo[0].extmetadata.LicenseShortName.value // "Wikimedia Commons")
+    }]"##
+    run_curl_jq_items(url, "", jq, "Wikimedia Commons")?
+}
+
+priv fn search_pexels(
+    query: str,
+    media_type: str,
+    limit: i64,
+    api_key: str,
+) -> Vec<sakuei.model.StockItem> needs { std.sys.Process } fails { sakuei.model.SakueiError } {
+    let encoded = url_encode_query(query)
+    if media_type == "video" {
+        let url = "https://api.pexels.com/videos/search?query=${encoded}&per_page=${limit}"
+        let jq = r##"[.videos[]? | {
+            id: (.id | tostring),
+            provider: "pexels",
+            title: ("Pexels Video #" + (.id | tostring) + " by " + (.user.name // "Creator")),
+            media_kind: "video",
+            thumb_url: (.image // ""),
+            download_url: ((.video_files | map(select(.file_type == "video/mp4")) | sort_by(.width) | reverse | .[0].link) // ""),
+            attribution: ("Photo/Video by " + (.user.name // "Pexels")),
+            license: "Pexels License"
+        } | select(.download_url != "")]"##
+        return run_curl_jq_items(url, "Authorization: $api_key", jq, "Pexels Video")?
+    }
+    let url = "https://api.pexels.com/v1/search?query=${encoded}&per_page=${limit}"
+    let jq = r##"[.photos[]? | {
+        id: (.id | tostring),
+        provider: "pexels",
+        title: (if (.alt // "") != "" then .alt else ("Pexels Photo #" + (.id | tostring)) end),
+        media_kind: "image",
+        thumb_url: (.src.medium // .src.large // ""),
+        download_url: (.src.large2x // .src.large // .src.original // ""),
+        attribution: ("Photo by " + (.photographer // "Pexels")),
+        license: "Pexels License"
+    } | select(.download_url != "")]"##
+    run_curl_jq_items(url, "Authorization: $api_key", jq, "Pexels")?
+}
+
+pub layer StockProvider.Live: StockProvider needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    fn list_providers() -> Vec<sakuei.model.StockProviderInfo> {
+        [
+            sakuei.model.StockProviderInfo {
+                id: "nasa"
+                name: "NASA Image & Video Library"
+                configured: true
+                env_var: ""
+                license: "Public Domain"
+                notes: "Free space, Earth, engineering, and science archival imagery — no API key required."
+            },
+            sakuei.model.StockProviderInfo {
+                id: "wikimedia"
+                name: "Wikimedia Commons"
+                configured: true
+                env_var: ""
+                license: "CC / Public Domain"
+                notes: "Millions of free encyclopedic, historical, and architectural photos — no API key required."
+            },
+            sakuei.model.StockProviderInfo {
+                id: "pexels"
+                name: "Pexels Stock Photos & Video"
+                configured: env_configured("PEXELS_API_KEY")
+                env_var: "PEXELS_API_KEY"
+                license: "Pexels Free License"
+                notes: "High-resolution stock photography and MP4 clips when PEXELS_API_KEY is set."
+            },
+        ]
+    }
+
+    fn search(req: sakuei.model.StockSearchReq) -> Vec<sakuei.model.StockItem> fails { sakuei.model.SakueiError } {
+        let q = req.query.trim()
+        if q.is_empty() {
+            fail sakuei.model.SakueiError.InvalidInput { message: "Search query cannot be empty" }
+        }
+        let lim = if req.limit < 1 {
+            12
+        } else if req.limit > 24 {
+            24
+        } else {
+            req.limit
+        }
+        let prov = if req.provider.trim().is_empty() { "nasa" } else { req.provider.trim() }
+
+        if prov == "nasa" {
+            return search_nasa(q, lim)?
+        }
+        if prov == "wikimedia" {
+            return search_wikimedia(q, lim)?
+        }
+        if prov == "pexels" {
+            let .Some(key) = std.sys.Env.var("PEXELS_API_KEY") else {
+                fail sakuei.model.SakueiError.ProviderFailed {
+                    message: "PEXELS_API_KEY is not set. Export PEXELS_API_KEY or search NASA / Wikimedia Commons for free."
+                }
+            }
+            if key.trim().is_empty() {
+                fail sakuei.model.SakueiError.ProviderFailed { message: "PEXELS_API_KEY is empty." }
+            }
+            return search_pexels(q, req.media_type, lim, key.trim())?
+        }
+
+        fail sakuei.model.SakueiError.InvalidInput { message: "Unknown stock provider '$prov'" }
+    }
+
+    fn import_item(
+        project_id: i64,
+        shot_id: i64,
+        req: sakuei.model.ImportStockReq,
+        data_dir: str,
+    ) -> StockImportOutcome fails { sakuei.model.SakueiError } {
+        let dl_url = req.download_url.trim()
+        if !is_safe_http_url(dl_url) {
+            fail sakuei.model.SakueiError.InvalidInput { message: "Invalid stock download URL" }
+        }
+        let assets_dir = std.path.join(std.path.join(std.path.join(data_dir, "projects"), "$project_id"), "assets")
+        std.sys.Fs.make_dir_all(assets_dir) catch {
+            _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to create assets directory" }
+        }
+        let ext = infer_extension(dl_url, req.media_kind)
+        let stamp = std.time.wall_ns() / 1_000_000
+        let fname = "stock_${shot_id}_${stamp}.${ext}"
+        let out_path = std.path.join(assets_dir, fname)
+        let media_url = "/media/projects/${project_id}/assets/${fname}"
+
+        let cmd = std.sys.command("curl")
+        std.sys.arg(mut cmd, "-fsSL")
+        std.sys.arg(mut cmd, "--max-time")
+        std.sys.arg(mut cmd, "30")
+        std.sys.arg(mut cmd, "--max-filesize")
+        std.sys.arg(mut cmd, "52428800")
+        std.sys.arg(mut cmd, "-A")
+        std.sys.arg(mut cmd, "SakueiStudio/0.2 (https://github.com/dave-patrick/sakuei)")
+        std.sys.arg(mut cmd, "-o")
+        std.sys.arg(mut cmd, out_path.clone())
+        std.sys.arg(mut cmd, dl_url)
+
+        let res = std.sys.Process.run_status(cmd) catch {
+            _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to download stock media via curl" }
+        }
+        let ok = match res.status {
+            .Code { code } => code == 0u8
+            _ => false
+        }
+        if !ok || !(std.sys.Fs.exists(out_path) ?? false) {
+            fail sakuei.model.SakueiError.ProviderFailed { message: "Stock media download failed: ${res.stderr}" }
+        }
+
+        let kind = if ext == "mp4" || ext == "webm" { "video" } else { "image" }
+        let prov = if req.provider.trim().is_empty() { "stock" } else { "stock:${req.provider.trim()}" }
+        StockImportOutcome {
+            media_path: move out_path
+            media_url: move media_url
+            media_kind: kind
+            provider_used: prov
+            detail: "Imported '${req.title}' (${req.attribution})"
+        }
+    }
+}
+
+pub layer StockProvider.Mock: StockProvider {
+    fn list_providers() -> Vec<sakuei.model.StockProviderInfo> {
+        [
+            sakuei.model.StockProviderInfo {
+                id: "nasa"
+                name: "Mock NASA Library"
+                configured: true
+                env_var: ""
+                license: "Public Domain"
+                notes: "Deterministic mock stock provider for tests."
+            },
+        ]
+    }
+
+    fn search(req: sakuei.model.StockSearchReq) -> Vec<sakuei.model.StockItem> fails { sakuei.model.SakueiError } {
+        if req.query.trim().is_empty() {
+            fail sakuei.model.SakueiError.InvalidInput { message: "Search query cannot be empty" }
+        }
+        [
+            sakuei.model.StockItem {
+                id: "PIA12345"
+                provider: req.provider.clone()
+                title: "Mock result for ${req.query}"
+                media_kind: "image"
+                thumb_url: "https://images-assets.nasa.gov/image/PIA12345/PIA12345~thumb.jpg"
+                download_url: "https://images-assets.nasa.gov/image/PIA12345/PIA12345~orig.jpg"
+                attribution: "NASA / JPL"
+                license: "Public Domain"
+            },
+        ]
+    }
+
+    fn import_item(
+        project_id: i64,
+        shot_id: i64,
+        req: sakuei.model.ImportStockReq,
+        data_dir: str,
+    ) -> StockImportOutcome fails { sakuei.model.SakueiError } {
+        if !is_safe_http_url(req.download_url) {
+            fail sakuei.model.SakueiError.InvalidInput { message: "Invalid stock download URL" }
+        }
+        let fname = "mock_stock_${shot_id}.jpg"
+        StockImportOutcome {
+            media_path: "$data_dir/projects/$project_id/assets/$fname"
+            media_url: "/media/projects/$project_id/assets/$fname"
+            media_kind: "image"
+            provider_used: "stock:${req.provider}"
+            detail: "Mock stock import '${req.title}'"
+        }
+    }
+}

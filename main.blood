@@ -1,0 +1,753 @@
+namespace sakuei
+
+priv fn out_line(s: str) needs { std.sys.Stdio } {
+    match (try std.sys.Stdio.write_out("$s\n")) {
+        .Ok(_) => ()
+        .Err(_) => ()
+    }
+}
+
+priv fn flag_value(args: Vec<str>, name: str, fallback: str) -> str {
+    let len = args.len()
+    for i in 0..len {
+        if args[i] == name && (i + 1u64) < len {
+            return args[i + 1u64].clone()
+        }
+    }
+    fallback.clone()
+}
+
+priv fn has_flag(args: Vec<str>, name: str) -> bool {
+    for a in args {
+        if a == name { return true }
+    }
+    false
+}
+
+priv fn print_help() needs { std.sys.Stdio } {
+    let help = r##"Sakuei (作映) — Self-Contained Native Video Studio & MCP Server in Blood
+Atomic 22 Industries
+
+USAGE:
+  sakuei serve [--port 7842] [--host 127.0.0.1|0.0.0.0] [--data ./sakuei-data]
+      Start Sakuei Studio (Desktop / Android PWA / Web) + REST API + HTTP /mcp endpoint.
+
+  sakuei mcp [--policy auto|gated|readonly] [--no-cloud] [--no-destructive] [--data ./sakuei-data]
+      Run the configurable Model Context Protocol (MCP) JSON-RPC 2.0 server over stdio.
+
+  sakuei new "<title>" [--brief "<text>"] [--pipeline explainer] [--data ./sakuei-data]
+      Create a project with a Quantos Brand Kit, YAML approval gates, and drafted shots.
+
+  sakuei script <project_id> <script.yaml|script.md> [--auto-voice] [--provider espeak-ng] [--voice en-us]
+      Apply a YAML or Markdown screenplay script (with voiceover, captions, overlays) to a project.
+
+  sakuei list [--data ./sakuei-data]
+      List all projects stored in embedded SQLite.
+
+  sakuei pipelines [--data ./sakuei-data]
+      List available built-in and custom YAML pipelines.
+
+  sakuei approve <project_id> <stage_key> [--notes "<text>"] [--data ./sakuei-data]
+      Approve a pipeline stage gate from the CLI.
+
+  sakuei voice <project_id> [--provider espeak-ng|piper|openai|gemini] [--voice en-us] [--data ./sakuei-data]
+      Synthesize voiceover narration for every shot in a project and auto-fit timing.
+
+  sakuei render <project_id> [--strict] [--no-captions] [--data ./sakuei-data]
+      Render a branded, voiced H.264/AAC MP4 master + SRT via FFmpeg.
+
+  sakuei demo [--data ./sakuei-data]
+      Create a branded showcase project, synthesize voiceovers, approve all gates, and render a voiced MP4.
+"##
+    out_line(help)
+}
+
+priv fn ensure_db_path(data_dir: str) -> str needs { std.sys.Fs } fails { sakuei.model.SakueiError } {
+    std.sys.Fs.make_dir_all(data_dir) catch {
+        _ => fail sakuei.model.SakueiError.StorageFailed { message: "Could not create data directory '$data_dir'" }
+    }
+    std.path.join(data_dir, "sakuei.sqlite")
+}
+
+priv fn cmd_serve(args: Vec<str>, data_dir: str) -> u8 needs { std.sys.Host } {
+    let port_str = flag_value(args, "--port", "7842")
+    let port_u64 = std.num.parse_u64(port_str) ?? 7842u64
+    let port: u16 = if port_u64 > 0u64 && port_u64 <= 65535u64 { port_u64.to_u16() } else { 7842u16 }
+    let host = flag_value(args, "--host", "127.0.0.1")
+    let bind_addr: u32 = if host == "0.0.0.0" { http.ANY_ADDR } else { http.LOOPBACK }
+
+    let db_path = ensure_db_path(data_dir) catch {
+        e => {
+            std.sys.Stdio.eprintln("error: ${sakuei.model.describe_error(e)}")
+            return 1u8
+        }
+    }
+
+    let opts = sql.sqlite.OpenOptions {}
+    let run_res = try {
+        provide {
+            sql.sqlite.Open(db_path, opts),
+            sakuei.providers.MediaProvider.Live,
+            sakuei.tts.VoiceProvider.Live,
+            sakuei.stock.StockProvider.Live,
+        } {
+            sakuei.store.init_schema() catch {
+                e => {
+                    std.sys.Stdio.eprintln("db init error: ${sakuei.model.describe_error(e)}")
+                    return 1u8
+                }
+            }
+            let existing = match (try sakuei.store.list_projects()) {
+                .Ok(v) => move v
+                .Err(e) => {
+                    std.sys.Stdio.eprintln("warn: could not list projects: ${sakuei.model.describe_error(e)}")
+                    []
+                }
+            }
+            if existing.is_empty() {
+                if (try sakuei.pipelines.find_pipeline(data_dir, "explainer")) is .Ok(pl) {
+                    let welcome_req = sakuei.model.CreateProjectReq {
+                        title: "Welcome to Sakuei Studio"
+                        brief: "Craft branded films from scripts and voiceovers with YAML pipelines and MCP agentic control. Add custom fonts, logos, wordmarks, screenshots, and NASA or Wikimedia archival media. Export voiced H.264 MP4s locally across Windows, Android, and Web."
+                        pipeline_id: "explainer"
+                        auto_plan: true
+                    }
+                    let drafts = sakuei.pipelines.draft_shots_from_brief(welcome_req.title, welcome_req.brief, pl)
+                    match (try sakuei.store.create_project(welcome_req, pl, drafts)) {
+                        .Ok(_) => ()
+                        .Err(e) => std.sys.Stdio.eprintln("warn: seed project skipped: ${sakuei.model.describe_error(e)}")
+                    }
+                }
+            }
+
+            out_line("Sakuei Studio (作映) listening on http://${host}:${port}")
+            out_line("MCP HTTP endpoint: http://${host}:${port}/mcp")
+            out_line("Data directory: ${data_dir} (SQLite: ${db_path})")
+            provide { sakuei.server.SakueiApp(data_dir) } {
+                let serve_opts = http.ServeOptions { addr: bind_addr }
+                http.serve_with(port, serve_opts, { _ => .Continue }) catch {
+                    _ => {
+                        std.sys.Stdio.eprintln("http server error on port $port")
+                        return 1u8
+                    }
+                }
+            }
+        }
+    }
+    match run_res {
+        .Ok(_) => 0u8
+        .Err(_) => {
+            std.sys.Stdio.eprintln("error: failed to open SQLite database at $db_path")
+            1u8
+        }
+    }
+}
+
+priv fn cmd_mcp(args: Vec<str>, data_dir: str) -> u8 needs { std.sys.Host } {
+    let db_path = ensure_db_path(data_dir) catch {
+        e => {
+            std.sys.Stdio.eprintln("error: ${sakuei.model.describe_error(e)}")
+            return 1u8
+        }
+    }
+    let policy_flag = flag_value(args, "--policy", "")
+    let no_cloud = has_flag(args, "--no-cloud")
+    let no_destr = has_flag(args, "--no-destructive")
+
+    let opts = sql.sqlite.OpenOptions {}
+    match (try {
+        provide {
+            sql.sqlite.Open(db_path, opts),
+            sakuei.providers.MediaProvider.Live,
+            sakuei.tts.VoiceProvider.Live,
+            sakuei.stock.StockProvider.Live,
+        } {
+            sakuei.store.init_schema() catch {
+                e => {
+                    std.sys.Stdio.eprintln("db init error: ${sakuei.model.describe_error(e)}")
+                    return 1u8
+                }
+            }
+            if !policy_flag.is_empty() || no_cloud || no_destr {
+                let cur = sakuei.store.get_mcp_config() catch {
+                    e => {
+                        std.sys.Stdio.eprintln("mcp config error: ${sakuei.model.describe_error(e)}")
+                        return 1u8
+                    }
+                }
+                let next_policy = if !policy_flag.is_empty() { policy_flag.clone() } else { cur.policy_mode }
+                let next_cloud = if no_cloud { false } else { cur.allow_cloud_providers != 0 }
+                let next_destr = if no_destr { false } else { cur.allow_destructive != 0 }
+                let _ = sakuei.store.update_mcp_config(sakuei.model.UpdateMcpConfigReq {
+                    policy_mode: next_policy
+                    allow_cloud_providers: next_cloud
+                    allow_destructive: next_destr
+                    default_tts_provider: cur.default_tts_provider
+                    default_tts_voice: cur.default_tts_voice
+                    default_media_provider: cur.default_media_provider
+                    default_stock_provider: cur.default_stock_provider
+                }) catch {
+                    e => {
+                        std.sys.Stdio.eprintln("mcp policy update error: ${sakuei.model.describe_error(e)}")
+                        return 1u8
+                    }
+                }
+            }
+            std.sys.Stdio.eprintln("sakuei mcp stdio server ready (data=${data_dir})")
+            let reader = std.io.StdinLineReader.new(std.io.Options { max_line_bytes: 16_777_216u64 })
+            loop {
+                let next_opt: Option<Option<str>> = try reader.next_line()
+                match next_opt {
+                    .Some(.Some(line)) => {
+                        if sakuei.mcp.handle_jsonrpc_message(line, data_dir) is .Some(reply) {
+                            out_line(reply)
+                        }
+                    }
+                    _ => break
+                }
+            }
+        }
+    }) {
+        .Ok(_) => 0u8
+        .Err(_) => {
+            std.sys.Stdio.eprintln("error: failed to start MCP stdio server")
+            1u8
+        }
+    }
+}
+
+priv fn cmd_script(args: Vec<str>, data_dir: str) -> u8 needs { std.sys.Host } {
+    if args.len() < 3u64 {
+        std.sys.Stdio.eprintln("usage: sakuei script <project_id> <script.yaml|script.md> [--auto-voice] [--provider espeak-ng] [--voice en-us]")
+        return 1u8
+    }
+    let id = std.num.parse_i64(args[1]) catch {
+        _ => {
+            std.sys.Stdio.eprintln("invalid project id '${args[1]}'")
+            return 1u8
+        }
+    }
+    let script_file = args[2].clone()
+    let maybe_text: Option<str> = try std.sys.Fs.read_text(script_file)
+    let .Some(script_text) = maybe_text else {
+        std.sys.Stdio.eprintln("error: could not read script file '$script_file'")
+        return 1u8
+    }
+    let scenes = sakuei.scripts.parse_script_text(script_text) catch {
+        e => {
+            std.sys.Stdio.eprintln("script parse error: ${sakuei.model.describe_error(e)}")
+            return 1u8
+        }
+    }
+    let auto_voice = has_flag(args, "--auto-voice")
+    let provider = flag_value(args, "--provider", "espeak-ng")
+    let voice = flag_value(args, "--voice", "")
+    let db_path = ensure_db_path(data_dir) catch {
+        e => {
+            std.sys.Stdio.eprintln("error: ${sakuei.model.describe_error(e)}")
+            return 1u8
+        }
+    }
+    let opts = sql.sqlite.OpenOptions {}
+    match (try {
+        provide { sql.sqlite.Open(db_path, opts), sakuei.tts.VoiceProvider.Live } {
+            sakuei.store.init_schema() catch {
+                e => {
+                    std.sys.Stdio.eprintln("db error: ${sakuei.model.describe_error(e)}")
+                    return 1u8
+                }
+            }
+            let shots = sakuei.store.apply_script_scenes(id, scenes, true) catch {
+                e => {
+                    std.sys.Stdio.eprintln("error: ${sakuei.model.describe_error(e)}")
+                    return 1u8
+                }
+            }
+            if auto_voice {
+                for sh in shots {
+                    let vo = sakuei.tts.VoiceProvider.synthesize_shot_voiceover(id, sh, data_dir, provider, voice) catch {
+                        e => {
+                            std.sys.Stdio.eprintln("tts error: ${sakuei.model.describe_error(e)}")
+                            return 1u8
+                        }
+                    }
+                    let _ = sakuei.store.update_shot_voiceover(id, sh.id, vo.voiceover_path, vo.voiceover_url, vo.provider_used, vo.voice_used, vo.duration_ms, vo.cost_cents) catch {
+                        e => {
+                            std.sys.Stdio.eprintln("db error: ${sakuei.model.describe_error(e)}")
+                            return 1u8
+                        }
+                    }
+                }
+            }
+            out_line("Applied script (${shots.len()} scenes) to project #${id}")
+        }
+    }) {
+        .Ok(_) => 0u8
+        .Err(_) => {
+            std.sys.Stdio.eprintln("error: failed to open SQLite database")
+            1u8
+        }
+    }
+}
+
+priv fn cmd_pipelines(data_dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let list = sakuei.pipelines.load_pipelines(data_dir)
+    out_line("Available YAML Pipelines (${list.len()}):")
+    for p in list {
+        out_line("  - ${p.id}: ${p.name} (${p.default_width}x${p.default_height} @ ${p.default_fps}fps, ${p.stages.len()} stages)")
+        out_line("    ${p.description}")
+    }
+    0u8
+}
+
+priv fn cmd_list(data_dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let db_path = ensure_db_path(data_dir) catch {
+        e => {
+            std.sys.Stdio.eprintln("error: ${sakuei.model.describe_error(e)}")
+            return 1u8
+        }
+    }
+    let opts = sql.sqlite.OpenOptions {}
+    match (try {
+        provide { sql.sqlite.Open(db_path, opts) } {
+            sakuei.store.init_schema() catch {
+                e => {
+                    std.sys.Stdio.eprintln("db error: ${sakuei.model.describe_error(e)}")
+                    return 1u8
+                }
+            }
+            let list = sakuei.store.list_projects() catch {
+                e => {
+                    std.sys.Stdio.eprintln("db error: ${sakuei.model.describe_error(e)}")
+                    return 1u8
+                }
+            }
+            if list.is_empty() {
+                out_line("No projects yet. Run `sakuei new \"My Film\" --brief \"...\"` or `sakuei demo`.")
+                return 0u8
+            }
+            for p in list {
+                out_line("#${p.id} [${p.status}] ${p.title} (${p.pipeline_id}, ${p.width}x${p.height}@${p.fps}fps)")
+            }
+        }
+    }) {
+        .Ok(_) => 0u8
+        .Err(_) => {
+            std.sys.Stdio.eprintln("error: failed to open SQLite database at $db_path")
+            1u8
+        }
+    }
+}
+
+priv fn cmd_new(args: Vec<str>, data_dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    if args.len() < 2u64 {
+        std.sys.Stdio.eprintln("usage: sakuei new \"<title>\" [--brief \"<text>\"] [--pipeline explainer]")
+        return 1u8
+    }
+    let title = args[1].clone()
+    let brief = flag_value(args, "--brief", "")
+    let pipeline_id = flag_value(args, "--pipeline", "explainer")
+    let db_path = ensure_db_path(data_dir) catch {
+        e => {
+            std.sys.Stdio.eprintln("error: ${sakuei.model.describe_error(e)}")
+            return 1u8
+        }
+    }
+    let pipeline = sakuei.pipelines.find_pipeline(data_dir, pipeline_id) catch {
+        e => {
+            std.sys.Stdio.eprintln("error: ${sakuei.model.describe_error(e)}")
+            return 1u8
+        }
+    }
+    let req = sakuei.model.CreateProjectReq {
+        title: title
+        brief: brief
+        pipeline_id: pipeline_id
+        auto_plan: true
+    }
+    let drafts = sakuei.pipelines.draft_shots_from_brief(req.title, req.brief, pipeline)
+    let opts = sql.sqlite.OpenOptions {}
+    match (try {
+        provide { sql.sqlite.Open(db_path, opts) } {
+            sakuei.store.init_schema() catch {
+                e => {
+                    std.sys.Stdio.eprintln("db error: ${sakuei.model.describe_error(e)}")
+                    return 1u8
+                }
+            }
+            let bundle = sakuei.store.create_project(req, pipeline, drafts) catch {
+                e => {
+                    std.sys.Stdio.eprintln("error: ${sakuei.model.describe_error(e)}")
+                    return 1u8
+                }
+            }
+            out_line("Created project #${bundle.project.id}: ${bundle.project.title}")
+            out_line("  Pipeline: ${bundle.project.pipeline_id} (${bundle.stages.len()} stages, ${bundle.shots.len()} shots, ${bundle.total_duration_ms}ms)")
+        }
+    }) {
+        .Ok(_) => 0u8
+        .Err(_) => {
+            std.sys.Stdio.eprintln("error: failed to open SQLite database")
+            1u8
+        }
+    }
+}
+
+priv fn cmd_approve(args: Vec<str>, data_dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    if args.len() < 3u64 {
+        std.sys.Stdio.eprintln("usage: sakuei approve <project_id> <stage_key> [--notes \"...\"]")
+        return 1u8
+    }
+    let id = std.num.parse_i64(args[1]) catch {
+        _ => {
+            std.sys.Stdio.eprintln("invalid project id '${args[1]}'")
+            return 1u8
+        }
+    }
+    let stage = args[2].clone()
+    let notes = flag_value(args, "--notes", "Approved via CLI")
+    let db_path = ensure_db_path(data_dir) catch {
+        e => {
+            std.sys.Stdio.eprintln("error: ${sakuei.model.describe_error(e)}")
+            return 1u8
+        }
+    }
+    let opts = sql.sqlite.OpenOptions {}
+    match (try {
+        provide { sql.sqlite.Open(db_path, opts) } {
+            sakuei.store.init_schema() catch {
+                e => {
+                    std.sys.Stdio.eprintln("db error: ${sakuei.model.describe_error(e)}")
+                    return 1u8
+                }
+            }
+            let gate = sakuei.store.set_gate_decision(id, stage, "approved", notes) catch {
+                e => {
+                    std.sys.Stdio.eprintln("error: ${sakuei.model.describe_error(e)}")
+                    return 1u8
+                }
+            }
+            out_line("Approved stage '${gate.stage_key}' (${gate.title}) on project #${id}")
+        }
+    }) {
+        .Ok(_) => 0u8
+        .Err(_) => {
+            std.sys.Stdio.eprintln("error: failed to open SQLite database")
+            1u8
+        }
+    }
+}
+
+priv fn cmd_voice(args: Vec<str>, data_dir: str) -> u8 needs { std.sys.Host } {
+    if args.len() < 2u64 {
+        std.sys.Stdio.eprintln("usage: sakuei voice <project_id> [--provider espeak-ng] [--voice en-us]")
+        return 1u8
+    }
+    let id = std.num.parse_i64(args[1]) catch {
+        _ => {
+            std.sys.Stdio.eprintln("invalid project id '${args[1]}'")
+            return 1u8
+        }
+    }
+    let provider = flag_value(args, "--provider", "espeak-ng")
+    let voice = flag_value(args, "--voice", "")
+    let db_path = ensure_db_path(data_dir) catch {
+        e => {
+            std.sys.Stdio.eprintln("error: ${sakuei.model.describe_error(e)}")
+            return 1u8
+        }
+    }
+    let opts = sql.sqlite.OpenOptions {}
+    match (try {
+        provide { sql.sqlite.Open(db_path, opts), sakuei.tts.VoiceProvider.Live } {
+            sakuei.store.init_schema() catch {
+                e => {
+                    std.sys.Stdio.eprintln("db error: ${sakuei.model.describe_error(e)}")
+                    return 1u8
+                }
+            }
+            let shots = sakuei.store.list_shots(id) catch {
+                e => {
+                    std.sys.Stdio.eprintln("error: ${sakuei.model.describe_error(e)}")
+                    return 1u8
+                }
+            }
+            for sh in shots {
+                let vo = sakuei.tts.VoiceProvider.synthesize_shot_voiceover(id, sh, data_dir, provider, voice) catch {
+                    e => {
+                        std.sys.Stdio.eprintln("tts error on shot #${sh.id}: ${sakuei.model.describe_error(e)}")
+                        return 1u8
+                    }
+                }
+                let _ = sakuei.store.update_shot_voiceover(
+                    id,
+                    sh.id,
+                    vo.voiceover_path,
+                    vo.voiceover_url,
+                    vo.provider_used,
+                    vo.voice_used,
+                    vo.duration_ms,
+                    vo.cost_cents,
+                ) catch {
+                    e => {
+                        std.sys.Stdio.eprintln("db error: ${sakuei.model.describe_error(e)}")
+                        return 1u8
+                    }
+                }
+                match (try sakuei.store.add_cost(id, vo.provider_used, "generate_tts", "1 voiceover", vo.cost_cents, vo.detail)) {
+                    .Ok(_) => ()
+                    .Err(_) => ()
+                }
+                out_line("  shot #${sh.id} '${sh.title}' -> ${vo.voiceover_path} (${vo.duration_ms}ms)")
+            }
+        }
+    }) {
+        .Ok(_) => 0u8
+        .Err(_) => {
+            std.sys.Stdio.eprintln("error: failed to open SQLite database")
+            1u8
+        }
+    }
+}
+
+priv fn cmd_render(args: Vec<str>, data_dir: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    if args.len() < 2u64 {
+        std.sys.Stdio.eprintln("usage: sakuei render <project_id> [--strict] [--no-captions]")
+        return 1u8
+    }
+    let id = std.num.parse_i64(args[1]) catch {
+        _ => {
+            std.sys.Stdio.eprintln("invalid project id '${args[1]}'")
+            return 1u8
+        }
+    }
+    let strict = has_flag(args, "--strict")
+    let burn_captions = !has_flag(args, "--no-captions")
+    let db_path = ensure_db_path(data_dir) catch {
+        e => {
+            std.sys.Stdio.eprintln("error: ${sakuei.model.describe_error(e)}")
+            return 1u8
+        }
+    }
+    let opts = sql.sqlite.OpenOptions {}
+    match (try {
+        provide { sql.sqlite.Open(db_path, opts) } {
+            sakuei.store.init_schema() catch {
+                e => {
+                    std.sys.Stdio.eprintln("db error: ${sakuei.model.describe_error(e)}")
+                    return 1u8
+                }
+            }
+            let bundle = sakuei.store.get_project_bundle(id) catch {
+                e => {
+                    std.sys.Stdio.eprintln("error: ${sakuei.model.describe_error(e)}")
+                    return 1u8
+                }
+            }
+            if strict && !bundle.all_gates_approved {
+                std.sys.Stdio.eprintln("error: required approval gates are not all approved (omit --strict for draft render)")
+                return 1u8
+            }
+            let outcome = sakuei.renderer.render_project(bundle.project, bundle.brand_kit, bundle.shots, data_dir, burn_captions) catch {
+                e => {
+                    std.sys.Stdio.eprintln("render error: ${sakuei.model.describe_error(e)}")
+                    return 1u8
+                }
+            }
+            let job = sakuei.store.record_render_job(
+                id,
+                outcome.output_path,
+                outcome.media_url,
+                outcome.srt_path,
+                outcome.srt_url,
+                "completed",
+                outcome.duration_ms,
+                outcome.size_bytes,
+                outcome.log,
+            ) catch {
+                e => {
+                    std.sys.Stdio.eprintln("db record error: ${sakuei.model.describe_error(e)}")
+                    return 1u8
+                }
+            }
+            out_line("Rendered MP4: ${job.output_path} (${job.size_bytes} bytes, ${job.duration_ms}ms)")
+            out_line("Captions SRT: ${job.srt_path}")
+        }
+    }) {
+        .Ok(_) => 0u8
+        .Err(_) => {
+            std.sys.Stdio.eprintln("error: failed to open SQLite database")
+            1u8
+        }
+    }
+}
+
+priv fn cmd_demo(data_dir: str) -> u8 needs { std.sys.Host } {
+    let db_path = ensure_db_path(data_dir) catch {
+        e => {
+            std.sys.Stdio.eprintln("error: ${sakuei.model.describe_error(e)}")
+            return 1u8
+        }
+    }
+    let pipeline = sakuei.pipelines.find_pipeline(data_dir, "explainer") catch {
+        e => {
+            std.sys.Stdio.eprintln("error: ${sakuei.model.describe_error(e)}")
+            return 1u8
+        }
+    }
+    let req = sakuei.model.CreateProjectReq {
+        title: "Sakuei Branded Demo"
+        brief: "Craft branded films with Quantos visual precision."
+        pipeline_id: "explainer"
+        width: 960
+        height: 540
+        fps: 24
+        auto_plan: false
+    }
+    let opts = sql.sqlite.OpenOptions {}
+    match (try {
+        provide {
+            sql.sqlite.Open(db_path, opts),
+            sakuei.providers.MediaProvider.Live,
+            sakuei.tts.VoiceProvider.Live,
+        } {
+            sakuei.store.init_schema() catch {
+                e => {
+                    std.sys.Stdio.eprintln("db error: ${sakuei.model.describe_error(e)}")
+                    return 1u8
+                }
+            }
+            let bundle = sakuei.store.create_project(req, pipeline, []) catch {
+                e => {
+                    std.sys.Stdio.eprintln("error: ${sakuei.model.describe_error(e)}")
+                    return 1u8
+                }
+            }
+            let pid = bundle.project.id
+            // Apply the structured YAML script (with lower-thirds & voiceover copy)
+            let scenes = sakuei.scripts.parse_script_text(sakuei.scripts.EXAMPLE_SCRIPT_YAML) catch {
+                e => {
+                    std.sys.Stdio.eprintln("script error: ${sakuei.model.describe_error(e)}")
+                    return 1u8
+                }
+            }
+            let shots = sakuei.store.apply_script_scenes(pid, scenes, true) catch {
+                e => {
+                    std.sys.Stdio.eprintln("apply script error: ${sakuei.model.describe_error(e)}")
+                    return 1u8
+                }
+            }
+            // Generate a procedural PNG frame for shot 1 (Ken Burns)
+            if shots.len() > 0u64 {
+                if (try sakuei.providers.MediaProvider.generate_shot_asset(
+                    pid,
+                    shots[0],
+                    bundle.project.width,
+                    bundle.project.height,
+                    data_dir,
+                    "local-procedural",
+                )) is .Ok(asset) {
+                    match (try sakuei.store.update_shot_asset(pid, shots[0].id, asset.media_kind, asset.media_path, asset.provider_used, asset.cost_cents)) {
+                        .Ok(_) => ()
+                        .Err(_) => ()
+                    }
+                }
+            }
+            // Synthesize real offline espeak-ng voiceovers for every shot
+            let vo_count: i64 = 0
+            if sakuei.tts.detect_espeak() {
+                for sh in shots {
+                    if (try sakuei.tts.VoiceProvider.synthesize_shot_voiceover(pid, sh, data_dir, "espeak-ng", "en-us")) is .Ok(vo) {
+                        match (try sakuei.store.update_shot_voiceover(pid, sh.id, vo.voiceover_path, vo.voiceover_url, vo.provider_used, vo.voice_used, vo.duration_ms, vo.cost_cents)) {
+                            .Ok(_) => { vo_count += 1 }
+                            .Err(_) => ()
+                        }
+                    }
+                }
+            }
+            // Approve all required gates
+            for st in bundle.stages {
+                if st.gate_required != 0 {
+                    match (try sakuei.store.set_gate_decision(pid, st.stage_key, "approved", "Auto-approved by demo")) {
+                        .Ok(_) => ()
+                        .Err(_) => ()
+                    }
+                }
+            }
+            let ready = sakuei.store.get_project_bundle(pid) catch {
+                e => {
+                    std.sys.Stdio.eprintln("reload error: ${sakuei.model.describe_error(e)}")
+                    return 1u8
+                }
+            }
+            let outcome = sakuei.renderer.render_project(ready.project, ready.brand_kit, ready.shots, data_dir, true) catch {
+                e => {
+                    std.sys.Stdio.eprintln("demo render failed: ${sakuei.model.describe_error(e)}")
+                    return 1u8
+                }
+            }
+            let job = sakuei.store.record_render_job(
+                pid,
+                outcome.output_path,
+                outcome.media_url,
+                outcome.srt_path,
+                outcome.srt_url,
+                "completed",
+                outcome.duration_ms,
+                outcome.size_bytes,
+                outcome.log,
+            ) catch {
+                e => {
+                    std.sys.Stdio.eprintln("record render error: ${sakuei.model.describe_error(e)}")
+                    return 1u8
+                }
+            }
+            out_line("Sakuei branded demo complete! Project #${pid} (${vo_count} voiced shots)")
+            out_line("  MP4: ${job.output_path} (${job.size_bytes} bytes, ${job.duration_ms}ms)")
+            out_line("  SRT: ${job.srt_path}")
+        }
+    }) {
+        .Ok(_) => 0u8
+        .Err(_) => {
+            std.sys.Stdio.eprintln("error: demo failed to open database")
+            1u8
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let args = std.os.args()
+    let data_dir = flag_value(args, "--data", "./sakuei-data")
+    if args.is_empty() {
+        return cmd_serve(args, data_dir)
+    }
+    let sub = args[0].clone()
+    if sub == "serve" {
+        cmd_serve(args, data_dir)
+    } else if sub == "mcp" {
+        cmd_mcp(args, data_dir)
+    } else if sub == "script" {
+        cmd_script(args, data_dir)
+    } else if sub == "new" {
+        cmd_new(args, data_dir)
+    } else if sub == "list" {
+        cmd_list(data_dir)
+    } else if sub == "pipelines" {
+        cmd_pipelines(data_dir)
+    } else if sub == "approve" {
+        cmd_approve(args, data_dir)
+    } else if sub == "voice" {
+        cmd_voice(args, data_dir)
+    } else if sub == "render" {
+        cmd_render(args, data_dir)
+    } else if sub == "demo" {
+        cmd_demo(data_dir)
+    } else if sub == "help" || sub == "--help" || sub == "-h" {
+        print_help()
+        0u8
+    } else {
+        std.sys.Stdio.eprintln("unknown command '$sub'")
+        print_help()
+        1u8
+    }
+}

@@ -1,0 +1,508 @@
+namespace sakuei.pipelines
+
+pub const EXPLAINER_YAML: str = r##"id: explainer
+name: Animated Explainer
+description: Narrative explainer with hook, concept breakdown, voiceover beats, and call to action.
+default_width: 1280
+default_height: 720
+default_fps: 30
+stages:
+  - key: brief
+    title: Creative Brief
+    gate_required: true
+    description: Lock audience, core message, tone, and target runtime.
+  - key: script
+    title: Script & Voiceover
+    gate_required: true
+    description: Review narration pacing, TTS voice selection, and caption copy.
+  - key: storyboard
+    title: Shot Plan & Motion
+    gate_required: true
+    description: Approve shot order, Ken Burns camera motion, stock imagery, and palette.
+  - key: assets
+    title: Visual & Audio Assets
+    gate_required: false
+    description: Generate studio frames, archival stock stills, local uploads, and voiceovers.
+  - key: render
+    title: Master Render
+    gate_required: false
+    description: Compose MP4 video, burned/SRT captions, synced voiceovers, and ducked music via FFmpeg.
+default_shots:
+  - title: Opening Hook
+    narration: Start with the single sharpest question your viewer cares about.
+    visual_prompt: Minimalist dark cinema title frame with subtle radial glow
+    media_kind: title_card
+    bg_color: "#090d1a"
+    accent_color: "#38bdf8"
+    motion: zoom_in
+    transition: fade
+    duration_ms: 3500
+    caption_text: What if crafting film took seconds instead of hours?
+  - title: The Core Problem
+    narration: Traditional video workflows fragment scripts, voiceovers, assets, and timelines across too many tools.
+    visual_prompt: Architectural diagram card with sharp geometric grid
+    media_kind: gradient_card
+    bg_color: "#111827"
+    accent_color: "#f97316"
+    motion: pan_right
+    transition: fade
+    duration_ms: 4000
+    caption_text: Fragmented tools slow down every creative iteration.
+  - title: How Sakuei Works
+    narration: Define a YAML pipeline, approve each creative gate, synthesize voiceover, and render a clean master cut.
+    visual_prompt: Pipeline node graph with glowing cyan connections
+    media_kind: gradient_card
+    bg_color: "#0f172a"
+    accent_color: "#22c55e"
+    motion: zoom_out
+    transition: fade
+    duration_ms: 4200
+    caption_text: Brief -> Script -> Storyboard -> Assets & Voice -> Master Render.
+  - title: Call To Action
+    narration: Ready to craft your next cut? Start from a single sentence in Sakuei Studio.
+    visual_prompt: Bold closing card with high-contrast typography
+    media_kind: title_card
+    bg_color: "#0b1120"
+    accent_color: "#a855f7"
+    motion: zoom_in
+    transition: fade
+    duration_ms: 3500
+    caption_text: Craft your next cut with Sakuei Studio.
+"##
+
+pub const PRODUCT_DEMO_YAML: str = r##"id: product-demo
+name: Product Launch Demo
+description: Crisp product launch reel with hero reveal, key features, speed metrics, and CTA.
+default_width: 1280
+default_height: 720
+default_fps: 30
+stages:
+  - key: brief
+    title: Product Positioning
+    gate_required: true
+    description: Confirm product promise, differentiator, and target launch channel.
+  - key: storyboard
+    title: Feature Beat Sheet
+    gate_required: true
+    description: Lock feature sequence, visual callouts, voiceover, and runtime pacing.
+  - key: assets
+    title: Screens & Motion Cards
+    gate_required: false
+    description: Upload screenshots/clips, import archival media, or generate styled feature cards.
+  - key: render
+    title: Launch Cut Render
+    gate_required: false
+    description: Render 16:9 launch MP4 with synchronized voiceover and captions.
+default_shots:
+  - title: Hero Reveal
+    narration: Introducing Sakuei, the fastest local studio from idea to finished cut.
+    visual_prompt: Sleek studio hardware backdrop with indigo rim light
+    media_kind: title_card
+    bg_color: "#09090b"
+    accent_color: "#6366f1"
+    motion: zoom_in
+    transition: fade
+    duration_ms: 3500
+    caption_text: Meet Sakuei — your local native video production studio.
+  - title: Key Capability
+    narration: Single Blood binary, embedded SQLite state, built-in voiceover, and real FFmpeg rendering.
+    visual_prompt: Clean bento grid showcasing native speed and simplicity
+    media_kind: gradient_card
+    bg_color: "#0f172a"
+    accent_color: "#14b8a6"
+    motion: pan_left
+    transition: fade
+    duration_ms: 4000
+    caption_text: Zero Python. Zero Node. One fast native binary.
+  - title: Closing CTA
+    narration: Build, approve every gate, and export in seconds.
+    visual_prompt: Crisp end slate with brand badge
+    media_kind: title_card
+    bg_color: "#090d1a"
+    accent_color: "#38bdf8"
+    motion: zoom_out
+    transition: fade
+    duration_ms: 3200
+    caption_text: Ship faster. Keep full creative control.
+"##
+
+pub const DOCUMENTARY_YAML: str = r##"id: documentary-montage
+name: Documentary Montage
+description: Editorial visual montage with establishing shot, archival NASA/Wikimedia media, reflection, and closing frame.
+default_width: 1280
+default_height: 720
+default_fps: 24
+stages:
+  - key: brief
+    title: Editorial Angle
+    gate_required: true
+    description: Define theme, mood, pacing, and factual grounding.
+  - key: script
+    title: Voiceover Draft
+    gate_required: true
+    description: Refine narration cadence, voice timbre, and silence beats.
+  - key: storyboard
+    title: Visual Sequence
+    gate_required: true
+    description: Curate NASA and Wikimedia archival stills with slow Ken Burns drift.
+  - key: render
+    title: Festival Master
+    gate_required: false
+    description: Export 24fps montage with subtle fades, voiceover, and subtitles.
+default_shots:
+  - title: Establishing Frame
+    narration: Every enduring craft begins as a quiet sketch on a desk.
+    visual_prompt: Moody warm tungsten archival frame with subtle film grain
+    media_kind: title_card
+    bg_color: "#14110f"
+    accent_color: "#eab308"
+    motion: zoom_in
+    transition: fade
+    duration_ms: 4000
+    caption_text: Every enduring craft begins with patience and focus.
+  - title: Deep Focus
+    narration: Layer by layer, constraints turn raw ideas into something tangible.
+    visual_prompt: High-contrast editorial slate with amber highlight
+    media_kind: gradient_card
+    bg_color: "#1c1917"
+    accent_color: "#f59e0b"
+    motion: pan_right
+    transition: fade
+    duration_ms: 4000
+    caption_text: Constraints sharpen every frame of the story.
+  - title: Closing Reflection
+    narration: What we craft outlasts the noise around it.
+    visual_prompt: Minimalist cinema end title
+    media_kind: title_card
+    bg_color: "#0c0a09"
+    accent_color: "#fbbf24"
+    motion: zoom_out
+    transition: fade
+    duration_ms: 3500
+    caption_text: Built to last.
+"##
+
+pub const SHORT_CLIP_YAML: str = r##"id: short-clip
+name: Vertical Short / Reel (9:16)
+description: Punchy 9:16 social cut with immediate visual hook, rapid beats, voiceover, and kinetic captions.
+default_width: 720
+default_height: 1280
+default_fps: 30
+stages:
+  - key: brief
+    title: Hook & Angle
+    gate_required: true
+    description: Nail the first 2 seconds and single takeaway.
+  - key: storyboard
+    title: Beat Cuts
+    gate_required: true
+    description: Tighten shot durations to 2-3 seconds per beat.
+  - key: render
+    title: Vertical Export
+    gate_required: false
+    description: Render 9:16 vertical MP4 with large readable captions.
+default_shots:
+  - title: 2-Second Hook
+    narration: Stop scrolling and watch this.
+    visual_prompt: Electric neon vertical kinetic opener
+    media_kind: title_card
+    bg_color: "#0f0720"
+    accent_color: "#ec4899"
+    motion: zoom_in
+    transition: cut
+    duration_ms: 2400
+    caption_text: STOP SCROLLING — HERE IS THE SHORTCUT
+  - title: Rapid Beat 1
+    narration: One brief turns into an approved voiced storyboard automatically.
+    visual_prompt: Bold vertical typography card with cyan stripe
+    media_kind: gradient_card
+    bg_color: "#0b1120"
+    accent_color: "#06b6d4"
+    motion: pan_left
+    transition: cut
+    duration_ms: 3000
+    caption_text: ONE BRIEF -> FULL STORYBOARD IN SECONDS
+  - title: Payoff
+    narration: Export crisp voiced MP4s locally with zero cloud lock-in.
+    visual_prompt: High-energy vertical outro card
+    media_kind: title_card
+    bg_color: "#090d1a"
+    accent_color: "#22c55e"
+    motion: zoom_out
+    transition: fade
+    duration_ms: 2800
+    caption_text: LOCAL. FAST. ZERO LOCK-IN.
+"##
+
+priv fn yaml_str_field(doc: yaml.Doc, map_id: yaml.NodeId, key: str, fallback: str) -> str {
+    match doc.get(map_id, key) {
+        .Some(nid) => doc.as_str(nid) ?? fallback
+        .None => fallback
+    }
+}
+
+priv fn yaml_i64_field(doc: yaml.Doc, map_id: yaml.NodeId, key: str, fallback: i64) -> i64 {
+    match doc.get(map_id, key) {
+        .Some(nid) => doc.as_i64(nid) ?? fallback
+        .None => fallback
+    }
+}
+
+priv fn yaml_bool_field(doc: yaml.Doc, map_id: yaml.NodeId, key: str, fallback: bool) -> bool {
+    match doc.get(map_id, key) {
+        .Some(nid) => doc.as_bool(nid) ?? fallback
+        .None => fallback
+    }
+}
+
+pub fn parse_pipeline_yaml(source: str) -> sakuei.model.PipelineTemplate fails { sakuei.model.SakueiError } {
+    let doc = yaml.parse(source) catch {
+        err => fail sakuei.model.SakueiError.InvalidInput {
+            message: "YAML parse error at line ${err.line}, col ${err.col}: ${err.msg}"
+        }
+    }
+    let .Some(root) = doc.root_id() else {
+        fail sakuei.model.SakueiError.InvalidInput { message: "YAML document is empty" }
+    }
+
+    let id = yaml_str_field(doc, root, "id", "").trim()
+    if id.is_empty() {
+        fail sakuei.model.SakueiError.InvalidInput { message: "Pipeline YAML requires a non-empty 'id' field" }
+    }
+    let name = yaml_str_field(doc, root, "name", id)
+    let description = yaml_str_field(doc, root, "description", "")
+    let default_width = yaml_i64_field(doc, root, "default_width", 1280)
+    let default_height = yaml_i64_field(doc, root, "default_height", 720)
+    let default_fps = yaml_i64_field(doc, root, "default_fps", 30)
+
+    if default_width < 160 || default_height < 160 || default_fps < 1 || default_fps > 120 {
+        fail sakuei.model.SakueiError.InvalidInput {
+            message: "Invalid video dimensions or fps (${default_width}x${default_height} @ ${default_fps}fps)"
+        }
+    }
+
+    let stages: Vec<sakuei.model.PipelineStageSpec> = []
+    if doc.get(root, "stages") is .Some(stages_node) {
+        let count = doc.child_count(stages_node)
+        for i in 0..count {
+            if doc.at(stages_node, i) is .Some(item) {
+                let skey = yaml_str_field(doc, item, "key", "stage_${i}")
+                let stitle = yaml_str_field(doc, item, "title", skey)
+                let sgate = yaml_bool_field(doc, item, "gate_required", true)
+                let sdesc = yaml_str_field(doc, item, "description", "")
+                stages.push(sakuei.model.PipelineStageSpec {
+                    key: skey
+                    title: stitle
+                    gate_required: sgate
+                    description: sdesc
+                })
+            }
+        }
+    }
+    if stages.is_empty() {
+        fail sakuei.model.SakueiError.InvalidInput { message: "Pipeline YAML must define at least one stage" }
+    }
+
+    let default_shots: Vec<sakuei.model.ShotTemplate> = []
+    if doc.get(root, "default_shots") is .Some(shots_node) {
+        let count = doc.child_count(shots_node)
+        for i in 0..count {
+            if doc.at(shots_node, i) is .Some(item) {
+                let title = yaml_str_field(doc, item, "title", "Shot ${i + 1}")
+                let narration = yaml_str_field(doc, item, "narration", "")
+                let visual_prompt = yaml_str_field(doc, item, "visual_prompt", "")
+                let media_kind = yaml_str_field(doc, item, "media_kind", "gradient_card")
+                let bg_color = yaml_str_field(doc, item, "bg_color", "#0f172a")
+                let accent_color = yaml_str_field(doc, item, "accent_color", "#38bdf8")
+                let motion = yaml_str_field(doc, item, "motion", "zoom_in")
+                let transition = yaml_str_field(doc, item, "transition", "fade")
+                let duration_ms = yaml_i64_field(doc, item, "duration_ms", 3000)
+                let caption_text = yaml_str_field(doc, item, "caption_text", title)
+                default_shots.push(sakuei.model.ShotTemplate {
+                    title: title
+                    narration: narration
+                    visual_prompt: visual_prompt
+                    media_kind: media_kind
+                    bg_color: bg_color
+                    accent_color: accent_color
+                    motion: motion
+                    transition: transition
+                    duration_ms: duration_ms
+                    caption_text: caption_text
+                })
+            }
+        }
+    }
+
+    sakuei.model.PipelineTemplate {
+        id: id
+        name: name
+        description: description
+        default_width: default_width
+        default_height: default_height
+        default_fps: default_fps
+        stages: move stages
+        default_shots: move default_shots
+        yaml_source: source.clone()
+    }
+}
+
+pub fn builtin_pipelines() -> Vec<sakuei.model.PipelineTemplate> {
+    let sources = [EXPLAINER_YAML, PRODUCT_DEMO_YAML, DOCUMENTARY_YAML, SHORT_CLIP_YAML]
+    let out: Vec<sakuei.model.PipelineTemplate> = []
+    for src in sources {
+        match (try parse_pipeline_yaml(src)) {
+            .Ok(p) => out.push(move p)
+            .Err(_) => ()
+        }
+    }
+    move out
+}
+
+pub fn load_pipelines(data_dir: str) -> Vec<sakuei.model.PipelineTemplate> needs { std.sys.Fs } {
+    let out = builtin_pipelines()
+    let custom_dir = std.path.join(data_dir, "pipelines")
+    if (std.sys.Fs.exists(custom_dir) ?? false) {
+        match (try std.sys.Fs.list(custom_dir)) {
+            .Ok(entries) => {
+                for entry in entries {
+                    if entry.name.ends_with(".yaml") || entry.name.ends_with(".yml") {
+                        let full = std.path.join(custom_dir, entry.name)
+                        let maybe_text: Option<str> = try std.sys.Fs.read_text(full)
+                        if maybe_text is .Some(text) {
+                            match (try parse_pipeline_yaml(text)) {
+                                .Ok(p) => out.push(move p)
+                                .Err(_) => ()
+                            }
+                        }
+                    }
+                }
+            }
+            .Err(_) => ()
+        }
+    }
+    move out
+}
+
+pub fn find_pipeline(data_dir: str, id: str) -> sakuei.model.PipelineTemplate needs { std.sys.Fs } fails { sakuei.model.SakueiError } {
+    let all = load_pipelines(data_dir)
+    for p in all {
+        if p.id == id {
+            return p.clone()
+        }
+    }
+    fail sakuei.model.SakueiError.NotFound { message: "Unknown pipeline '$id'" }
+}
+
+/// Breaks a plain-language creative brief into structured shot drafts using the
+/// selected YAML pipeline template, customizing titles, narration, and captions.
+pub fn draft_shots_from_brief(
+    title: str,
+    brief: str,
+    pipeline: sakuei.model.PipelineTemplate,
+) -> Vec<sakuei.model.ShotTemplate> {
+    let clean_brief = brief.trim()
+    if clean_brief.is_empty() {
+        return pipeline.default_shots.clone()
+    }
+
+    // Split brief on sentence boundaries (preserving decimals/abbreviations like H.264 or v1.0)
+    let normalized = clean_brief.replace("! ", "\n").replace("? ", "\n").replace(". ", "\n")
+    let raw_parts = normalized.split("\n")
+    let clauses: Vec<str> = []
+    for part in raw_parts {
+        let trimmed = part.trim()
+        if trimmed.ends_with(".") && trimmed.len() > 1u64 {
+            let without_dot = trimmed[0..(trimmed.len() - 1u64)].trim()
+            if without_dot.len() >= 4u64 {
+                clauses.push(without_dot)
+            }
+        } else if trimmed.len() >= 4u64 {
+            clauses.push(trimmed)
+        }
+    }
+
+    let palette_bg = ["#090d1a", "#0f172a", "#111827", "#141124", "#0b1520"]
+    let palette_accent = ["#38bdf8", "#a855f7", "#22c55e", "#f97316", "#ec4899"]
+    let motions = ["zoom_in", "pan_right", "zoom_out", "pan_left", "zoom_in"]
+
+    let out: Vec<sakuei.model.ShotTemplate> = []
+    let tmpl_len = pipeline.default_shots.len()
+
+    let lead = if clauses.len() > 0u64 { clauses[0].clone() } else { clean_brief.clone() }
+    let opener_dur = if tmpl_len > 0u64 { pipeline.default_shots[0].duration_ms } else { 3200 }
+    out.push(sakuei.model.ShotTemplate {
+        title: title.clone()
+        narration: lead.clone()
+        visual_prompt: "Cinematic opening title frame for '$title': $lead"
+        media_kind: "title_card"
+        bg_color: palette_bg[0].clone()
+        accent_color: palette_accent[0].clone()
+        motion: "zoom_in"
+        transition: "fade"
+        duration_ms: opener_dur
+        caption_text: lead
+    })
+
+    if clauses.len() > 1u64 {
+        for idx in 1..clauses.len() {
+            let clause = clauses[idx].clone()
+            let p_idx = idx % palette_bg.len()
+            let beat_label = if idx < tmpl_len {
+                pipeline.default_shots[idx].title.clone()
+            } else {
+                "Scene ${idx + 1}"
+            }
+            let beat_dur = if idx < tmpl_len {
+                pipeline.default_shots[idx].duration_ms
+            } else {
+                3400
+            }
+            out.push(sakuei.model.ShotTemplate {
+                title: beat_label
+                narration: clause.clone()
+                visual_prompt: "Editorial visual frame illustrating: $clause"
+                media_kind: "gradient_card"
+                bg_color: palette_bg[p_idx].clone()
+                accent_color: palette_accent[p_idx].clone()
+                motion: motions[p_idx].clone()
+                transition: "fade"
+                duration_ms: beat_dur
+                caption_text: clause
+            })
+        }
+    } else if tmpl_len > 1u64 {
+        for idx in 1..tmpl_len {
+            let tmpl = pipeline.default_shots[idx].clone()
+            out.push(sakuei.model.ShotTemplate {
+                title: tmpl.title
+                narration: tmpl.narration
+                visual_prompt: "${tmpl.visual_prompt} — context: $clean_brief"
+                media_kind: tmpl.media_kind
+                bg_color: tmpl.bg_color
+                accent_color: tmpl.accent_color
+                motion: tmpl.motion
+                transition: tmpl.transition
+                duration_ms: tmpl.duration_ms
+                caption_text: tmpl.caption_text
+            })
+        }
+    }
+
+    if clauses.len() > 1u64 {
+        out.push(sakuei.model.ShotTemplate {
+            title: "Closing Frame"
+            narration: "$title — crafted with Sakuei Studio."
+            visual_prompt: "High-contrast closing slate for $title"
+            media_kind: "title_card"
+            bg_color: "#090d1a"
+            accent_color: "#38bdf8"
+            motion: "zoom_out"
+            transition: "fade"
+            duration_ms: 3000
+            caption_text: title.clone()
+        })
+    }
+
+    move out
+}

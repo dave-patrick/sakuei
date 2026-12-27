@@ -1,0 +1,700 @@
+namespace sakuei.server
+
+priv const R_UI: u32 = 1u32
+priv const R_MANIFEST: u32 = 2u32
+priv const R_ICON: u32 = 3u32
+priv const R_HEALTH: u32 = 4u32
+priv const R_PIPELINES: u32 = 5u32
+priv const R_VALIDATE_YAML: u32 = 6u32
+priv const R_PROVIDERS: u32 = 7u32
+priv const R_TTS_PROVIDERS: u32 = 8u32
+priv const R_STOCK_PROVIDERS: u32 = 9u32
+priv const R_STOCK_SEARCH: u32 = 10u32
+priv const R_FONTS: u32 = 11u32
+priv const R_MCP_CONFIG_GET: u32 = 12u32
+priv const R_MCP_CONFIG_PUT: u32 = 13u32
+priv const R_MCP_RPC: u32 = 14u32
+priv const R_PROJECTS_LIST: u32 = 15u32
+priv const R_PROJECTS_CREATE: u32 = 16u32
+priv const R_PROJECT_GET: u32 = 17u32
+priv const R_PROJECT_UPDATE: u32 = 18u32
+priv const R_PROJECT_DELETE: u32 = 19u32
+priv const R_PROJECT_PLAN: u32 = 20u32
+priv const R_PROJECT_SCRIPT: u32 = 21u32
+priv const R_PROJECT_BRAND_GET: u32 = 22u32
+priv const R_PROJECT_BRAND_PUT: u32 = 23u32
+priv const R_GATE_DECISION: u32 = 24u32
+priv const R_SHOT_CREATE: u32 = 25u32
+priv const R_SHOT_REORDER: u32 = 26u32
+priv const R_SHOT_UPDATE: u32 = 27u32
+priv const R_SHOT_DELETE: u32 = 28u32
+priv const R_SHOT_GENERATE: u32 = 29u32
+priv const R_SHOT_TTS: u32 = 30u32
+priv const R_SHOT_IMPORT_STOCK: u32 = 31u32
+priv const R_PROJECT_UPLOAD: u32 = 32u32
+priv const R_PROJECT_RENDER: u32 = 33u32
+priv const R_MEDIA_GET: u32 = 34u32
+priv const R_MEDIA_HEAD: u32 = 35u32
+
+priv const MAX_UPLOAD_BYTES: u64 = 52_428_800u64
+
+priv const PWA_MANIFEST_JSON: str = r##"{
+  "name": "Sakuei Studio — Atomic 22 Industries",
+  "short_name": "Sakuei",
+  "description": "Self-contained native agentic film & montage studio powered by Blood + FFmpeg + MCP.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#2a2b2d",
+  "theme_color": "#252628",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}"##
+
+priv const SAKUEI_ICON_SVG: str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <rect width="128" height="128" rx="26" fill="#0c131d"/>
+  <rect x="14" y="14" width="100" height="100" rx="18" fill="none" stroke="#78b6ff" stroke-width="5"/>
+  <path d="M44 38 L92 64 L44 90 Z" fill="#78b6ff"/>
+  <rect x="26" y="34" width="8" height="60" rx="4" fill="#edf2fa"/>
+</svg>"##
+
+priv fn err_response(err: sakuei.model.SakueiError) -> http.Response {
+    let status: u16 = match err {
+        .NotFound { .. } => 404u16
+        .InvalidInput { .. } => 400u16
+        .GateBlocked { .. } => 409u16
+        .RenderFailed { .. } => 500u16
+        .ProviderFailed { .. } => 400u16
+        .StorageFailed { .. } => 500u16
+    }
+    http.Response.json(status, sakuei.model.ErrorResp { error: sakuei.model.describe_error(err) })
+}
+
+priv fn bad_request(msg: str) -> http.Response {
+    http.Response.json(400u16, sakuei.model.ErrorResp { error: msg.clone() })
+}
+
+priv fn parse_id_param(req: http.Request, idx: u64) -> i64 fails { sakuei.model.SakueiError } {
+    let .Some(raw) = req.param(idx) else {
+        fail sakuei.model.SakueiError.InvalidInput { message: "Missing numeric path parameter" }
+    }
+    std.num.parse_i64(raw) catch {
+        _ => fail sakuei.model.SakueiError.InvalidInput { message: "Invalid numeric id '$raw'" }
+    }
+}
+
+priv fn decode_json_body<T: std.Json>(req: http.Request) -> T fails { sakuei.model.SakueiError } {
+    let raw_bytes = req.body_bytes()
+    let text = std.text.from_utf8_slice(raw_bytes) catch {
+        _ => fail sakuei.model.SakueiError.InvalidInput { message: "Request body is not valid UTF-8" }
+    }
+    std.json.decode<T>(text) catch {
+        _ => fail sakuei.model.SakueiError.InvalidInput { message: "Invalid JSON request body" }
+    }
+}
+
+/// Sanitizes an uploaded filename into safe ASCII characters, blocking path traversal.
+pub fn sanitize_upload_filename(raw: str) -> str {
+    let s = raw.trim()
+    let out = ""
+    let len = s.len()
+    for i in 0..len {
+        let b = s.byte(i)
+        let ok = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '.'
+        if ok {
+            out.push(s[i..(i + 1)])
+        } else if b == ' ' {
+            out.push("_")
+        }
+    }
+    let clean = out.replace("..", "")
+    if clean.is_empty() || clean == "." {
+        "upload.bin"
+    } else if clean.len() > 80u64 {
+        clean[(clean.len() - 80u64)..clean.len()].clone()
+    } else {
+        move clean
+    }
+}
+
+/// Classifies an uploaded filename into "image", "video", "audio", or "font".
+pub fn classify_media_kind(filename: str) -> str {
+    let lower = std.text.ascii_lower_str(filename)
+    if lower.ends_with(".ttf") || lower.ends_with(".otf") || lower.ends_with(".woff2") || lower.ends_with(".woff") {
+        "font"
+    } else if lower.ends_with(".mp4") || lower.ends_with(".mov") || lower.ends_with(".webm") || lower.ends_with(".mkv") {
+        "video"
+    } else if lower.ends_with(".mp3") || lower.ends_with(".wav") || lower.ends_with(".ogg") || lower.ends_with(".m4a") || lower.ends_with(".flac") || lower.ends_with(".aac") {
+        "audio"
+    } else {
+        "image"
+    }
+}
+
+priv fn handle_health(data_dir: str) -> http.Response needs {
+    sql.Db,
+    std.sys.Process,
+    sakuei.providers.MediaProvider,
+    sakuei.tts.VoiceProvider,
+    sakuei.stock.StockProvider,
+} {
+    let (ff_ok, ff_ver) = sakuei.renderer.detect_ffmpeg()
+    let espeak_ok = sakuei.tts.detect_espeak()
+    let cfg = match (try sakuei.store.get_mcp_config()) {
+        .Ok(c) => move c
+        .Err(_) => sakuei.model.McpConfig {
+            id: 1
+            policy_mode: "auto"
+            allow_cloud_providers: 1
+            allow_destructive: 1
+            default_tts_provider: "espeak-ng"
+            default_tts_voice: "en-us"
+            default_media_provider: "local-procedural"
+            default_stock_provider: "nasa"
+            updated_at: 0
+        }
+    }
+
+    let provs = sakuei.providers.MediaProvider.list_providers()
+    let conf_count: i64 = 0
+    for p in provs {
+        if p.configured { conf_count += 1 }
+    }
+
+    let tts_provs = sakuei.tts.VoiceProvider.list_providers()
+    let tts_count: i64 = 0
+    for tp in tts_provs {
+        if tp.configured { tts_count += 1 }
+    }
+
+    let stock_provs = sakuei.stock.StockProvider.list_providers()
+    let stock_count: i64 = 0
+    for sp in stock_provs {
+        if sp.configured { stock_count += 1 }
+    }
+
+    http.Response.json(200u16, sakuei.model.HealthResp {
+        ok: true
+        app: "Sakuei Studio"
+        version: "0.2.0"
+        ffmpeg_available: ff_ok
+        ffmpeg_version: move ff_ver
+        espeak_available: espeak_ok
+        data_dir: data_dir.clone()
+        providers_configured: conf_count
+        tts_providers_configured: tts_count
+        stock_providers_configured: stock_count
+        mcp_policy_mode: cfg.policy_mode
+    })
+}
+
+priv fn handle_validate_yaml(req: http.Request) -> http.Response {
+    let body = decode_json_body<sakuei.model.ValidateYamlReq>(req) catch { e => return err_response(e) }
+    match (try sakuei.pipelines.parse_pipeline_yaml(body.yaml)) {
+        .Ok(p) => http.Response.json(200u16, sakuei.model.ValidateYamlResp {
+            valid: true
+            error: ""
+            pipeline: .Some(move p)
+        })
+        .Err(e) => http.Response.json(200u16, sakuei.model.ValidateYamlResp {
+            valid: false
+            error: sakuei.model.describe_error(e)
+            pipeline: .None
+        })
+    }
+}
+
+priv fn handle_stock_search(req: http.Request) -> http.Response needs { sakuei.stock.StockProvider } {
+    let body = decode_json_body<sakuei.model.StockSearchReq>(req) catch { e => return err_response(e) }
+    let items = sakuei.stock.StockProvider.search(body) catch { e => return err_response(e) }
+    http.Response.json(200u16, items)
+}
+
+priv fn handle_mcp_rpc(
+    req: http.Request,
+    data_dir: str,
+) -> http.Response needs {
+    sql.Db,
+    sql.sqlite.Sqlite,
+    std.sys.Fs,
+    std.sys.Process,
+    std.sys.Clock,
+    sakuei.providers.MediaProvider,
+    sakuei.tts.VoiceProvider,
+    sakuei.stock.StockProvider,
+} {
+    let raw = req.body_bytes()
+    let text = match (try std.text.from_utf8_slice(raw)) {
+        .Ok(s) => move s
+        .Err(err) => return bad_request("MCP body must be UTF-8 JSON-RPC 2.0: ${err}")
+    }
+    match sakuei.mcp.handle_jsonrpc_message(text, data_dir) {
+        .Some(reply) => http.Response.text(200u16, move reply).with_content_type("application/json; charset=utf-8")
+        .None => http.Response.status(204u16)
+    }
+}
+
+priv fn handle_create_project(
+    req: http.Request,
+    data_dir: str,
+) -> http.Response needs { sql.Db, sql.sqlite.Sqlite, std.sys.Fs, std.sys.Clock } {
+    let body = decode_json_body<sakuei.model.CreateProjectReq>(req) catch { e => return err_response(e) }
+    let pipeline = sakuei.pipelines.find_pipeline(data_dir, body.pipeline_id) catch { e => return err_response(e) }
+    let drafts = if body.auto_plan {
+        sakuei.pipelines.draft_shots_from_brief(body.title, body.brief, pipeline)
+    } else {
+        []
+    }
+    let bundle = sakuei.store.create_project(body, pipeline, drafts) catch { e => return err_response(e) }
+    http.Response.json(201u16, bundle)
+}
+
+priv fn handle_plan_project(
+    req: http.Request,
+    data_dir: str,
+) -> http.Response needs { sql.Db, std.sys.Fs, std.sys.Clock } {
+    let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+    let body = match (try decode_json_body<sakuei.model.GeneratePlanReq>(req)) {
+        .Ok(v) => move v
+        .Err(_) => sakuei.model.GeneratePlanReq {}
+    }
+    let proj = sakuei.store.get_project(id) catch { e => return err_response(e) }
+    let pipeline = sakuei.pipelines.find_pipeline(data_dir, proj.pipeline_id) catch { e => return err_response(e) }
+    let drafts = sakuei.pipelines.draft_shots_from_brief(proj.title, proj.brief, pipeline)
+    let _ = sakuei.store.replace_project_shots(id, drafts, body.provider) catch { e => return err_response(e) }
+    let bundle = sakuei.store.get_project_bundle(id) catch { e => return err_response(e) }
+    http.Response.json(200u16, bundle)
+}
+
+priv fn handle_apply_script(
+    req: http.Request,
+    data_dir: str,
+) -> http.Response needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, sakuei.tts.VoiceProvider } {
+    let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+    let body = decode_json_body<sakuei.model.ApplyScriptReq>(req) catch { e => return err_response(e) }
+    let scenes = if !body.scenes.is_empty() {
+        body.scenes
+    } else {
+        sakuei.scripts.parse_script_text(body.script_text) catch { e => return err_response(e) }
+    }
+    let shots = sakuei.store.apply_script_scenes(id, scenes, body.replace_existing) catch { e => return err_response(e) }
+    if body.auto_voice {
+        for sh in shots {
+            let vo = sakuei.tts.VoiceProvider.synthesize_shot_voiceover(
+                id,
+                sh,
+                data_dir,
+                body.voice_provider,
+                body.voice,
+            ) catch { e => return err_response(e) }
+            let _ = sakuei.store.update_shot_voiceover(
+                id,
+                sh.id,
+                vo.voiceover_path,
+                vo.voiceover_url,
+                vo.provider_used,
+                vo.voice_used,
+                vo.duration_ms,
+                vo.cost_cents,
+            ) catch { e => return err_response(e) }
+            match (try sakuei.store.add_cost(id, vo.provider_used, "script_tts", "1 voiceover", vo.cost_cents, vo.detail)) {
+                .Ok(_) => ()
+                .Err(_) => ()
+            }
+        }
+    }
+    let bundle = sakuei.store.get_project_bundle(id) catch { e => return err_response(e) }
+    http.Response.json(200u16, bundle)
+}
+
+priv fn handle_gate_decision(req: http.Request) -> http.Response needs { sql.Db, std.sys.Clock } {
+    let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+    let .Some(stage_key) = req.param(1u64) else {
+        return bad_request("Missing stage key")
+    }
+    let body = decode_json_body<sakuei.model.GateDecisionReq>(req) catch { e => return err_response(e) }
+    let gate = sakuei.store.set_gate_decision(id, stage_key, body.status, body.notes) catch { e => return err_response(e) }
+    http.Response.json(200u16, gate)
+}
+
+priv fn handle_reorder_shots(req: http.Request) -> http.Response needs { sql.Db, std.sys.Clock } {
+    let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+    let body = decode_json_body<sakuei.model.ReorderShotsReq>(req) catch { e => return err_response(e) }
+    let shots = sakuei.store.reorder_shots(id, body.shot_ids) catch { e => return err_response(e) }
+    http.Response.json(200u16, shots)
+}
+
+priv fn handle_generate_asset(
+    req: http.Request,
+    data_dir: str,
+) -> http.Response needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, sakuei.providers.MediaProvider } {
+    let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+    let shot_id = parse_id_param(req, 1u64) catch { e => return err_response(e) }
+    let body = match (try decode_json_body<sakuei.model.GenerateAssetReq>(req)) {
+        .Ok(v) => move v
+        .Err(_) => sakuei.model.GenerateAssetReq {}
+    }
+    let proj = sakuei.store.get_project(id) catch { e => return err_response(e) }
+    let shot = sakuei.store.get_shot(id, shot_id) catch { e => return err_response(e) }
+    let outcome = sakuei.providers.MediaProvider.generate_shot_asset(
+        id,
+        shot,
+        proj.width,
+        proj.height,
+        data_dir,
+        body.provider,
+    ) catch { e => return err_response(e) }
+
+    let updated = sakuei.store.update_shot_asset(
+        id,
+        shot_id,
+        outcome.media_kind,
+        outcome.media_path,
+        outcome.provider_used,
+        outcome.cost_cents,
+    ) catch { e => return err_response(e) }
+
+    match (try sakuei.store.add_cost(
+        id,
+        outcome.provider_used,
+        "generate_asset",
+        "1 frame",
+        outcome.cost_cents,
+        outcome.detail,
+    )) {
+        .Ok(_) => ()
+        .Err(_) => ()
+    }
+
+    http.Response.json(200u16, updated)
+}
+
+priv fn handle_generate_tts(
+    req: http.Request,
+    data_dir: str,
+) -> http.Response needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, sakuei.tts.VoiceProvider } {
+    let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+    let shot_id = parse_id_param(req, 1u64) catch { e => return err_response(e) }
+    let body = match (try decode_json_body<sakuei.model.GenerateTtsReq>(req)) {
+        .Ok(v) => move v
+        .Err(_) => sakuei.model.GenerateTtsReq {}
+    }
+    let shot = sakuei.store.get_shot(id, shot_id) catch { e => return err_response(e) }
+    let outcome = sakuei.tts.VoiceProvider.synthesize_shot_voiceover(
+        id,
+        shot,
+        data_dir,
+        body.provider,
+        body.voice,
+    ) catch { e => return err_response(e) }
+
+    let fit_dur: i64 = if body.auto_fit_duration { outcome.duration_ms } else { 0 }
+    let updated = sakuei.store.update_shot_voiceover(
+        id,
+        shot_id,
+        outcome.voiceover_path,
+        outcome.voiceover_url,
+        outcome.provider_used,
+        outcome.voice_used,
+        fit_dur,
+        outcome.cost_cents,
+    ) catch { e => return err_response(e) }
+
+    match (try sakuei.store.add_cost(
+        id,
+        outcome.provider_used,
+        "generate_tts",
+        "1 voiceover",
+        outcome.cost_cents,
+        outcome.detail,
+    )) {
+        .Ok(_) => ()
+        .Err(_) => ()
+    }
+
+    http.Response.json(200u16, updated)
+}
+
+priv fn handle_import_stock(
+    req: http.Request,
+    data_dir: str,
+) -> http.Response needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, sakuei.stock.StockProvider } {
+    let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+    let shot_id = parse_id_param(req, 1u64) catch { e => return err_response(e) }
+    let body = decode_json_body<sakuei.model.ImportStockReq>(req) catch { e => return err_response(e) }
+    let _ = sakuei.store.get_shot(id, shot_id) catch { e => return err_response(e) }
+    let outcome = sakuei.stock.StockProvider.import_item(id, shot_id, body, data_dir) catch {
+        e => return err_response(e)
+    }
+
+    let updated = sakuei.store.update_shot_asset(
+        id,
+        shot_id,
+        outcome.media_kind,
+        outcome.media_path,
+        outcome.provider_used,
+        0,
+    ) catch { e => return err_response(e) }
+
+    match (try sakuei.store.add_cost(
+        id,
+        outcome.provider_used,
+        "import_stock",
+        "1 asset",
+        0,
+        outcome.detail,
+    )) {
+        .Ok(_) => ()
+        .Err(_) => ()
+    }
+
+    http.Response.json(200u16, updated)
+}
+
+priv fn handle_upload_media(
+    req: http.Request,
+    data_dir: str,
+) -> http.Response needs { sql.Db, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+    let _ = sakuei.store.get_project(id) catch { e => return err_response(e) }
+
+    let raw_bytes = req.body_bytes()
+    if raw_bytes.len() == 0u64 {
+        return bad_request("Uploaded file body is empty")
+    }
+    let raw_name = req.header("x-sakuei-filename") ?? "upload.bin"
+    let clean_name = sanitize_upload_filename(raw_name)
+    let media_kind = classify_media_kind(clean_name)
+    let raw_kind = req.header("x-sakuei-kind") ?? ""
+    let kind_dir = if raw_kind == "branding" || media_kind == "font" {
+        "branding"
+    } else if raw_kind == "audio" || media_kind == "audio" {
+        "audio"
+    } else {
+        "assets"
+    }
+
+    let target_dir = std.path.join(std.path.join(std.path.join(data_dir, "projects"), "$id"), kind_dir)
+    std.sys.Fs.make_dir_all(target_dir) catch {
+        _ => return err_response(sakuei.model.SakueiError.StorageFailed { message: "Failed to create upload directory" })
+    }
+    let stamp = std.time.wall_ns() / 1_000_000
+    let stored_name = "up_${stamp}_${clean_name}"
+    let out_path = std.path.join(target_dir, stored_name)
+    let media_url = "/media/projects/${id}/${kind_dir}/${stored_name}"
+
+    let buf: Vec<u8> = []
+    for i in 0..raw_bytes.len() {
+        buf.push(raw_bytes[i])
+    }
+    let size_bytes = buf.len().to_i64()
+    std.sys.Fs.write(out_path, buf) catch {
+        _ => return err_response(sakuei.model.SakueiError.StorageFailed { message: "Failed to write uploaded file" })
+    }
+
+    let dur_ms: i64 = if media_kind == "audio" || media_kind == "video" {
+        sakuei.tts.probe_duration_ms(out_path)
+    } else {
+        0
+    }
+
+    http.Response.json(201u16, sakuei.model.UploadMediaResp {
+        path: move out_path
+        url: move media_url
+        kind: kind_dir
+        media_kind: media_kind
+        filename: stored_name
+        size_bytes: size_bytes
+        duration_ms: dur_ms
+    })
+}
+
+priv fn handle_render_project(
+    req: http.Request,
+    data_dir: str,
+) -> http.Response needs { sql.Db, sql.sqlite.Sqlite, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+    let body = match (try decode_json_body<sakuei.model.RenderReq>(req)) {
+        .Ok(v) => v
+        .Err(_) => sakuei.model.RenderReq {}
+    }
+    let bundle = sakuei.store.get_project_bundle(id) catch { e => return err_response(e) }
+    if !body.force_draft && !bundle.all_gates_approved {
+        return err_response(sakuei.model.SakueiError.GateBlocked {
+            message: "Required approval gates must be approved before master render (or pass force_draft: true)"
+        })
+    }
+    let outcome = sakuei.renderer.render_project(
+        bundle.project,
+        bundle.brand_kit,
+        bundle.shots,
+        data_dir,
+        body.burn_captions,
+    ) catch { e => return err_response(e) }
+
+    let job = sakuei.store.record_render_job(
+        id,
+        outcome.output_path,
+        outcome.media_url,
+        outcome.srt_path,
+        outcome.srt_url,
+        "completed",
+        outcome.duration_ms,
+        outcome.size_bytes,
+        outcome.log,
+    ) catch { e => return err_response(e) }
+
+    http.Response.json(200u16, job)
+}
+
+priv fn handle_media(req: http.Request, data_dir: str) -> http.Response needs { std.sys.Fs } {
+    let .Some(id_s) = req.param(0u64) else { return http.Response.status(404u16) }
+    let .Some(kind) = req.param(1u64) else { return http.Response.status(404u16) }
+    let .Some(file) = req.param(2u64) else { return http.Response.status(404u16) }
+    if kind != "renders" && kind != "assets" && kind != "audio" && kind != "branding" {
+        return http.Response.status(404u16)
+    }
+    let rel = "/projects/$id_s/$kind/$file"
+    let root = std.path.OsPath.from_str(data_dir)
+    http.serve_file(root, rel, req)
+}
+
+/// Main HTTP application layer serving Quantos-styled Sakuei Studio (Desktop, Android PWA, Web),
+/// JSON REST API, MCP HTTP endpoint (`/mcp`), binary uploads, Brand Kits, and local media files.
+pub layer SakueiApp(data_dir: str): http.App needs {
+    sql.Db,
+    sql.sqlite.Sqlite,
+    std.sys.Fs,
+    std.sys.Process,
+    std.sys.Clock,
+    sakuei.providers.MediaProvider,
+    sakuei.tts.VoiceProvider,
+    sakuei.stock.StockProvider,
+} {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", R_UI)?
+        b.add(.Get, "/manifest.webmanifest", R_MANIFEST)?
+        b.add(.Get, "/icon.svg", R_ICON)?
+        b.add(.Get, "/api/health", R_HEALTH)?
+        b.add(.Get, "/api/pipelines", R_PIPELINES)?
+        b.add(.Post, "/api/pipelines/validate", R_VALIDATE_YAML)?
+        b.add(.Get, "/api/providers", R_PROVIDERS)?
+        b.add(.Get, "/api/tts/providers", R_TTS_PROVIDERS)?
+        b.add(.Get, "/api/stock/providers", R_STOCK_PROVIDERS)?
+        b.add(.Post, "/api/stock/search", R_STOCK_SEARCH)?
+        b.add(.Get, "/api/fonts", R_FONTS)?
+        b.add(.Get, "/api/mcp/config", R_MCP_CONFIG_GET)?
+        b.add(.Put, "/api/mcp/config", R_MCP_CONFIG_PUT)?
+        b.add(.Post, "/mcp", R_MCP_RPC)?
+        b.add(.Get, "/api/projects", R_PROJECTS_LIST)?
+        b.add(.Post, "/api/projects", R_PROJECTS_CREATE)?
+        b.add(.Get, "/api/projects/{id}", R_PROJECT_GET)?
+        b.add(.Put, "/api/projects/{id}", R_PROJECT_UPDATE)?
+        b.add(.Delete, "/api/projects/{id}", R_PROJECT_DELETE)?
+        b.add(.Post, "/api/projects/{id}/plan", R_PROJECT_PLAN)?
+        b.add(.Post, "/api/projects/{id}/script", R_PROJECT_SCRIPT)?
+        b.add(.Get, "/api/projects/{id}/brand", R_PROJECT_BRAND_GET)?
+        b.add(.Put, "/api/projects/{id}/brand", R_PROJECT_BRAND_PUT)?
+        b.add(.Post, "/api/projects/{id}/gates/{stage}", R_GATE_DECISION)?
+        b.add(.Post, "/api/projects/{id}/shots", R_SHOT_CREATE)?
+        b.add(.Post, "/api/projects/{id}/reorder-shots", R_SHOT_REORDER)?
+        b.add(.Put, "/api/projects/{id}/shots/{shot_id}", R_SHOT_UPDATE)?
+        b.add(.Delete, "/api/projects/{id}/shots/{shot_id}", R_SHOT_DELETE)?
+        b.add(.Post, "/api/projects/{id}/shots/{shot_id}/generate", R_SHOT_GENERATE)?
+        b.add(.Post, "/api/projects/{id}/shots/{shot_id}/tts", R_SHOT_TTS)?
+        b.add(.Post, "/api/projects/{id}/shots/{shot_id}/import-stock", R_SHOT_IMPORT_STOCK)?
+        b.add_with_plan(.Post, "/api/projects/{id}/upload", R_PROJECT_UPLOAD, http.BodyPlan.Buffer { max_bytes: .Some(MAX_UPLOAD_BYTES) })?
+        b.add(.Post, "/api/projects/{id}/render", R_PROJECT_RENDER)?
+        b.add(.Get, "/media/projects/{id}/{kind}/{file}", R_MEDIA_GET)?
+        b.add(.Head, "/media/projects/{id}/{kind}/{file}", R_MEDIA_HEAD)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        match req.route_id() {
+            1u32 => http.Response.text(200u16, sakuei.ui.STUDIO_HTML.clone()).with_content_type("text/html; charset=utf-8")
+            2u32 => http.Response.text(200u16, PWA_MANIFEST_JSON.clone()).with_content_type("application/manifest+json; charset=utf-8")
+            3u32 => http.Response.text(200u16, SAKUEI_ICON_SVG.clone()).with_content_type("image/svg+xml; charset=utf-8")
+            4u32 => handle_health(data_dir)
+            5u32 => http.Response.json(200u16, sakuei.pipelines.load_pipelines(data_dir))
+            6u32 => handle_validate_yaml(req)
+            7u32 => http.Response.json(200u16, sakuei.providers.MediaProvider.list_providers())
+            8u32 => http.Response.json(200u16, sakuei.tts.VoiceProvider.list_providers())
+            9u32 => http.Response.json(200u16, sakuei.stock.StockProvider.list_providers())
+            10u32 => handle_stock_search(req)
+            11u32 => http.Response.json(200u16, sakuei.renderer.list_system_fonts())
+            12u32 => {
+                let cfg = sakuei.store.get_mcp_config() catch { e => return err_response(e) }
+                http.Response.json(200u16, cfg)
+            }
+            13u32 => {
+                let body = decode_json_body<sakuei.model.UpdateMcpConfigReq>(req) catch { e => return err_response(e) }
+                let cfg = sakuei.store.update_mcp_config(body) catch { e => return err_response(e) }
+                http.Response.json(200u16, cfg)
+            }
+            14u32 => handle_mcp_rpc(req, data_dir)
+            15u32 => {
+                let list = sakuei.store.list_projects() catch { e => return err_response(e) }
+                http.Response.json(200u16, list)
+            }
+            16u32 => handle_create_project(req, data_dir)
+            17u32 => {
+                let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+                let bundle = sakuei.store.get_project_bundle(id) catch { e => return err_response(e) }
+                http.Response.json(200u16, bundle)
+            }
+            18u32 => {
+                let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+                let body = decode_json_body<sakuei.model.UpdateProjectReq>(req) catch { e => return err_response(e) }
+                let updated = sakuei.store.update_project(id, body) catch { e => return err_response(e) }
+                http.Response.json(200u16, updated)
+            }
+            19u32 => {
+                let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+                sakuei.store.delete_project(id) catch { e => return err_response(e) }
+                http.Response.json(200u16, sakuei.model.OkResp { ok: true, message: "Deleted project $id" })
+            }
+            20u32 => handle_plan_project(req, data_dir)
+            21u32 => handle_apply_script(req, data_dir)
+            22u32 => {
+                let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+                let bk = sakuei.store.get_brand_kit(id) catch { e => return err_response(e) }
+                http.Response.json(200u16, bk)
+            }
+            23u32 => {
+                let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+                let body = decode_json_body<sakuei.model.UpdateBrandKitReq>(req) catch { e => return err_response(e) }
+                let bk = sakuei.store.upsert_brand_kit(id, body) catch { e => return err_response(e) }
+                http.Response.json(200u16, bk)
+            }
+            24u32 => handle_gate_decision(req)
+            25u32 => {
+                let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+                let body = decode_json_body<sakuei.model.CreateShotReq>(req) catch { e => return err_response(e) }
+                let sh = sakuei.store.create_shot(id, body) catch { e => return err_response(e) }
+                http.Response.json(201u16, sh)
+            }
+            26u32 => handle_reorder_shots(req)
+            27u32 => {
+                let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+                let shot_id = parse_id_param(req, 1u64) catch { e => return err_response(e) }
+                let body = decode_json_body<sakuei.model.UpdateShotReq>(req) catch { e => return err_response(e) }
+                let sh = sakuei.store.update_shot(id, shot_id, body) catch { e => return err_response(e) }
+                http.Response.json(200u16, sh)
+            }
+            28u32 => {
+                let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+                let shot_id = parse_id_param(req, 1u64) catch { e => return err_response(e) }
+                sakuei.store.delete_shot(id, shot_id) catch { e => return err_response(e) }
+                http.Response.json(200u16, sakuei.model.OkResp { ok: true, message: "Deleted shot $shot_id" })
+            }
+            29u32 => handle_generate_asset(req, data_dir)
+            30u32 => handle_generate_tts(req, data_dir)
+            31u32 => handle_import_stock(req, data_dir)
+            32u32 => handle_upload_media(req, data_dir)
+            33u32 => handle_render_project(req, data_dir)
+            34u32 => handle_media(req, data_dir)
+            35u32 => handle_media(req, data_dir)
+            _ => http.Response.json(404u16, sakuei.model.ErrorResp { error: "Not found" })
+        }
+    }
+}

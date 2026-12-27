@@ -1,0 +1,238 @@
+namespace sakuei.scripts
+
+pub const EXAMPLE_SCRIPT_YAML: str = r##"scenes:
+  - title: Introducing Sakuei
+    voiceover: Meet Sakuei — a native local-first film studio controlled by humans and MCP agents alike.
+    caption: Meet Sakuei — local-first native film creation.
+    visual_prompt: Dark charcoal studio opener with crisp Quantos sky-blue rim light
+    media_kind: title_card
+    motion: zoom_in
+    transition: fade
+    duration_ms: 4200
+    lower_third_title: Sakuei Studio
+    lower_third_subtitle: Atomic 22 Industries
+  - title: Script & Voiceover Flow
+    voiceover: Write your scene script once, pick a voice, and attach product screenshots or archival footage.
+    caption: Write scenes once — synthesize synced voiceovers automatically.
+    visual_prompt: Clean product showcase frame with subtle grid
+    media_kind: gradient_card
+    overlay_style: screenshot_frame
+    motion: pan_right
+    transition: fade
+    duration_ms: 4500
+    lower_third_title: Script-to-Cut Engine
+    lower_third_subtitle: YAML, Markdown, and MCP
+  - title: Brand Consistency Built In
+    voiceover: Custom fonts, logos, wordmarks, and lower-thirds render directly into every H.264 master frame.
+    caption: Custom fonts, logos, wordmarks, and lower-thirds baked in.
+    visual_prompt: Brand kit typography and logo showcase slate
+    media_kind: title_card
+    motion: zoom_out
+    transition: fade
+    duration_ms: 4200
+"##
+
+priv fn yaml_str(doc: yaml.Doc, map_id: yaml.NodeId, key: str, fallback: str) -> str {
+    match doc.get(map_id, key) {
+        .Some(nid) => doc.as_str(nid) ?? fallback
+        .None => fallback
+    }
+}
+
+priv fn yaml_i64(doc: yaml.Doc, map_id: yaml.NodeId, key: str, fallback: i64) -> i64 {
+    match doc.get(map_id, key) {
+        .Some(nid) => doc.as_i64(nid) ?? fallback
+        .None => fallback
+    }
+}
+
+/// Parses a structured YAML script (`scenes: [...]`) into ScriptSceneSpec entries.
+pub fn parse_yaml_script(source: str) -> Vec<sakuei.model.ScriptSceneSpec> fails { sakuei.model.SakueiError } {
+    let doc = yaml.parse(source) catch {
+        err => fail sakuei.model.SakueiError.InvalidInput {
+            message: "Script YAML error at line ${err.line}, col ${err.col}: ${err.msg}"
+        }
+    }
+    let .Some(root) = doc.root_id() else {
+        fail sakuei.model.SakueiError.InvalidInput { message: "Script document is empty" }
+    }
+    let .Some(scenes_node) = doc.get(root, "scenes") else {
+        fail sakuei.model.SakueiError.InvalidInput { message: "YAML script must contain a 'scenes:' list" }
+    }
+    let count = doc.child_count(scenes_node)
+    let out: Vec<sakuei.model.ScriptSceneSpec> = []
+    for i in 0..count {
+        if doc.at(scenes_node, i) is .Some(item) {
+            let title = yaml_str(doc, item, "title", "Scene ${i + 1u64}")
+            let vo = yaml_str(doc, item, "voiceover", yaml_str(doc, item, "narration", ""))
+            let cap = yaml_str(doc, item, "caption", yaml_str(doc, item, "caption_text", vo))
+            let vis = yaml_str(doc, item, "visual_prompt", yaml_str(doc, item, "visual", ""))
+            let kind = yaml_str(doc, item, "media_kind", "gradient_card")
+            let mpath = yaml_str(doc, item, "media_path", "")
+            let ov_path = yaml_str(doc, item, "overlay_path", "")
+            let ov_url = yaml_str(doc, item, "overlay_url", "")
+            let ov_style = yaml_str(doc, item, "overlay_style", "none")
+            let lt_t = yaml_str(doc, item, "lower_third_title", "")
+            let lt_s = yaml_str(doc, item, "lower_third_subtitle", "")
+            let bg = yaml_str(doc, item, "bg_color", "")
+            let acc = yaml_str(doc, item, "accent_color", "")
+            let mot = yaml_str(doc, item, "motion", "zoom_in")
+            let trans = yaml_str(doc, item, "transition", "fade")
+            let dur = yaml_i64(doc, item, "duration_ms", 3500)
+            out.push(sakuei.model.ScriptSceneSpec {
+                title: title
+                voiceover: vo
+                caption: cap
+                visual_prompt: vis
+                media_kind: kind
+                media_path: mpath
+                overlay_path: ov_path
+                overlay_url: ov_url
+                overlay_style: ov_style
+                lower_third_title: lt_t
+                lower_third_subtitle: lt_s
+                bg_color: bg
+                accent_color: acc
+                motion: mot
+                transition: trans
+                duration_ms: dur
+            })
+        }
+    }
+    if out.is_empty() {
+        fail sakuei.model.SakueiError.InvalidInput { message: "Script contains zero scenes" }
+    }
+    move out
+}
+
+/// Parses a human-friendly Markdown screenplay script (`## Scene Title`, `VO:`, `CAPTION:`, `VISUAL:`, `DURATION:`, `LOWER_THIRD:`).
+pub fn parse_markdown_script(source: str) -> Vec<sakuei.model.ScriptSceneSpec> fails { sakuei.model.SakueiError } {
+    let lines = source.lines()
+    let out: Vec<sakuei.model.ScriptSceneSpec> = []
+    let has_cur = false
+    let cur_title = ""
+    let cur_vo = ""
+    let cur_cap = ""
+    let cur_vis = ""
+    let cur_kind = "gradient_card"
+    let cur_motion = "zoom_in"
+    let cur_ov_style = "none"
+    let cur_lt_t = ""
+    let cur_lt_s = ""
+    let cur_dur: i64 = 3500
+
+    for raw_line in lines {
+        let line = raw_line.trim()
+        if line.is_empty() {
+            continue
+        }
+        if line.starts_with("## ") || line.starts_with("# ") {
+            if has_cur {
+                out.push(sakuei.model.ScriptSceneSpec {
+                    title: cur_title.clone()
+                    voiceover: cur_vo.trim()
+                    caption: if cur_cap.trim().is_empty() { cur_vo.trim() } else { cur_cap.trim() }
+                    visual_prompt: cur_vis.trim()
+                    media_kind: cur_kind.clone()
+                    motion: cur_motion.clone()
+                    overlay_style: cur_ov_style.clone()
+                    lower_third_title: cur_lt_t.trim()
+                    lower_third_subtitle: cur_lt_s.trim()
+                    duration_ms: cur_dur
+                })
+            }
+            has_cur = true
+            let prefix_len: u64 = if line.starts_with("## ") { 3u64 } else { 2u64 }
+            cur_title = line[prefix_len..line.len()].trim()
+            cur_vo = ""
+            cur_cap = ""
+            cur_vis = ""
+            cur_kind = if out.is_empty() { "title_card" } else { "gradient_card" }
+            cur_motion = "zoom_in"
+            cur_ov_style = "none"
+            cur_lt_t = ""
+            cur_lt_s = ""
+            cur_dur = 3500
+        } else {
+            if !has_cur {
+                has_cur = true
+                cur_title = "Scene 1"
+                cur_kind = "title_card"
+            }
+            let lower = std.text.ascii_lower_str(line)
+            if lower.starts_with("vo:") {
+                let val = line[3u64..line.len()].trim()
+                if cur_vo.is_empty() { cur_vo = val } else { cur_vo.push(" $val") }
+            } else if lower.starts_with("voiceover:") {
+                let val = line[10u64..line.len()].trim()
+                if cur_vo.is_empty() { cur_vo = val } else { cur_vo.push(" $val") }
+            } else if lower.starts_with("caption:") {
+                cur_cap = line[8u64..line.len()].trim()
+            } else if lower.starts_with("visual:") {
+                cur_vis = line[7u64..line.len()].trim()
+            } else if lower.starts_with("motion:") {
+                cur_motion = line[7u64..line.len()].trim()
+            } else if lower.starts_with("overlay_style:") {
+                cur_ov_style = line[14u64..line.len()].trim()
+            } else if lower.starts_with("overlay:") {
+                cur_ov_style = line[8u64..line.len()].trim()
+            } else if lower.starts_with("duration:") {
+                let raw_val = line[9u64..line.len()].trim()
+                let ms: i64 = if raw_val.ends_with("ms") {
+                    let num_s = raw_val[0u64..(raw_val.len() - 2u64)].trim()
+                    std.num.parse_i64(num_s) ?? 3500
+                } else if raw_val.ends_with("s") {
+                    let num_s = raw_val[0u64..(raw_val.len() - 1u64)].trim()
+                    sakuei.tts.parse_seconds_to_ms(num_s)
+                } else if raw_val.contains(".") {
+                    sakuei.tts.parse_seconds_to_ms(raw_val)
+                } else {
+                    let parsed: i64 = std.num.parse_i64(raw_val) ?? 3500
+                    if parsed >= 500 { parsed } else { parsed * 1000 }
+                }
+                if ms >= 500 { cur_dur = ms }
+            } else if lower.starts_with("lower_third:") {
+                let val = line[12u64..line.len()].trim()
+                let parts = val.split("|")
+                if parts.len() > 0u64 { cur_lt_t = parts[0].trim() }
+                if parts.len() > 1u64 { cur_lt_s = parts[1].trim() }
+            } else {
+                // Plain narration paragraph text
+                if cur_vo.is_empty() { cur_vo = line.clone() } else { cur_vo.push(" $line") }
+            }
+        }
+    }
+
+    if has_cur {
+        out.push(sakuei.model.ScriptSceneSpec {
+            title: cur_title
+            voiceover: cur_vo.trim()
+            caption: if cur_cap.trim().is_empty() { cur_vo.trim() } else { cur_cap.trim() }
+            visual_prompt: cur_vis.trim()
+            media_kind: cur_kind
+            motion: cur_motion
+            overlay_style: cur_ov_style
+            lower_third_title: cur_lt_t.trim()
+            lower_third_subtitle: cur_lt_s.trim()
+            duration_ms: cur_dur
+        })
+    }
+
+    if out.is_empty() {
+        fail sakuei.model.SakueiError.InvalidInput { message: "Script text produced zero scenes" }
+    }
+    move out
+}
+
+/// Auto-detects YAML (`scenes:`) vs Markdown screenplay format and parses into scenes.
+pub fn parse_script_text(source: str) -> Vec<sakuei.model.ScriptSceneSpec> fails { sakuei.model.SakueiError } {
+    let trimmed = source.trim()
+    if trimmed.is_empty() {
+        fail sakuei.model.SakueiError.InvalidInput { message: "Script text cannot be empty" }
+    }
+    if trimmed.contains("scenes:") {
+        parse_yaml_script(trimmed)?
+    } else {
+        parse_markdown_script(trimmed)?
+    }
+}

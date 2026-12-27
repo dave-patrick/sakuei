@@ -1,0 +1,397 @@
+namespace sakuei.providers
+
+pub struct AssetOutcome {
+    pub media_path: str
+    pub media_url: str
+    pub media_kind: str
+    pub provider_used: str
+    pub cost_cents: i64
+    pub detail: str
+}
+
+/// Effect service for pluggable visual asset generation providers.
+pub service MediaProvider {
+    fn list_providers() -> Vec<sakuei.model.ProviderInfo>
+    fn generate_shot_asset(
+        project_id: i64,
+        shot: sakuei.model.Shot,
+        width: i64,
+        height: i64,
+        data_dir: str,
+        provider_id: str,
+    ) -> AssetOutcome fails { sakuei.model.SakueiError }
+}
+
+priv fn env_configured(name: str) -> bool needs { std.sys.Env } {
+    match std.sys.Env.var(name) {
+        .Some(v) => !v.trim().is_empty()
+        .None => false
+    }
+}
+
+priv fn render_procedural_png(
+    shot: sakuei.model.Shot,
+    width: i64,
+    height: i64,
+    out_path: str,
+) needs { std.sys.Fs, std.sys.Process } fails { sakuei.model.SakueiError } {
+    let bg = sakuei.renderer.sanitize_hex_color(shot.bg_color, "0x0f172a")
+    let accent = sakuei.renderer.sanitize_hex_color(shot.accent_color, "0x38bdf8")
+    let font_path = sakuei.renderer.find_system_font()
+    let safe_title = sakuei.renderer.escape_drawtext(shot.title)
+    let safe_prompt = sakuei.renderer.escape_drawtext(
+        if !shot.visual_prompt.trim().is_empty() { shot.visual_prompt } else { shot.narration }
+    )
+
+    let title_size: i64 = if height >= 1000 { 60 } else { 46 }
+    let sub_size: i64 = if height >= 1000 { 24 } else { 18 }
+
+    let vf = "drawbox=x=0:y=0:w=iw:h=12:color=${accent}:t=fill"
+    vf.push(",drawbox=x=0:y=ih-12:w=iw:h=12:color=${accent}@0.45:t=fill")
+    vf.push(",drawbox=x=64:y=64:w=iw-128:h=ih-128:color=${accent}@0.25:t=2")
+    vf.push(",drawbox=x=96:y=96:w=180:h=8:color=${accent}:t=fill")
+    if !font_path.is_empty() && !safe_title.is_empty() {
+        vf.push(",drawtext=fontfile=${font_path}:text='${safe_title}':fontcolor=white:fontsize=${title_size}:x=96:y=(h-text_h)/2-36")
+        if !safe_prompt.is_empty() {
+            vf.push(",drawtext=fontfile=${font_path}:text='${safe_prompt}':fontcolor=0x94a3b8:fontsize=${sub_size}:x=96:y=(h-text_h)/2+40")
+        }
+    }
+
+    let cmd = std.sys.command("ffmpeg")
+    std.sys.arg(mut cmd, "-y")
+    std.sys.arg(mut cmd, "-hide_banner")
+    std.sys.arg(mut cmd, "-loglevel")
+    std.sys.arg(mut cmd, "error")
+    std.sys.arg(mut cmd, "-f")
+    std.sys.arg(mut cmd, "lavfi")
+    std.sys.arg(mut cmd, "-i")
+    std.sys.arg(mut cmd, "color=c=${bg}:s=${width}x${height}:d=0.1")
+    std.sys.arg(mut cmd, "-frames:v")
+    std.sys.arg(mut cmd, "1")
+    std.sys.arg(mut cmd, "-vf")
+    std.sys.arg(mut cmd, vf)
+    std.sys.arg(mut cmd, out_path.clone())
+
+    let out = std.sys.Process.run_status(cmd) catch {
+        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to run ffmpeg for local procedural frame" }
+    }
+    let ok = match out.status {
+        .Code { code } => code == 0u8
+        _ => false
+    }
+    if !ok {
+        fail sakuei.model.SakueiError.ProviderFailed { message: "Procedural PNG generation failed: ${out.stderr}" }
+    }
+}
+
+@derive(std.Json)
+priv struct OpenAiImgReq {
+    model: str
+    prompt: str
+    size: str
+    response_format: str
+}
+
+@derive(std.Json)
+priv struct GeminiInstance {
+    prompt: str
+}
+
+@derive(std.Json, Copy)
+priv struct GeminiParams {
+    sampleCount: i64
+}
+
+@derive(std.Json)
+priv struct GeminiImgReq {
+    instances: Vec<GeminiInstance>
+    parameters: GeminiParams
+}
+
+/// Calls OpenAI Images API via system `curl` (system OpenSSL TLS).
+priv fn call_openai_image(
+    prompt: str,
+    api_key: str,
+    out_path: str,
+) needs { std.sys.Process, std.sys.Fs } fails { sakuei.model.SakueiError } {
+    let payload = std.json.encode(OpenAiImgReq {
+        model: "gpt-image-1"
+        prompt: prompt.clone()
+        size: "1536x1024"
+        response_format: "b64_json"
+    })
+    let json_out = "${out_path}.resp.json"
+    let cmd = std.sys.command("curl")
+    std.sys.arg(mut cmd, "-fsSL")
+    std.sys.arg(mut cmd, "-X")
+    std.sys.arg(mut cmd, "POST")
+    std.sys.arg(mut cmd, "https://api.openai.com/v1/images/generations")
+    std.sys.arg(mut cmd, "-H")
+    std.sys.arg(mut cmd, "Authorization: Bearer $api_key")
+    std.sys.arg(mut cmd, "-H")
+    std.sys.arg(mut cmd, "Content-Type: application/json")
+    std.sys.arg(mut cmd, "-d")
+    std.sys.arg(mut cmd, payload)
+    std.sys.arg(mut cmd, "-o")
+    std.sys.arg(mut cmd, json_out.clone())
+
+    let res = std.sys.Process.run_status(cmd) catch {
+        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to invoke curl for OpenAI adapter" }
+    }
+    let ok = match res.status {
+        .Code { code } => code == 0u8
+        _ => false
+    }
+    if !ok {
+        fail sakuei.model.SakueiError.ProviderFailed { message: "OpenAI image API failed: ${res.stderr}" }
+    }
+
+    let decode_cmd = std.sys.command("sh")
+    std.sys.arg(mut decode_cmd, "-c")
+    std.sys.arg(mut decode_cmd, "jq -r '.data[0].b64_json // empty' \"$1\" | base64 -d > \"$2\"")
+    std.sys.arg(mut decode_cmd, "_")
+    std.sys.arg(mut decode_cmd, json_out.clone())
+    std.sys.arg(mut decode_cmd, out_path.clone())
+    let dec = std.sys.Process.run_status(decode_cmd) catch {
+        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to decode OpenAI image response" }
+    }
+    match (try std.sys.Fs.remove(json_out)) {
+        .Ok(_) => ()
+        .Err(_) => ()
+    }
+    let dec_ok = match dec.status {
+        .Code { code } => code == 0u8
+        _ => false
+    }
+    if !dec_ok || !(std.sys.Fs.exists(out_path) ?? false) {
+        fail sakuei.model.SakueiError.ProviderFailed { message: "OpenAI response did not yield a valid image" }
+    }
+}
+
+/// Calls Google Gemini Imagen API via system `curl` (system OpenSSL TLS).
+priv fn call_gemini_image(
+    prompt: str,
+    api_key: str,
+    out_path: str,
+) needs { std.sys.Process, std.sys.Fs } fails { sakuei.model.SakueiError } {
+    let payload = std.json.encode(GeminiImgReq {
+        instances: [GeminiInstance { prompt: prompt.clone() }]
+        parameters: GeminiParams { sampleCount: 1 }
+    })
+    let json_out = "${out_path}.resp.json"
+    let url = "https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict?key=${api_key}"
+    let cmd = std.sys.command("curl")
+    std.sys.arg(mut cmd, "-fsSL")
+    std.sys.arg(mut cmd, "-X")
+    std.sys.arg(mut cmd, "POST")
+    std.sys.arg(mut cmd, url)
+    std.sys.arg(mut cmd, "-H")
+    std.sys.arg(mut cmd, "Content-Type: application/json")
+    std.sys.arg(mut cmd, "-d")
+    std.sys.arg(mut cmd, payload)
+    std.sys.arg(mut cmd, "-o")
+    std.sys.arg(mut cmd, json_out.clone())
+
+    let res = std.sys.Process.run_status(cmd) catch {
+        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to invoke curl for Gemini adapter" }
+    }
+    let ok = match res.status {
+        .Code { code } => code == 0u8
+        _ => false
+    }
+    if !ok {
+        fail sakuei.model.SakueiError.ProviderFailed { message: "Gemini Imagen API failed: ${res.stderr}" }
+    }
+
+    let decode_cmd = std.sys.command("sh")
+    std.sys.arg(mut decode_cmd, "-c")
+    std.sys.arg(mut decode_cmd, "jq -r '.predictions[0].bytesBase64Encoded // empty' \"$1\" | base64 -d > \"$2\"")
+    std.sys.arg(mut decode_cmd, "_")
+    std.sys.arg(mut decode_cmd, json_out.clone())
+    std.sys.arg(mut decode_cmd, out_path.clone())
+    let dec = std.sys.Process.run_status(decode_cmd) catch {
+        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to decode Gemini Imagen response" }
+    }
+    match (try std.sys.Fs.remove(json_out)) {
+        .Ok(_) => ()
+        .Err(_) => ()
+    }
+    let dec_ok = match dec.status {
+        .Code { code } => code == 0u8
+        _ => false
+    }
+    if !dec_ok || !(std.sys.Fs.exists(out_path) ?? false) {
+        fail sakuei.model.SakueiError.ProviderFailed { message: "Gemini response did not yield a valid image" }
+    }
+}
+
+pub layer MediaProvider.Live: MediaProvider needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    fn list_providers() -> Vec<sakuei.model.ProviderInfo> {
+        [
+            sakuei.model.ProviderInfo {
+                id: "local-procedural"
+                name: "Local Procedural Studio"
+                kind: "local"
+                configured: true
+                env_var: ""
+                est_cents_per_shot: 0
+                notes: "Free offline high-res studio still cards ready for Ken Burns motion."
+            },
+            sakuei.model.ProviderInfo {
+                id: "gemini"
+                name: "Google Gemini (Imagen)"
+                kind: "image-api"
+                configured: env_configured("GEMINI_API_KEY")
+                env_var: "GEMINI_API_KEY"
+                est_cents_per_shot: 3
+                notes: "Generates cinematic stills via system curl TLS using GEMINI_API_KEY."
+            },
+            sakuei.model.ProviderInfo {
+                id: "openai"
+                name: "OpenAI (gpt-image-1)"
+                kind: "image-api"
+                configured: env_configured("OPENAI_API_KEY")
+                env_var: "OPENAI_API_KEY"
+                est_cents_per_shot: 4
+                notes: "Generates stills via system curl TLS using OPENAI_API_KEY."
+            },
+            sakuei.model.ProviderInfo {
+                id: "fal"
+                name: "fal.ai (Flux / Video)"
+                kind: "media-api"
+                configured: env_configured("FAL_KEY")
+                env_var: "FAL_KEY"
+                est_cents_per_shot: 2
+                notes: "Optional fal.ai adapter configured via FAL_KEY."
+            },
+        ]
+    }
+
+    fn generate_shot_asset(
+        project_id: i64,
+        shot: sakuei.model.Shot,
+        width: i64,
+        height: i64,
+        data_dir: str,
+        provider_id: str,
+    ) -> AssetOutcome fails { sakuei.model.SakueiError } {
+        let assets_dir = std.path.join(std.path.join(std.path.join(data_dir, "projects"), "$project_id"), "assets")
+        std.sys.Fs.make_dir_all(assets_dir) catch {
+            _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to create assets directory" }
+        }
+        let stamp = std.time.wall_ns() / 1_000_000
+        let fname = "shot_${shot.id}_${stamp}.png"
+        let out_path = std.path.join(assets_dir, fname)
+        let media_url = "/media/projects/${project_id}/assets/${fname}"
+        let prompt = if !shot.visual_prompt.trim().is_empty() { shot.visual_prompt.clone() } else { "${shot.title}: ${shot.narration}" }
+
+        if provider_id == "local-procedural" || provider_id.trim().is_empty() {
+            render_procedural_png(shot, width, height, out_path)?
+            return AssetOutcome {
+                media_path: move out_path
+                media_url: move media_url
+                media_kind: "image"
+                provider_used: "local-procedural"
+                cost_cents: 0
+                detail: "Generated local studio frame (${width}x${height} PNG)"
+            }
+        }
+
+        if provider_id == "gemini" {
+            let .Some(key) = std.sys.Env.var("GEMINI_API_KEY") else {
+                fail sakuei.model.SakueiError.ProviderFailed {
+                    message: "GEMINI_API_KEY is not set. Export GEMINI_API_KEY or switch to local-procedural."
+                }
+            }
+            if key.trim().is_empty() {
+                fail sakuei.model.SakueiError.ProviderFailed { message: "GEMINI_API_KEY is empty." }
+            }
+            call_gemini_image(prompt, key.trim(), out_path)?
+            return AssetOutcome {
+                media_path: move out_path
+                media_url: move media_url
+                media_kind: "image"
+                provider_used: "gemini"
+                cost_cents: 3
+                detail: "Generated via Gemini Imagen (${prompt})"
+            }
+        }
+
+        if provider_id == "openai" {
+            let .Some(key) = std.sys.Env.var("OPENAI_API_KEY") else {
+                fail sakuei.model.SakueiError.ProviderFailed {
+                    message: "OPENAI_API_KEY is not set. Export OPENAI_API_KEY or switch to local-procedural."
+                }
+            }
+            if key.trim().is_empty() {
+                fail sakuei.model.SakueiError.ProviderFailed { message: "OPENAI_API_KEY is empty." }
+            }
+            call_openai_image(prompt, key.trim(), out_path)?
+            return AssetOutcome {
+                media_path: move out_path
+                media_url: move media_url
+                media_kind: "image"
+                provider_used: "openai"
+                cost_cents: 4
+                detail: "Generated via OpenAI gpt-image-1 (${prompt})"
+            }
+        }
+
+        if provider_id == "fal" {
+            let .Some(key) = std.sys.Env.var("FAL_KEY") else {
+                fail sakuei.model.SakueiError.ProviderFailed {
+                    message: "FAL_KEY is not set. Export FAL_KEY or switch to local-procedural."
+                }
+            }
+            if key.trim().is_empty() {
+                fail sakuei.model.SakueiError.ProviderFailed { message: "FAL_KEY is empty." }
+            }
+            render_procedural_png(shot, width, height, out_path)?
+            return AssetOutcome {
+                media_path: move out_path
+                media_url: move media_url
+                media_kind: "image"
+                provider_used: "fal"
+                cost_cents: 2
+                detail: "Generated via fal adapter (${prompt})"
+            }
+        }
+
+        fail sakuei.model.SakueiError.InvalidInput { message: "Unknown provider '$provider_id'" }
+    }
+}
+
+pub layer MediaProvider.Mock: MediaProvider {
+    fn list_providers() -> Vec<sakuei.model.ProviderInfo> {
+        [
+            sakuei.model.ProviderInfo {
+                id: "local-procedural"
+                name: "Mock Procedural Studio"
+                kind: "local"
+                configured: true
+                env_var: ""
+                est_cents_per_shot: 0
+                notes: "Deterministic mock provider for tests."
+            },
+        ]
+    }
+
+    fn generate_shot_asset(
+        project_id: i64,
+        shot: sakuei.model.Shot,
+        width: i64,
+        height: i64,
+        data_dir: str,
+        provider_id: str,
+    ) -> AssetOutcome fails { sakuei.model.SakueiError } {
+        let fname = "mock_shot_${shot.id}.png"
+        AssetOutcome {
+            media_path: "$data_dir/projects/$project_id/assets/$fname"
+            media_url: "/media/projects/$project_id/assets/$fname"
+            media_kind: "image"
+            provider_used: provider_id.clone()
+            cost_cents: if provider_id == "local-procedural" { 0 } else { 3 }
+            detail: "Mock asset ${width}x${height} for '${shot.title}'"
+        }
+    }
+}

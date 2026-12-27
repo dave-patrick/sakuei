@@ -1,0 +1,2779 @@
+namespace sakuei.ui
+
+/// Complete self-contained Quantos-styled Sakuei Studio web/desktop/Android-PWA interface.
+pub const STUDIO_HTML: str = r####"<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#252628" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="icon" type="image/svg+xml" href="/icon.svg" />
+<title>Sakuei Studio — Agentic Film &amp; Montage Workbench</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Source+Sans+3:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<style id="brand-font-style"></style>
+<style>
+  /* Quantos Design System Tokens — Atomic 22 Industries */
+  :root {
+    --font-body: 'Source Sans 3', 'Segoe UI', system-ui, -apple-system, sans-serif;
+    --font-mono: 'IBM Plex Mono', 'Cascadia Mono', Consolas, monospace;
+    --font-display: 'Chakra Petch', 'Source Sans 3', sans-serif;
+    --brand-font: var(--font-body);
+
+    /* Dark Theme (Default — Quantos Charcoal) */
+    --bg: #2a2b2d;
+    --bg-raised: #252628;
+    --bg-panel: #202123;
+    --bg-hover: #303133;
+    --bg-active: #393a3c;
+    --bg-select: #254a70;
+    --bg-input: #1b1c1e;
+    --bg-glow: #15263c;
+    --line: #414244;
+    --line-strong: #505153;
+    --text: #edf2fa;
+    --text-soft: #c5d0df;
+    --text-muted: #9fb0c6;
+    --text-faint: #8b9bb2;
+    --accent: #78b6ff;
+    --accent-strong: #a3ccff;
+    --accent-ink: #091321;
+    --accent-wash: #142338;
+    --line-focus: var(--accent);
+    --danger: #ff8a8a;
+    --danger-wash: #3a1c22;
+    --warn: #f4c46a;
+    --warn-wash: #33291a;
+    --ok: #7fd8a6;
+    --ok-wash: #16302a;
+    --shadow-lg: 0 18px 42px rgba(0, 0, 0, .48);
+    --radius-sm: 6px;
+    --radius: 8px;
+    --radius-lg: 10px;
+  }
+
+  :root[data-theme='light'] {
+    --bg: #f5f7fb;
+    --bg-raised: #ffffff;
+    --bg-panel: #eef2f8;
+    --bg-hover: #e4eaf3;
+    --bg-active: #d9e4f2;
+    --bg-select: #bcd6f5;
+    --bg-input: #ffffff;
+    --bg-glow: #e3eefc;
+    --line: #d6dde8;
+    --line-strong: #c3cddc;
+    --text: #0c131d;
+    --text-soft: #26364a;
+    --text-muted: #4f6078;
+    --text-faint: #5e6c80;
+    --accent: #1a66c4;
+    --accent-strong: #1559ad;
+    --accent-ink: #ffffff;
+    --accent-wash: #e3eefc;
+    --danger: #c43a3a;
+    --danger-wash: #fbe7e7;
+    --warn: #865a00;
+    --warn-wash: #fbf1dc;
+    --ok: #17774a;
+    --ok-wash: #e2f5eb;
+    --shadow-lg: 0 18px 42px rgba(12, 19, 29, .16);
+  }
+
+  /* Quantos Accent Presets */
+  :root[data-accent='teal'] { --accent: #5fd3c4; --accent-strong: #89e5d9; --accent-wash: #13302d; }
+  :root[data-theme='light'][data-accent='teal'] { --accent: #0d7268; --accent-strong: #0a5c54; --accent-wash: #e0f5f2; }
+  :root[data-accent='green'] { --accent: #7fd8a6; --accent-strong: #a7e8c4; --accent-wash: #16302a; }
+  :root[data-theme='light'][data-accent='green'] { --accent: #17774a; --accent-strong: #12613c; --accent-wash: #e2f5eb; }
+  :root[data-accent='violet'] { --accent: #b6a2ff; --accent-strong: #d0c3ff; --accent-wash: #231d3d; }
+  :root[data-theme='light'][data-accent='violet'] { --accent: #6741c9; --accent-strong: #5333a8; --accent-wash: #ede8fc; }
+  :root[data-accent='amber'] { --accent: #f4c46a; --accent-strong: #f9d896; --accent-wash: #33291a; }
+  :root[data-theme='light'][data-accent='amber'] { --accent: #855a00; --accent-strong: #6c4900; --accent-wash: #fbf1dc; }
+  :root[data-accent='rose'] { --accent: #ff96b5; --accent-strong: #ffb8cd; --accent-wash: #381b27; }
+  :root[data-theme='light'][data-accent='rose'] { --accent: #b3264f; --accent-strong: #921e40; --accent-wash: #fce6ed; }
+
+  * { box-sizing: border-box; scrollbar-width: none; }
+  *::-webkit-scrollbar { display: none; }
+
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font: 400 13.5px/1.45 var(--font-body);
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+
+  button, input, select, textarea { font: inherit; color: inherit; }
+
+  /* Shell Layout: Header + Workspace + 26px Quantos Statusbar */
+  .app-shell {
+    display: grid;
+    grid-template-rows: 48px 1fr 26px;
+    height: 100vh;
+    height: 100dvh;
+  }
+
+  /* Top Bar */
+  header.topbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 12px;
+    background: var(--bg-raised);
+    border-bottom: 1px solid var(--line);
+    min-width: 0;
+  }
+
+  .brand-lockup {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+    color: var(--text);
+    user-select: none;
+  }
+  .brand-lockup svg { width: 22px; height: 22px; color: var(--accent); flex-shrink: 0; }
+  .brand-word {
+    font: 700 15px/1 var(--font-display);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+  }
+  .brand-sub {
+    font: 600 10px/1 var(--font-mono);
+    letter-spacing: 0.08em;
+    padding: 3px 6px;
+    border-radius: 999px;
+    background: var(--accent-wash);
+    color: var(--accent);
+    border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  }
+
+  .divider-v { width: 1px; height: 20px; background: var(--line); flex-shrink: 0; }
+
+  .project-select-wrap {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .project-select-wrap select {
+    max-width: 220px;
+    min-width: 140px;
+    height: 30px;
+    background: var(--bg-input);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius);
+    padding: 0 10px;
+    font-weight: 600;
+    font-size: 13px;
+  }
+
+  .top-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+    overflow-x: auto;
+    padding: 2px 0;
+  }
+
+  /* Quantos Controls */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 30px;
+    padding: 0 11px;
+    border-radius: var(--radius);
+    border: 1px solid var(--line-strong);
+    background: var(--bg-raised);
+    color: var(--text);
+    font-weight: 600;
+    font-size: 12.5px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background .12s, border-color .12s, color .12s;
+  }
+  .btn:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--text-faint); }
+  .btn:active:not(:disabled) { background: var(--bg-active); }
+  .btn:disabled { opacity: .48; cursor: not-allowed; }
+  .btn.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-ink);
+  }
+  .btn.primary:hover:not(:disabled) { background: var(--accent-strong); border-color: var(--accent-strong); }
+  .btn.subtle { background: transparent; border-color: var(--line); color: var(--text-soft); }
+  .btn.subtle:hover:not(:disabled) { background: var(--bg-hover); color: var(--text); }
+  .btn.ok { background: var(--ok-wash); border-color: color-mix(in srgb, var(--ok) 45%, transparent); color: var(--ok); }
+  .btn.warn { background: var(--warn-wash); border-color: color-mix(in srgb, var(--warn) 45%, transparent); color: var(--warn); }
+  .btn.danger { background: var(--danger-wash); border-color: color-mix(in srgb, var(--danger) 45%, transparent); color: var(--danger); }
+  .btn.sm { height: 26px; padding: 0 8px; font-size: 11.5px; border-radius: var(--radius-sm); }
+  .btn.icon-only { width: 30px; padding: 0; }
+
+  .accent-dots {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 6px;
+    height: 30px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--bg-panel);
+  }
+  .accent-dot {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    border: 1px solid rgba(255,255,255,.25);
+    cursor: pointer;
+    padding: 0;
+  }
+  .accent-dot.active { outline: 2px solid var(--text); outline-offset: 1px; }
+
+  .label {
+    display: block;
+    font: 600 10.5px/1.2 var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.09em;
+    color: var(--text-faint);
+    margin-bottom: 5px;
+  }
+
+  .input, select.input, textarea.input {
+    width: 100%;
+    background: var(--bg-input);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius);
+    padding: 6px 10px;
+    color: var(--text);
+    font-size: 13px;
+    outline: none;
+    transition: border-color .12s, box-shadow .12s;
+  }
+  .input:focus, select.input:focus, textarea.input:focus {
+    border-color: var(--line-focus);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+  }
+  input.input, select.input { height: 32px; }
+  textarea.input { min-height: 68px; resize: vertical; line-height: 1.45; }
+  textarea.code { font: 400 12px/1.5 var(--font-mono); }
+
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font: 600 10.5px/1.3 var(--font-mono);
+    border: 1px solid var(--line);
+    background: var(--bg-panel);
+    color: var(--text-soft);
+    white-space: nowrap;
+  }
+  .badge.ok { background: var(--ok-wash); color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); }
+  .badge.warn { background: var(--warn-wash); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+  .badge.danger { background: var(--danger-wash); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
+  .badge.accent { background: var(--accent-wash); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
+
+  /* 3-Column Studio Workspace */
+  .workspace {
+    display: grid;
+    grid-template-columns: 276px 1fr 336px;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .pane {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: var(--bg-panel);
+    border-right: 1px solid var(--line);
+    overflow: hidden;
+  }
+  .pane.right { border-right: none; border-left: 1px solid var(--line); }
+  .pane.center { background: var(--bg); border-right: none; }
+
+  .pane-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    height: 36px;
+    padding: 0 12px;
+    background: var(--bg-raised);
+    border-bottom: 1px solid var(--line);
+    flex-shrink: 0;
+  }
+  .pane-title {
+    font: 600 11px/1 var(--font-mono);
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+  .pane-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .section-card {
+    background: var(--bg-raised);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    padding: 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+  .section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .section-head h3 {
+    margin: 0;
+    font: 600 11px/1 var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--text-muted);
+  }
+
+  .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .row-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+  .field { display: flex; flex-direction: column; min-width: 0; }
+  .muted { color: var(--text-muted); font-size: 12px; }
+  .mono { font-family: var(--font-mono); }
+
+  /* Gates List */
+  .gate-item {
+    border: 1px solid var(--line);
+    background: var(--bg-panel);
+    border-radius: var(--radius);
+    padding: 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .gate-item.approved { border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); }
+  .gate-item.rejected { border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); }
+  .gate-name { font-weight: 600; font-size: 13px; color: var(--text); }
+  .gate-desc { font-size: 11.5px; color: var(--text-muted); }
+
+  /* Center Stage: Monitor + 3-Track Timeline */
+  .stage-split {
+    display: grid;
+    grid-template-rows: 1fr 226px;
+    min-height: 0;
+    flex: 1;
+    overflow: hidden;
+  }
+
+  .monitor-wrap {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    padding: 12px 14px;
+    gap: 10px;
+    overflow: hidden;
+  }
+
+  .monitor-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+  }
+  .segmented {
+    display: inline-flex;
+    background: var(--bg-panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 2px;
+    gap: 2px;
+  }
+  .segmented button {
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    font: 600 11.5px/1 var(--font-body);
+    padding: 5px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .segmented button.active {
+    background: var(--bg-active);
+    color: var(--text);
+  }
+
+  .monitor-stage {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg-panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    padding: 12px;
+    position: relative;
+    overflow: hidden;
+  }
+
+  /* 16:9 / 9:16 Live Preview Canvas */
+  .preview-frame {
+    position: relative;
+    width: 100%;
+    max-width: 780px;
+    aspect-ratio: 16 / 9;
+    max-height: 100%;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid var(--line-strong);
+    background: #0c131d;
+    box-shadow: var(--shadow-lg);
+    font-family: var(--brand-font);
+  }
+  .preview-frame.vertical {
+    width: auto;
+    height: 100%;
+    aspect-ratio: 9 / 16;
+  }
+  .preview-bg {
+    position: absolute;
+    inset: 0;
+    background-size: cover;
+    background-position: center;
+  }
+  .preview-bg video, .preview-bg img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .preview-scrim {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(180deg, rgba(9,13,20,.28) 0%, rgba(9,13,20,.12) 45%, rgba(9,13,20,.68) 100%);
+    pointer-events: none;
+  }
+
+  /* Brand Overlays inside Monitor */
+  .pv-wordmark {
+    position: absolute;
+    z-index: 6;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 9px;
+    border-radius: 6px;
+    background: rgba(12, 19, 29, 0.72);
+    border: 1px solid rgba(120, 182, 255, 0.35);
+    font: 700 12px/1 var(--font-display);
+    letter-spacing: 0.14em;
+    color: #edf2fa;
+  }
+  .pv-wordmark img { max-height: 24px; max-width: 150px; object-fit: contain; display: block; }
+  .pv-logo {
+    position: absolute;
+    z-index: 7;
+    pointer-events: none;
+  }
+  .pv-logo img { display: block; width: 100%; height: auto; object-fit: contain; border-radius: 4px; }
+  .pos-top-left { top: 14px; left: 16px; }
+  .pos-top-right { top: 14px; right: 16px; }
+  .pos-bottom-left { bottom: 60px; left: 16px; }
+  .pos-bottom-right { bottom: 60px; right: 16px; }
+
+  /* Graphic / Screenshot Overlay inside Monitor */
+  .pv-overlay {
+    position: absolute;
+    z-index: 4;
+    overflow: hidden;
+    display: none;
+  }
+  .pv-overlay.screenshot_frame {
+    display: flex;
+    flex-direction: column;
+    left: 14%;
+    right: 14%;
+    top: 13%;
+    bottom: 24%;
+    background: #1b1c1e;
+    border: 1px solid rgba(120, 182, 255, 0.55);
+    border-radius: 8px;
+    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
+  }
+  .pv-overlay.screenshot_frame::before {
+    content: "";
+    height: 10px;
+    background: linear-gradient(90deg, var(--pv-primary, #78b6ff) 0%, #252628 38%, #252628 100%);
+    border-bottom: 1px solid rgba(255,255,255,.12);
+    flex-shrink: 0;
+  }
+  .pv-overlay.pip_right {
+    display: block;
+    right: 4%;
+    top: 14%;
+    width: 38%;
+    height: 48%;
+    border-radius: 8px;
+    border: 2px solid var(--pv-primary, #78b6ff);
+    background: #14171c;
+    box-shadow: 0 12px 28px rgba(0,0,0,.5);
+  }
+  .pv-overlay.pip_left {
+    display: block;
+    left: 4%;
+    top: 14%;
+    width: 38%;
+    height: 48%;
+    border-radius: 8px;
+    border: 2px solid var(--pv-primary, #78b6ff);
+    background: #14171c;
+    box-shadow: 0 12px 28px rgba(0,0,0,.5);
+  }
+  .pv-overlay.full_graphic {
+    display: block;
+    inset: 6%;
+    border-radius: 6px;
+    background: rgba(12,19,29,.65);
+  }
+  .pv-overlay img { width: 100%; height: 100%; object-fit: contain; display: block; flex: 1; min-height: 0; }
+
+  .pv-center-title {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 28px 48px 72px;
+    pointer-events: none;
+  }
+  .pv-center-title h2 {
+    margin: 0 0 6px;
+    font-size: clamp(18px, 3vw, 30px);
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: #edf2fa;
+    text-shadow: 0 3px 16px rgba(0,0,0,.6);
+  }
+  .pv-center-title p {
+    margin: 0;
+    max-width: 82%;
+    font-size: clamp(12px, 1.5vw, 15px);
+    color: #c5d0df;
+    text-shadow: 0 2px 10px rgba(0,0,0,.6);
+  }
+
+  .pv-lower-third {
+    position: absolute;
+    left: 20px;
+    bottom: 62px;
+    z-index: 6;
+    padding: 7px 14px 7px 12px;
+    background: rgba(12, 19, 29, 0.86);
+    border-left: 4px solid var(--pv-primary, #78b6ff);
+    border-radius: 0 6px 6px 0;
+    max-width: 65%;
+  }
+  .pv-lower-third .lt-title { font-weight: 700; font-size: 13.5px; color: #edf2fa; line-height: 1.2; }
+  .pv-lower-third .lt-sub { font-size: 11.5px; color: #c5d0df; margin-top: 2px; }
+
+  .pv-caption {
+    position: absolute;
+    left: 20px;
+    right: 20px;
+    bottom: 14px;
+    z-index: 7;
+    text-align: center;
+  }
+  .pv-caption span {
+    display: inline-block;
+    background: rgba(9, 13, 20, 0.82);
+    color: #edf2fa;
+    padding: 5px 12px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    border: 1px solid rgba(255,255,255,.12);
+  }
+
+  .master-player {
+    width: 100%;
+    height: 100%;
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+  }
+  .master-player video {
+    max-width: 100%;
+    max-height: calc(100% - 34px);
+    border-radius: 8px;
+    background: #000;
+    border: 1px solid var(--line-strong);
+  }
+
+  /* 3-Track Timeline */
+  .timeline-dock {
+    background: var(--bg-panel);
+    border-top: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .timeline-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 12px;
+    background: var(--bg-raised);
+    border-bottom: 1px solid var(--line);
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .tracks-scroll {
+    flex: 1;
+    overflow: auto;
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .track-row {
+    display: grid;
+    grid-template-columns: 74px 1fr;
+    align-items: stretch;
+    gap: 8px;
+    min-height: 48px;
+  }
+  .track-row.compact { min-height: 34px; }
+  .track-label {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 4px 8px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-raised);
+    border: 1px solid var(--line);
+    font: 600 10px/1.25 var(--font-mono);
+    color: var(--text-muted);
+    letter-spacing: 0.06em;
+  }
+  .track-lane {
+    display: flex;
+    align-items: stretch;
+    gap: 6px;
+    min-width: max-content;
+    padding: 3px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-input);
+    border: 1px solid var(--line);
+  }
+  .clip {
+    position: relative;
+    min-width: 112px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--line-strong);
+    background: var(--bg-raised);
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 2px;
+    user-select: none;
+    transition: border-color .12s, background .12s;
+  }
+  .clip:hover { background: var(--bg-hover); }
+  .clip.selected {
+    background: var(--bg-select);
+    border-color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--accent);
+  }
+  .clip.dragging { opacity: .45; }
+  .clip.drag-over { outline: 2px dashed var(--accent); outline-offset: 1px; }
+  .clip-title { font-weight: 600; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .clip-meta { font: 500 10px/1 var(--font-mono); color: var(--text-muted); display: flex; gap: 6px; align-items: center; }
+  .clip-swatch { width: 8px; height: 8px; border-radius: 2px; flex-shrink: 0; }
+  .clip-vo {
+    min-width: 112px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    font: 500 10.5px/1.2 var(--font-mono);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    border: 1px solid var(--line);
+    background: var(--bg-panel);
+    color: var(--text-faint);
+    cursor: pointer;
+  }
+  .clip-vo.has-audio {
+    background: var(--ok-wash);
+    border-color: color-mix(in srgb, var(--ok) 45%, transparent);
+    color: var(--ok);
+  }
+  .clip-srt {
+    min-width: 112px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    font: 400 11px/1.2 var(--font-body);
+    background: var(--accent-wash);
+    border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+    color: var(--text-soft);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+  }
+
+  /* Dropzone + Waveform */
+  .dropzone {
+    border: 1px dashed var(--line-strong);
+    background: var(--bg-input);
+    border-radius: var(--radius);
+    padding: 10px;
+    text-align: center;
+    cursor: pointer;
+    font-size: 12px;
+    color: var(--text-muted);
+    transition: border-color .12s, background .12s;
+  }
+  .dropzone:hover, .dropzone.drag { border-color: var(--accent); background: var(--accent-wash); color: var(--text); }
+  canvas.waveform {
+    width: 100%;
+    height: 44px;
+    background: var(--bg-input);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    display: block;
+  }
+
+  /* Statusbar (Quantos 26px Bottom Bar) */
+  footer.statusbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 0 12px;
+    background: var(--bg-raised);
+    border-top: 1px solid var(--line);
+    font: 500 11px/1 var(--font-mono);
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .status-group { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .status-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; background: var(--ok); }
+  .status-dot.warn { background: var(--warn); }
+  .status-dot.err { background: var(--danger); }
+
+  /* Modals */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    background: rgba(9, 13, 20, 0.68);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal {
+    width: min(820px, 100%);
+    max-height: 88vh;
+    background: var(--bg-raised);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-lg);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .modal.narrow { width: min(520px, 100%); }
+  .modal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--line);
+    background: var(--bg-panel);
+  }
+  .modal-head h2 {
+    margin: 0;
+    font: 700 14px/1 var(--font-display);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  .modal-body {
+    padding: 16px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .modal-foot {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 10px 16px;
+    border-top: 1px solid var(--line);
+    background: var(--bg-panel);
+  }
+
+  .stock-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+    gap: 10px;
+  }
+  .stock-card {
+    background: var(--bg-panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .stock-card img { width: 100%; height: 104px; object-fit: cover; background: #111; }
+  .stock-card .sc-body { padding: 8px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
+  .stock-card .sc-title { font-size: 12px; font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+  .code-box {
+    background: var(--bg-input);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 10px;
+    font: 400 11.5px/1.45 var(--font-mono);
+    color: var(--text-soft);
+    overflow-x: auto;
+    white-space: pre;
+    margin: 0;
+  }
+  .tool-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 6px;
+  }
+  .tool-chip {
+    background: var(--bg-panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    padding: 7px 9px;
+  }
+  .tool-chip .tn { font: 600 11.5px/1.2 var(--font-mono); color: var(--accent); }
+  .tool-chip .td { font-size: 11px; color: var(--text-muted); margin-top: 3px; }
+
+  .toast {
+    position: fixed;
+    right: 16px;
+    bottom: 38px;
+    z-index: 90;
+    padding: 9px 14px;
+    border-radius: var(--radius);
+    background: var(--bg-raised);
+    border: 1px solid var(--accent);
+    color: var(--text);
+    box-shadow: var(--shadow-lg);
+    font-size: 12.5px;
+    font-weight: 600;
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(8px);
+    transition: opacity .18s, transform .18s;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+  .toast.err { border-color: var(--danger); color: var(--danger); }
+
+  /* Mobile / Android Responsive Bottom Nav */
+  .mobile-nav { display: none; }
+  @media (max-width: 960px) {
+    .app-shell { grid-template-rows: 52px 1fr 56px; }
+    footer.statusbar { display: none; }
+    .accent-dots, .hide-mobile { display: none !important; }
+    .workspace { grid-template-columns: 1fr; }
+    .pane { display: none; border: none; }
+    .workspace[data-tab="stage"] .pane.center { display: flex; }
+    .workspace[data-tab="gates"] .pane.left { display: flex; }
+    .workspace[data-tab="inspector"] .pane.right { display: flex; }
+    .stage-split { grid-template-rows: 1fr 210px; }
+    .btn { min-height: 40px; }
+    .btn.sm { min-height: 36px; }
+    input.input, select.input { height: 42px; }
+    .mobile-nav {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      background: var(--bg-raised);
+      border-top: 1px solid var(--line);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+    .mobile-nav button {
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      font: 600 11px/1.2 var(--font-mono);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      min-height: 48px;
+    }
+    .mobile-nav button.active {
+      color: var(--accent);
+      background: var(--accent-wash);
+    }
+  }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <!-- TOP CHROME -->
+  <header class="topbar">
+    <div class="brand-lockup" title="Sakuei Studio — Atomic 22 Industries">
+      <svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
+        <rect x="2" y="2" width="28" height="28" rx="6" stroke="currentColor" stroke-width="2.2"/>
+        <rect x="7" y="9" width="3" height="14" rx="1.5" fill="currentColor" opacity="0.85"/>
+        <path d="M13 9.5 L24 16 L13 22.5 Z" fill="currentColor"/>
+      </svg>
+      <span class="brand-word">SAKUEI</span>
+      <span class="brand-sub hide-mobile">STUDIO</span>
+    </div>
+
+    <div class="divider-v hide-mobile"></div>
+
+    <div class="project-select-wrap">
+      <select id="projectSelect" aria-label="Select project"></select>
+      <button class="btn sm" id="btnNewProject" title="Create project">+ New</button>
+    </div>
+
+    <div class="top-actions">
+      <button class="btn subtle" id="btnScript" title="Script &amp; Voiceover Editor">Script</button>
+      <button class="btn subtle" id="btnBrand" title="Brand Kit: Fonts, Logo, Wordmark, Colors">Brand Kit</button>
+      <button class="btn subtle" id="btnStock" title="Search NASA, Wikimedia, and Pexels Stock">Stock</button>
+      <button class="btn subtle hide-mobile" id="btnPipelines" title="YAML Pipelines &amp; Validator">Pipelines</button>
+      <button class="btn subtle" id="btnMcp" title="MCP Agentic Control Center">MCP <span id="mcpPolicyPill" class="badge accent" style="margin-left:2px;">auto</span></button>
+      <button class="btn primary" id="btnRender" title="Render Branded Master MP4 + SRT">Render MP4</button>
+
+      <div class="accent-dots" title="Quantos Accent Preset">
+        <button class="accent-dot active" data-accent="blue" style="background:#78b6ff" aria-label="Blue accent"></button>
+        <button class="accent-dot" data-accent="teal" style="background:#5fd3c4" aria-label="Teal accent"></button>
+        <button class="accent-dot" data-accent="green" style="background:#7fd8a6" aria-label="Green accent"></button>
+        <button class="accent-dot" data-accent="violet" style="background:#b6a2ff" aria-label="Violet accent"></button>
+        <button class="accent-dot" data-accent="amber" style="background:#f4c46a" aria-label="Amber accent"></button>
+        <button class="accent-dot" data-accent="rose" style="background:#ff96b5" aria-label="Rose accent"></button>
+      </div>
+      <button class="btn subtle icon-only" id="btnTheme" title="Toggle Dark / Light theme" aria-label="Toggle theme">◐</button>
+    </div>
+  </header>
+
+  <!-- 3-COLUMN STUDIO WORKSPACE -->
+  <main class="workspace" id="workspace" data-tab="stage">
+    <!-- LEFT PANE: PROJECT, BRAND SUMMARY, GATES & COST LEDGER -->
+    <aside class="pane left">
+      <div class="pane-head">
+        <span class="pane-title">Production &amp; Gates</span>
+        <span class="badge" id="pipelineBadge">—</span>
+      </div>
+      <div class="pane-body">
+        <div class="section-card">
+          <div class="section-head">
+            <h3>Project Brief</h3>
+            <button class="btn sm subtle" id="btnSaveProject">Save</button>
+          </div>
+          <div class="field">
+            <label class="label" for="projTitle">Title</label>
+            <input class="input" id="projTitle" />
+          </div>
+          <div class="field">
+            <label class="label" for="projBrief">Creative Brief</label>
+            <textarea class="input" id="projBrief" rows="3"></textarea>
+          </div>
+          <div class="grid-3">
+            <div class="field">
+              <label class="label" for="projWidth">Width</label>
+              <input class="input mono" id="projWidth" type="number" />
+            </div>
+            <div class="field">
+              <label class="label" for="projHeight">Height</label>
+              <input class="input mono" id="projHeight" type="number" />
+            </div>
+            <div class="field">
+              <label class="label" for="projFps">FPS</label>
+              <input class="input mono" id="projFps" type="number" />
+            </div>
+          </div>
+          <div class="row">
+            <button class="btn sm" id="btnAutoPlan">Auto-Plan</button>
+            <button class="btn sm" id="btnOpenScriptLeft">Edit Script</button>
+            <button class="btn sm danger" id="btnDeleteProject" style="margin-left:auto;">Delete</button>
+          </div>
+        </div>
+
+        <div class="section-card">
+          <div class="section-head">
+            <h3>Background Music</h3>
+            <span class="mono muted" id="bgVolLabel">25%</span>
+          </div>
+          <div class="row">
+            <input type="range" id="bgMusicVol" min="0" max="100" value="25" style="flex:1;" />
+          </div>
+          <div class="row">
+            <input type="file" id="bgMusicFile" accept="audio/*" hidden />
+            <button class="btn sm" id="btnUploadBgMusic">Upload Music</button>
+            <button class="btn sm subtle" id="btnClearBgMusic">Clear</button>
+          </div>
+          <div class="muted mono" id="bgMusicStatus" style="word-break:break-all;">No music track</div>
+        </div>
+
+        <div class="section-card">
+          <div class="section-head">
+            <h3>Brand Identity</h3>
+            <button class="btn sm" id="btnOpenBrandLeft">Configure</button>
+          </div>
+          <div class="row-between">
+            <span id="brandSummaryName" style="font-weight:600;">Quantos Brand</span>
+            <span class="row" id="brandSummarySwatches"></span>
+          </div>
+          <div class="muted mono" id="brandSummaryMeta">Font: System Sans · Wordmark: SAKUEI</div>
+        </div>
+
+        <div class="section-card">
+          <div class="section-head">
+            <h3>Approval Gates</h3>
+            <span class="badge" id="gatesSummaryBadge">0/0</span>
+          </div>
+          <div id="gatesList" style="display:flex;flex-direction:column;gap:8px;"></div>
+        </div>
+
+        <div class="section-card">
+          <div class="section-head">
+            <h3>Cost Ledger</h3>
+            <span class="badge ok" id="costTotalBadge">$0.00</span>
+          </div>
+          <div id="costsList" style="display:flex;flex-direction:column;gap:5px;"></div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- CENTER PANE: MONITOR + 3-TRACK TIMELINE -->
+    <section class="pane center">
+      <div class="stage-split">
+        <div class="monitor-wrap">
+          <div class="monitor-toolbar">
+            <div class="segmented" role="tablist">
+              <button class="active" id="tabStoryboard">Storyboard Monitor</button>
+              <button id="tabMaster">Master MP4</button>
+            </div>
+            <div class="row">
+              <label class="row" style="font-size:12px;color:var(--text-soft);cursor:pointer;">
+                <input type="checkbox" id="chkBurnCaptions" checked /> Burn Captions
+              </label>
+              <label class="row" style="font-size:12px;color:var(--text-soft);cursor:pointer;">
+                <input type="checkbox" id="chkForceDraft" checked /> Draft Mode
+              </label>
+              <button class="btn sm" id="btnRenderDraft">Quick Draft</button>
+            </div>
+          </div>
+
+          <div class="monitor-stage">
+            <!-- Storyboard Live Branded Preview -->
+            <div class="preview-frame" id="previewFrame">
+              <div class="preview-bg" id="pvBg"></div>
+              <div class="preview-scrim"></div>
+              <div class="pv-wordmark pos-top-left" id="pvWordmark">SAKUEI</div>
+              <div class="pv-logo pos-top-right" id="pvLogo" style="display:none;"><img id="pvLogoImg" alt="Brand logo" /></div>
+              <div class="pv-overlay" id="pvOverlay"><img id="pvOverlayImg" alt="Shot graphic overlay" /></div>
+              <div class="pv-center-title" id="pvCenterTitle">
+                <h2 id="pvTitle">Select or create a shot</h2>
+                <p id="pvNarration">Sakuei Studio renders branded H.264 MP4s with voiceover, graphics, logos, wordmarks, and SRT subtitles.</p>
+              </div>
+              <div class="pv-lower-third" id="pvLowerThird" style="display:none;">
+                <div class="lt-title" id="pvLtTitle"></div>
+                <div class="lt-sub" id="pvLtSub"></div>
+              </div>
+              <div class="pv-caption" id="pvCaptionWrap" style="display:none;"><span id="pvCaption"></span></div>
+            </div>
+
+            <!-- Rendered Master Video Player -->
+            <div class="master-player" id="masterPlayer">
+              <video id="masterVideo" controls crossorigin="anonymous"></video>
+              <div class="row" id="masterLinks"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3-TRACK NLE TIMELINE -->
+        <div class="timeline-dock">
+          <div class="timeline-head">
+            <div class="row">
+              <span class="pane-title">Timeline</span>
+              <span class="badge mono" id="timelineMeta">0 shots · 0.0s</span>
+            </div>
+            <div class="row">
+              <button class="btn sm" id="btnMoveLeft" title="Move shot earlier">←</button>
+              <button class="btn sm" id="btnMoveRight" title="Move shot later">→</button>
+              <button class="btn sm primary" id="btnAddShot">+ Add Shot</button>
+            </div>
+          </div>
+          <div class="tracks-scroll">
+            <div class="track-row">
+              <div class="track-label"><strong>V1</strong><span>SHOTS</span></div>
+              <div class="track-lane" id="trackV1"></div>
+            </div>
+            <div class="track-row compact">
+              <div class="track-label"><strong>A1</strong><span>VOICE</span></div>
+              <div class="track-lane" id="trackA1"></div>
+            </div>
+            <div class="track-row compact">
+              <div class="track-label"><strong>T1</strong><span>SRT</span></div>
+              <div class="track-lane" id="trackT1"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT PANE: SHOT INSPECTOR (VISUAL, GRAPHIC OVERLAY, LOWER-THIRD, VOICEOVER) -->
+    <aside class="pane right">
+      <div class="pane-head">
+        <span class="pane-title">Shot Inspector</span>
+        <div class="row">
+          <button class="btn sm primary" id="btnSaveShot">Save Shot</button>
+          <button class="btn sm danger" id="btnDeleteShot">Del</button>
+        </div>
+      </div>
+      <div class="pane-body" id="inspectorBody">
+        <div class="section-card">
+          <div class="section-head">
+            <h3>Scene &amp; Script</h3>
+            <span class="badge mono" id="shotIdBadge">—</span>
+          </div>
+          <div class="field">
+            <label class="label" for="shTitle">Shot Title</label>
+            <input class="input" id="shTitle" />
+          </div>
+          <div class="field">
+            <label class="label" for="shNarration">Voiceover Script (Narration)</label>
+            <textarea class="input" id="shNarration" rows="3"></textarea>
+          </div>
+          <div class="field">
+            <label class="label" for="shCaption">On-Screen Caption / SRT</label>
+            <input class="input" id="shCaption" />
+          </div>
+          <div class="grid-3">
+            <div class="field">
+              <label class="label" for="shDuration">Duration (ms)</label>
+              <input class="input mono" id="shDuration" type="number" step="100" />
+            </div>
+            <div class="field">
+              <label class="label" for="shMotion">Motion</label>
+              <select class="input" id="shMotion">
+                <option value="zoom_in">zoom_in</option>
+                <option value="zoom_out">zoom_out</option>
+                <option value="pan_right">pan_right</option>
+                <option value="pan_left">pan_left</option>
+                <option value="static">static</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="label" for="shTransition">Transition</label>
+              <select class="input" id="shTransition">
+                <option value="fade">fade</option>
+                <option value="cut">cut</option>
+                <option value="slide">slide</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="section-card">
+          <div class="section-head">
+            <h3>Voiceover Audio (TTS / Upload)</h3>
+            <span class="badge" id="voBadge">None</span>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label class="label" for="ttsProvider">TTS Engine</label>
+              <select class="input" id="ttsProvider"></select>
+            </div>
+            <div class="field">
+              <label class="label" for="ttsVoice">Voice</label>
+              <input class="input mono" id="ttsVoice" placeholder="en-us" />
+            </div>
+          </div>
+          <div class="row">
+            <button class="btn sm primary" id="btnGenTts">Synthesize VO</button>
+            <input type="file" id="voUploadFile" accept="audio/*" hidden />
+            <button class="btn sm" id="btnUploadVo">Upload Audio</button>
+            <button class="btn sm subtle" id="btnClearVo">Clear</button>
+          </div>
+          <canvas class="waveform" id="voWaveform" width="290" height="44"></canvas>
+          <audio id="voAudioPlayer" controls style="width:100%;height:32px;display:none;"></audio>
+          <div class="row-between">
+            <span class="label" style="margin:0;">VO Gain</span>
+            <span class="mono muted" id="voVolLabel">100%</span>
+          </div>
+          <input type="range" id="shVoVol" min="0" max="200" value="100" />
+        </div>
+
+        <div class="section-card">
+          <div class="section-head">
+            <h3>Graphics, Screenshots &amp; Lower-Third</h3>
+            <span class="badge accent" id="overlayBadge">none</span>
+          </div>
+          <div class="field">
+            <label class="label" for="shOverlayStyle">Overlay Presentation</label>
+            <select class="input" id="shOverlayStyle">
+              <option value="none">None</option>
+              <option value="screenshot_frame">Framed Screenshot (Quantos Bezel)</option>
+              <option value="pip_right">Picture-in-Picture (Right)</option>
+              <option value="pip_left">Picture-in-Picture (Left)</option>
+              <option value="full_graphic">Full Graphic Overlay</option>
+            </select>
+          </div>
+          <div class="dropzone" id="overlayDropzone">
+            Drop screenshot / graphic PNG here or click to upload
+            <input type="file" id="overlayFile" accept="image/*" hidden />
+          </div>
+          <div class="row-between">
+            <span class="muted mono" id="overlayPathText" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:210px;">No graphic attached</span>
+            <button class="btn sm subtle" id="btnClearOverlay">Clear</button>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label class="label" for="shLtTitle">Lower-Third Title</label>
+              <input class="input" id="shLtTitle" placeholder="e.g. Dr. Elena Vance" />
+            </div>
+            <div class="field">
+              <label class="label" for="shLtSub">Lower-Third Subtitle</label>
+              <input class="input" id="shLtSub" placeholder="e.g. Chief Architect" />
+            </div>
+          </div>
+        </div>
+
+        <div class="section-card">
+          <div class="section-head">
+            <h3>Background Visual &amp; Stock</h3>
+            <span class="badge" id="mediaKindBadge">gradient_card</span>
+          </div>
+          <div class="field">
+            <label class="label" for="shVisualPrompt">Visual Direction / Prompt</label>
+            <textarea class="input" id="shVisualPrompt" rows="2"></textarea>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label class="label" for="shBgColor">Canvas Color</label>
+              <input class="input" id="shBgColor" type="color" value="#0c131d" style="padding:2px;" />
+            </div>
+            <div class="field">
+              <label class="label" for="shAccentColor">Accent Color</label>
+              <input class="input" id="shAccentColor" type="color" value="#78b6ff" style="padding:2px;" />
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label class="label" for="mediaProvider">Generator</label>
+              <select class="input" id="mediaProvider"></select>
+            </div>
+            <div class="field" style="justify-content:flex-end;">
+              <button class="btn sm" id="btnGenAsset">Generate Visual</button>
+            </div>
+          </div>
+          <div class="dropzone" id="mediaDropzone">
+            Drop background image or video clip (PNG/JPG/MP4)
+            <input type="file" id="mediaFile" accept="image/*,video/*" hidden />
+          </div>
+          <div class="row">
+            <button class="btn sm" id="btnPickStockForShot">Browse Stock Archive</button>
+            <button class="btn sm subtle" id="btnResetCard">Use Color Card</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- QUANTOS 26PX DESKTOP STATUS BAR -->
+  <footer class="statusbar">
+    <div class="status-group">
+      <span><i class="status-dot" id="sbFfmpegDot"></i> <span id="sbFfmpeg">FFmpeg</span></span>
+      <span><i class="status-dot" id="sbEspeakDot"></i> <span id="sbEspeak">eSpeak NG</span></span>
+      <span>MCP: <strong id="sbMcpMode">auto</strong></span>
+    </div>
+    <div class="status-group">
+      <span id="sbResolution">1280×720 @ 30fps</span>
+      <span id="sbDuration">0.0s</span>
+      <span id="sbCost">$0.00</span>
+      <span>Sakuei v0.2.0 · Atomic 22</span>
+    </div>
+  </footer>
+
+  <!-- ANDROID / MOBILE BOTTOM NAVIGATION -->
+  <nav class="mobile-nav" id="mobileNav" aria-label="Studio navigation">
+    <button class="active" data-mtab="stage">Stage</button>
+    <button data-mtab="gates">Gates</button>
+    <button data-mtab="inspector">Shot</button>
+    <button data-mmodal="brandModal">Brand</button>
+    <button data-mmodal="scriptModal">Script</button>
+  </nav>
+</div>
+
+<!-- MODAL: NEW PROJECT -->
+<div class="modal-backdrop" id="newProjectModal">
+  <div class="modal narrow">
+    <div class="modal-head">
+      <h2>New Production</h2>
+      <button class="btn sm subtle" data-close="newProjectModal">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="field">
+        <label class="label" for="npTitle">Project Title</label>
+        <input class="input" id="npTitle" placeholder="e.g. Quantos Q1 Launch Film" />
+      </div>
+      <div class="field">
+        <label class="label" for="npPipeline">Pipeline Template</label>
+        <select class="input" id="npPipeline"></select>
+      </div>
+      <div class="field">
+        <label class="label" for="npBrief">Creative Brief</label>
+        <textarea class="input" id="npBrief" rows="4" placeholder="Describe your film beats. Each sentence becomes a planned shot."></textarea>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn subtle" data-close="newProjectModal">Cancel</button>
+      <button class="btn primary" id="btnCreateProjectConfirm">Create Production</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL: SCRIPT + VOICEOVER STUDIO -->
+<div class="modal-backdrop" id="scriptModal">
+  <div class="modal">
+    <div class="modal-head">
+      <h2>Script &amp; Voiceover Studio</h2>
+      <button class="btn sm subtle" data-close="scriptModal">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="row-between">
+        <span class="muted">Supports structured YAML (<code>scenes:</code>) or Markdown (<code>## Scene</code>, <code>VO:</code>, <code>CAPTION:</code>, <code>VISUAL:</code>, <code>OVERLAY:</code>, <code>LOWER_THIRD:</code>).</span>
+        <button class="btn sm" id="btnLoadExampleScript">Load Example</button>
+      </div>
+      <textarea class="input code" id="scriptText" rows="14" placeholder="## Opening Hook&#10;VO: Meet Sakuei, the native agentic video workbench.&#10;CAPTION: Native agentic film studio&#10;LOWER_THIRD: Sakuei Studio | Atomic 22 Industries&#10;DURATION: 4000"></textarea>
+      <div class="grid-3">
+        <div class="field">
+          <label class="label" for="scriptTtsProvider">Voiceover Engine</label>
+          <select class="input" id="scriptTtsProvider"></select>
+        </div>
+        <div class="field">
+          <label class="label" for="scriptTtsVoice">Voice</label>
+          <input class="input mono" id="scriptTtsVoice" value="en-us" />
+        </div>
+        <div class="field" style="justify-content:flex-end;gap:6px;">
+          <label class="row" style="font-size:12px;"><input type="checkbox" id="scriptAutoVoice" checked /> Auto-synthesize voiceovers</label>
+          <label class="row" style="font-size:12px;"><input type="checkbox" id="scriptReplace" checked /> Replace existing shots</label>
+        </div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn subtle" data-close="scriptModal">Cancel</button>
+      <button class="btn primary" id="btnApplyScript">Apply Script to Timeline</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL: BRAND KIT STUDIO -->
+<div class="modal-backdrop" id="brandModal">
+  <div class="modal">
+    <div class="modal-head">
+      <h2>Brand Kit — Fonts, Logos, Wordmarks &amp; Palette</h2>
+      <button class="btn sm subtle" data-close="brandModal">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="grid-2">
+        <div class="field">
+          <label class="label" for="bkName">Brand Kit Name</label>
+          <input class="input" id="bkName" />
+        </div>
+        <div class="field" style="justify-content:flex-end;">
+          <button class="btn sm" id="btnQuantosPreset">Apply Quantos Palette</button>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="section-card">
+          <h3>Color System</h3>
+          <div class="grid-2">
+            <div class="field"><label class="label" for="bkPrimary">Primary Accent</label><input class="input" type="color" id="bkPrimary" style="padding:2px;" /></div>
+            <div class="field"><label class="label" for="bkSecondary">Secondary</label><input class="input" type="color" id="bkSecondary" style="padding:2px;" /></div>
+            <div class="field"><label class="label" for="bkBg">Canvas BG</label><input class="input" type="color" id="bkBg" style="padding:2px;" /></div>
+            <div class="field"><label class="label" for="bkText">Text Color</label><input class="input" type="color" id="bkText" style="padding:2px;" /></div>
+          </div>
+          <label class="row" style="font-size:12.5px;"><input type="checkbox" id="bkShowLt" checked /> Enable Lower-Third Banners in Renders</label>
+        </div>
+
+        <div class="section-card">
+          <h3>Brand Typography</h3>
+          <div class="field">
+            <label class="label" for="bkFontSelect">System Font</label>
+            <select class="input" id="bkFontSelect"></select>
+          </div>
+          <div class="dropzone" id="bkFontDropzone">
+            Upload custom brand font (.ttf / .otf)
+            <input type="file" id="bkFontFile" accept=".ttf,.otf,.woff,.woff2" hidden />
+          </div>
+          <div class="muted mono" id="bkFontStatus" style="word-break:break-all;">Using system font</div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="section-card">
+          <h3>Corner Logo</h3>
+          <div class="dropzone" id="bkLogoDropzone">
+            Upload logo image (PNG / SVG / JPG)
+            <input type="file" id="bkLogoFile" accept="image/*" hidden />
+          </div>
+          <div class="row-between">
+            <span class="muted mono" id="bkLogoStatus">No logo uploaded</span>
+            <button class="btn sm subtle" id="btnClearLogo">Clear</button>
+          </div>
+          <div class="grid-3">
+            <div class="field">
+              <label class="label" for="bkLogoPos">Position</label>
+              <select class="input" id="bkLogoPos">
+                <option value="top-right">top-right</option>
+                <option value="top-left">top-left</option>
+                <option value="bottom-right">bottom-right</option>
+                <option value="bottom-left">bottom-left</option>
+                <option value="hidden">hidden</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="label" for="bkLogoScale">Scale (%)</label>
+              <input class="input mono" type="number" id="bkLogoScale" min="4" max="35" value="10" />
+            </div>
+            <div class="field">
+              <label class="label" for="bkLogoOpacity">Opacity (%)</label>
+              <input class="input mono" type="number" id="bkLogoOpacity" min="10" max="100" value="90" />
+            </div>
+          </div>
+        </div>
+
+        <div class="section-card">
+          <h3>Wordmark (Text or Graphic)</h3>
+          <div class="field">
+            <label class="label" for="bkWordmarkText">Typographic Wordmark</label>
+            <input class="input mono" id="bkWordmarkText" placeholder="SAKUEI" />
+          </div>
+          <div class="dropzone" id="bkWordmarkDropzone">
+            Or upload transparent wordmark PNG/SVG
+            <input type="file" id="bkWordmarkFile" accept="image/*" hidden />
+          </div>
+          <div class="row-between">
+            <span class="muted mono" id="bkWordmarkStatus">Text wordmark active</span>
+            <button class="btn sm subtle" id="btnClearWordmarkImg">Use Text</button>
+          </div>
+          <div class="field">
+            <label class="label" for="bkWordmarkPos">Placement</label>
+            <select class="input" id="bkWordmarkPos">
+              <option value="top-left">top-left</option>
+              <option value="top-right">top-right</option>
+              <option value="bottom-left">bottom-left</option>
+              <option value="bottom-right">bottom-right</option>
+              <option value="intro-outro">intro-outro (first &amp; last shot)</option>
+              <option value="hidden">hidden</option>
+            </select>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn subtle" data-close="brandModal">Cancel</button>
+      <button class="btn primary" id="btnSaveBrandKit">Save Brand Kit</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL: STOCK ARCHIVE (NASA / WIKIMEDIA / PEXELS) -->
+<div class="modal-backdrop" id="stockModal">
+  <div class="modal">
+    <div class="modal-head">
+      <h2>Stock &amp; Archival Media</h2>
+      <button class="btn sm subtle" data-close="stockModal">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="row">
+        <select class="input" id="stockProvider" style="width:180px;"></select>
+        <input class="input" id="stockQuery" placeholder="Search NASA space, Wikimedia architecture, Pexels..." style="flex:1;" value="nebula" />
+        <button class="btn primary" id="btnStockSearch">Search</button>
+      </div>
+      <div class="muted" id="stockStatus">Public-domain NASA &amp; Wikimedia archives work out of the box with zero API keys.</div>
+      <div class="stock-grid" id="stockResults"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn subtle" data-close="stockModal">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL: MCP AGENTIC CONTROL CENTER -->
+<div class="modal-backdrop" id="mcpModal">
+  <div class="modal">
+    <div class="modal-head">
+      <h2>MCP Agentic Control Center</h2>
+      <button class="btn sm subtle" data-close="mcpModal">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="section-card">
+        <div class="section-head">
+          <h3>Agent Policy &amp; Guardrails</h3>
+          <button class="btn sm primary" id="btnSaveMcpConfig">Save Policy</button>
+        </div>
+        <div class="grid-3">
+          <div class="field">
+            <label class="label" for="mcpPolicyMode">Policy Mode</label>
+            <select class="input" id="mcpPolicyMode">
+              <option value="auto">auto (Full agentic autonomy)</option>
+              <option value="gated">gated (Requires approved gates to render)</option>
+              <option value="readonly">readonly (Inspect &amp; search only)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="label" for="mcpDefTts">Default TTS</label>
+            <input class="input mono" id="mcpDefTts" value="espeak-ng" />
+          </div>
+          <div class="field">
+            <label class="label" for="mcpDefVoice">Default Voice</label>
+            <input class="input mono" id="mcpDefVoice" value="en-us" />
+          </div>
+        </div>
+        <div class="grid-3">
+          <div class="field">
+            <label class="label" for="mcpDefMedia">Default Media Provider</label>
+            <input class="input mono" id="mcpDefMedia" value="local-procedural" />
+          </div>
+          <div class="field">
+            <label class="label" for="mcpDefStock">Default Stock Provider</label>
+            <input class="input mono" id="mcpDefStock" value="nasa" />
+          </div>
+          <div class="field" style="justify-content:flex-end;gap:5px;">
+            <label class="row" style="font-size:12px;"><input type="checkbox" id="mcpAllowCloud" checked /> Allow Cloud Providers</label>
+            <label class="row" style="font-size:12px;"><input type="checkbox" id="mcpAllowDestructive" checked /> Allow Destructive Ops</label>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="section-card">
+          <div class="section-head">
+            <h3>Stdio MCP Config (Claude / Cursor / Antigravity)</h3>
+            <button class="btn sm" id="btnCopyStdio">Copy JSON</button>
+          </div>
+          <pre class="code-box" id="mcpStdioSnippet"></pre>
+        </div>
+        <div class="section-card">
+          <div class="section-head">
+            <h3>HTTP MCP &amp; Android Companion</h3>
+            <button class="btn sm" id="btnCopyHttp">Copy URL</button>
+          </div>
+          <pre class="code-box" id="mcpHttpSnippet"></pre>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <div class="section-head">
+          <h3>Live MCP Tool Registry</h3>
+          <button class="btn sm" id="btnTestMcp">Ping /mcp &amp; List Tools</button>
+        </div>
+        <div class="muted" id="mcpTestStatus">Click "Ping /mcp &amp; List Tools" to verify live JSON-RPC 2.0 tool discovery.</div>
+        <div class="tool-list" id="mcpToolsList"></div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn subtle" data-close="mcpModal">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL: YAML PIPELINES -->
+<div class="modal-backdrop" id="pipelinesModal">
+  <div class="modal">
+    <div class="modal-head">
+      <h2>YAML Pipeline Validator</h2>
+      <button class="btn sm subtle" data-close="pipelinesModal">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="row">
+        <select class="input" id="plInspectSelect" style="max-width:260px;"></select>
+        <button class="btn primary" id="btnValidateYaml">Validate YAML</button>
+        <span class="badge" id="plValidBadge">Ready</span>
+      </div>
+      <textarea class="input code" id="plYamlEditor" rows="15"></textarea>
+    </div>
+    <div class="modal-foot">
+      <button class="btn subtle" data-close="pipelinesModal">Close</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const state = {
+    health: null,
+    pipelines: [],
+    providers: [],
+    ttsProviders: [],
+    stockProviders: [],
+    fonts: [],
+    mcpConfig: null,
+    projects: [],
+    bundle: null,
+    selectedShotId: null,
+    dragShotId: null,
+    draftBrand: null,
+  };
+
+  function toast(msg, isErr = false) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.className = 'toast show' + (isErr ? ' err' : '');
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => el.classList.remove('show'), 3200);
+  }
+
+  async function api(path, opts = {}) {
+    const res = await fetch(path, opts);
+    const txt = await res.text();
+    let data = null;
+    try { data = txt ? JSON.parse(txt) : null; } catch { data = txt; }
+    if (!res.ok) {
+      throw new Error((data && data.error) ? data.error : `HTTP ${res.status}`);
+    }
+    return data;
+  }
+
+  async function apiJson(path, method, body) {
+    return api(path, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  }
+
+  async function uploadProjectFile(file, kind) {
+    if (!state.bundle) throw new Error('No active project');
+    const buf = await file.arrayBuffer();
+    return api(`/api/projects/${state.bundle.project.id}/upload`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'x-sakuei-filename': file.name,
+        'x-sakuei-kind': kind,
+      },
+      body: buf,
+    });
+  }
+
+  function fmtSec(ms) { return `${(ms / 1000).toFixed(1)}s`; }
+  function fmtMoney(cents) { return `$${(cents / 100).toFixed(2)}`; }
+
+  function openModal(id) { $(id).classList.add('open'); }
+  function closeModal(id) { $(id).classList.remove('open'); }
+  document.querySelectorAll('[data-close]').forEach((b) =>
+    b.addEventListener('click', () => closeModal(b.dataset.close))
+  );
+  document.querySelectorAll('.modal-backdrop').forEach((bg) =>
+    bg.addEventListener('click', (e) => { if (e.target === bg) bg.classList.remove('open'); })
+  );
+
+  // Quantos Theme + Accent Presets
+  function applyTheme(theme, accent) {
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.dataset.accent = accent;
+    localStorage.setItem('sakuei_theme', theme);
+    localStorage.setItem('sakuei_accent', accent);
+    document.querySelectorAll('.accent-dot').forEach((d) =>
+      d.classList.toggle('active', d.dataset.accent === accent)
+    );
+  }
+  const savedTheme = localStorage.getItem('sakuei_theme') || 'dark';
+  const savedAccent = localStorage.getItem('sakuei_accent') || 'blue';
+  applyTheme(savedTheme, savedAccent);
+  $('btnTheme').addEventListener('click', () => {
+    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    applyTheme(next, document.documentElement.dataset.accent || 'blue');
+  });
+  document.querySelectorAll('.accent-dot').forEach((d) =>
+    d.addEventListener('click', () => applyTheme(document.documentElement.dataset.theme || 'dark', d.dataset.accent))
+  );
+
+  // Mobile Bottom Nav
+  document.querySelectorAll('#mobileNav button').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (btn.dataset.mmodal) {
+        if (btn.dataset.mmodal === 'brandModal') openBrandModal();
+        else openModal(btn.dataset.mmodal);
+        return;
+      }
+      const tab = btn.dataset.mtab;
+      $('workspace').dataset.tab = tab;
+      document.querySelectorAll('#mobileNav button').forEach((x) =>
+        x.classList.toggle('active', x.dataset.mtab === tab)
+      );
+    });
+  });
+
+  // Dynamic Brand Font Loader
+  function applyBrandFontFace(bk) {
+    const styleEl = $('brand-font-style');
+    if (bk && bk.font_url) {
+      styleEl.textContent = `@font-face { font-family: 'SakueiBrandFont'; src: url('${bk.font_url}'); font-display: swap; }`;
+      document.documentElement.style.setProperty('--brand-font', `'SakueiBrandFont', var(--font-body)`);
+    } else {
+      styleEl.textContent = '';
+      document.documentElement.style.setProperty('--brand-font', `var(--font-body)`);
+    }
+  }
+
+  function currentShot() {
+    if (!state.bundle) return null;
+    return state.bundle.shots.find((s) => s.id === state.selectedShotId) || state.bundle.shots[0] || null;
+  }
+
+  async function bootstrap() {
+    try {
+      const [health, pipelines, providers, ttsProviders, stockProviders, fonts, mcpConfig, projects] = await Promise.all([
+        api('/api/health'),
+        api('/api/pipelines'),
+        api('/api/providers'),
+        api('/api/tts/providers'),
+        api('/api/stock/providers'),
+        api('/api/fonts'),
+        api('/api/mcp/config'),
+        api('/api/projects'),
+      ]);
+      state.health = health;
+      state.pipelines = pipelines;
+      state.providers = providers;
+      state.ttsProviders = ttsProviders;
+      state.stockProviders = stockProviders;
+      state.fonts = fonts;
+      state.mcpConfig = mcpConfig;
+      state.projects = projects;
+
+      renderHealth();
+      renderStaticSelects();
+      renderProjectSelect();
+
+      if (projects.length > 0) {
+        await loadProject(projects[0].id);
+      } else {
+        const created = await apiJson('/api/projects', 'POST', {
+          title: 'Sakuei Launch Cut',
+          brief: 'Introduce Sakuei as a native agentic video studio. Showcase custom fonts, logos, wordmarks, and voiceover narration. Deliver crisp H.264 masters from one binary.',
+          pipeline_id: 'explainer',
+          auto_plan: true,
+        });
+        state.projects = [created.project];
+        renderProjectSelect();
+        state.bundle = created;
+        state.selectedShotId = created.shots[0] ? created.shots[0].id : null;
+        renderBundle();
+      }
+    } catch (e) {
+      toast('Init failed: ' + e.message, true);
+    }
+  }
+
+  function renderHealth() {
+    const h = state.health;
+    if (!h) return;
+    $('sbFfmpegDot').className = 'status-dot' + (h.ffmpeg_available ? '' : ' err');
+    $('sbFfmpeg').textContent = h.ffmpeg_available ? 'FFmpeg ready' : 'FFmpeg missing';
+    $('sbEspeakDot').className = 'status-dot' + (h.espeak_available ? '' : ' warn');
+    $('sbEspeak').textContent = h.espeak_available ? 'eSpeak NG ready' : 'eSpeak missing';
+    const mode = (state.mcpConfig && state.mcpConfig.policy_mode) || h.mcp_policy_mode || 'auto';
+    $('sbMcpMode').textContent = mode;
+    $('mcpPolicyPill').textContent = mode;
+  }
+
+  function renderStaticSelects() {
+    $('npPipeline').innerHTML = state.pipelines.map((p) => `<option value="${p.id}">${p.name} (${p.default_width}×${p.default_height})</option>`).join('');
+    $('plInspectSelect').innerHTML = state.pipelines.map((p) => `<option value="${p.id}">${p.name}</option>`).join('');
+    if (state.pipelines[0]) $('plYamlEditor').value = state.pipelines[0].yaml_source || '';
+
+    $('mediaProvider').innerHTML = state.providers.map((p) =>
+      `<option value="${p.id}">${p.name}${p.configured ? '' : ' (needs ' + p.env_var + ')'}</option>`
+    ).join('');
+
+    const ttsOpts = state.ttsProviders.map((p) =>
+      `<option value="${p.id}">${p.name}${p.configured ? '' : ' (needs ' + p.env_var + ')'}</option>`
+    ).join('');
+    $('ttsProvider').innerHTML = ttsOpts;
+    $('scriptTtsProvider').innerHTML = ttsOpts;
+
+    $('stockProvider').innerHTML = state.stockProviders.map((p) =>
+      `<option value="${p.id}">${p.name}${p.configured ? '' : ' (needs ' + p.env_var + ')'}</option>`
+    ).join('');
+
+    $('bkFontSelect').innerHTML = state.fonts.map((f) =>
+      `<option value="${f.path}" data-name="${f.name}">${f.name}</option>`
+    ).join('');
+  }
+
+  function renderProjectSelect() {
+    const sel = $('projectSelect');
+    sel.innerHTML = state.projects.map((p) => `<option value="${p.id}">${p.title}</option>`).join('');
+    if (state.bundle) sel.value = String(state.bundle.project.id);
+  }
+
+  async function loadProject(id) {
+    const bundle = await api(`/api/projects/${id}`);
+    state.bundle = bundle;
+    if (!bundle.shots.some((s) => s.id === state.selectedShotId)) {
+      state.selectedShotId = bundle.shots[0] ? bundle.shots[0].id : null;
+    }
+    renderProjectSelect();
+    renderBundle();
+  }
+
+  function renderBundle() {
+    const b = state.bundle;
+    if (!b) return;
+    const p = b.project;
+    const bk = b.brand_kit;
+    applyBrandFontFace(bk);
+
+    $('pipelineBadge').textContent = p.pipeline_id;
+    $('projTitle').value = p.title;
+    $('projBrief').value = p.brief;
+    $('projWidth').value = p.width;
+    $('projHeight').value = p.height;
+    $('projFps').value = p.fps;
+    $('bgMusicVol').value = p.bg_music_volume;
+    $('bgVolLabel').textContent = `${p.bg_music_volume}%`;
+    $('bgMusicStatus').textContent = p.bg_music_path ? p.bg_music_path.split('/').pop() : 'No music track';
+
+    // Brand summary
+    $('brandSummaryName').textContent = bk.name || 'Quantos Brand';
+    $('brandSummarySwatches').innerHTML = [bk.primary_color, bk.secondary_color, bk.bg_color].map((c) =>
+      `<span style="width:12px;height:12px;border-radius:3px;background:${c};border:1px solid var(--line-strong);display:inline-block;"></span>`
+    ).join('');
+    $('brandSummaryMeta').textContent = `Font: ${bk.font_name || 'System'} · Wordmark: ${bk.wordmark_url ? 'Image' : (bk.wordmark_text || 'Hidden')}`;
+
+    // Status bar
+    $('sbResolution').textContent = `${p.width}×${p.height} @ ${p.fps}fps`;
+    $('sbDuration').textContent = fmtSec(b.total_duration_ms);
+    $('sbCost').textContent = fmtMoney(b.total_cost_cents);
+    $('timelineMeta').textContent = `${b.shots.length} shots · ${fmtSec(b.total_duration_ms)}`;
+
+    // Gates
+    const reqGates = b.stages.filter((g) => g.gate_required === 1);
+    const okGates = reqGates.filter((g) => g.status === 'approved');
+    $('gatesSummaryBadge').textContent = `${okGates.length}/${reqGates.length} approved`;
+    $('gatesSummaryBadge').className = 'badge ' + (b.all_gates_approved ? 'ok' : 'warn');
+    $('gatesList').innerHTML = b.stages.map((g) => {
+      const cls = g.status === 'approved' ? 'approved' : (g.status === 'rejected' ? 'rejected' : '');
+      const bdg = g.status === 'approved' ? 'ok' : (g.status === 'rejected' ? 'danger' : 'warn');
+      return `<div class="gate-item ${cls}">
+        <div class="row-between">
+          <span class="gate-name">${g.title}</span>
+          <span class="badge ${bdg}">${g.status}</span>
+        </div>
+        <div class="gate-desc">${g.description}</div>
+        <div class="row">
+          <button class="btn sm ok" data-gate="${g.stage_key}" data-status="approved">Approve</button>
+          <button class="btn sm danger" data-gate="${g.stage_key}" data-status="rejected">Hold</button>
+        </div>
+      </div>`;
+    }).join('');
+    $('gatesList').querySelectorAll('button[data-gate]').forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        try {
+          await apiJson(`/api/projects/${p.id}/gates/${btn.dataset.gate}`, 'POST', { status: btn.dataset.status, notes: '' });
+          await loadProject(p.id);
+          toast(`Gate "${btn.dataset.gate}" → ${btn.dataset.status}`);
+        } catch (e) { toast(e.message, true); }
+      })
+    );
+
+    // Costs
+    $('costTotalBadge').textContent = fmtMoney(b.total_cost_cents);
+    $('costsList').innerHTML = b.costs.length
+      ? b.costs.slice(0, 8).map((c) => `<div class="row-between" style="font-size:11.5px;"><span class="muted">${c.provider} · ${c.operation}</span><span class="mono">${fmtMoney(c.cost_cents)}</span></div>`).join('')
+      : '<div class="muted">All local operations are $0.00.</div>';
+
+    // Master player links
+    if (b.renders && b.renders.length > 0) {
+      const latest = b.renders[0];
+      const v = $('masterVideo');
+      v.innerHTML = '';
+      v.src = latest.media_url + '?t=' + latest.created_at;
+      if (latest.srt_url) {
+        const track = document.createElement('track');
+        track.kind = 'subtitles';
+        track.label = 'Captions';
+        track.default = true;
+        track.src = latest.srt_url;
+        v.appendChild(track);
+      }
+      $('masterLinks').innerHTML = `
+        <a class="btn sm primary" href="${latest.media_url}" download>Download MP4 (${(latest.size_bytes / 1024).toFixed(0)} KB)</a>
+        <a class="btn sm" href="${latest.srt_url}" download>Download SRT</a>
+        <span class="badge ok">${fmtSec(latest.duration_ms)}</span>
+      `;
+    } else {
+      $('masterVideo').removeAttribute('src');
+      $('masterLinks').innerHTML = '<span class="muted">No render yet. Click "Render MP4" to build your branded master.</span>';
+    }
+
+    renderTimeline();
+    renderInspector();
+    renderMonitor();
+  }
+
+  function renderTimeline() {
+    const b = state.bundle;
+    if (!b) return;
+    const shots = b.shots;
+    const v1 = $('trackV1');
+    const a1 = $('trackA1');
+    const t1 = $('trackT1');
+
+    v1.innerHTML = '';
+    a1.innerHTML = '';
+    t1.innerHTML = '';
+
+    shots.forEach((sh, idx) => {
+      const w = Math.max(118, Math.round(sh.duration_ms / 24));
+      const isSel = sh.id === state.selectedShotId;
+
+      const el = document.createElement('div');
+      el.className = 'clip' + (isSel ? ' selected' : '');
+      el.style.width = w + 'px';
+      el.draggable = true;
+      el.dataset.id = sh.id;
+      el.innerHTML = `
+        <div class="clip-title">${idx + 1}. ${sh.title}</div>
+        <div class="clip-meta">
+          <span class="clip-swatch" style="background:${sh.accent_color || '#78b6ff'}"></span>
+          <span>${fmtSec(sh.duration_ms)}</span>
+          ${sh.overlay_style && sh.overlay_style !== 'none' ? '<span>▣</span>' : ''}
+          ${sh.voiceover_url ? '<span>♪</span>' : ''}
+        </div>
+      `;
+      el.addEventListener('click', () => selectShot(sh.id));
+      el.addEventListener('dragstart', () => { state.dragShotId = sh.id; el.classList.add('dragging'); });
+      el.addEventListener('dragend', () => { state.dragShotId = null; el.classList.remove('dragging'); });
+      el.addEventListener('dragover', (e) => { e.preventDefault(); el.classList.add('drag-over'); });
+      el.addEventListener('dragleave', () => el.classList.remove('drag-over'));
+      el.addEventListener('drop', async (e) => {
+        e.preventDefault();
+        el.classList.remove('drag-over');
+        if (!state.dragShotId || state.dragShotId === sh.id) return;
+        const ids = shots.map((x) => x.id);
+        const from = ids.indexOf(state.dragShotId);
+        const to = ids.indexOf(sh.id);
+        if (from < 0 || to < 0) return;
+        ids.splice(to, 0, ids.splice(from, 1)[0]);
+        await reorderShots(ids);
+      });
+      v1.appendChild(el);
+
+      const voEl = document.createElement('div');
+      voEl.className = 'clip-vo' + (sh.voiceover_url ? ' has-audio' : '');
+      voEl.style.width = w + 'px';
+      voEl.textContent = sh.voiceover_url ? `VO · ${sh.voiceover_provider || 'audio'} (${sh.voiceover_volume}%)` : 'Silent bed';
+      voEl.addEventListener('click', () => selectShot(sh.id));
+      a1.appendChild(voEl);
+
+      const srtEl = document.createElement('div');
+      srtEl.className = 'clip-srt';
+      srtEl.style.width = w + 'px';
+      srtEl.textContent = sh.caption_text || '(no caption)';
+      srtEl.addEventListener('click', () => selectShot(sh.id));
+      t1.appendChild(srtEl);
+    });
+  }
+
+  function selectShot(id) {
+    state.selectedShotId = id;
+    renderTimeline();
+    renderInspector();
+    renderMonitor();
+  }
+
+  function renderInspector() {
+    const sh = currentShot();
+    if (!sh) return;
+    $('shotIdBadge').textContent = `#${sh.id} · pos ${sh.order_index + 1}`;
+    $('shTitle').value = sh.title;
+    $('shNarration').value = sh.narration;
+    $('shCaption').value = sh.caption_text;
+    $('shDuration').value = sh.duration_ms;
+    $('shMotion').value = sh.motion || 'zoom_in';
+    $('shTransition').value = sh.transition || 'fade';
+    $('shVisualPrompt').value = sh.visual_prompt;
+    $('shBgColor').value = sh.bg_color || '#0c131d';
+    $('shAccentColor').value = sh.accent_color || '#78b6ff';
+    $('mediaKindBadge').textContent = sh.media_kind;
+
+    // Voiceover
+    $('voBadge').textContent = sh.voiceover_url ? (sh.voiceover_provider || 'attached') : 'None';
+    $('voBadge').className = 'badge ' + (sh.voiceover_url ? 'ok' : '');
+    if (sh.voiceover_provider) $('ttsProvider').value = sh.voiceover_provider;
+    $('ttsVoice').value = sh.voiceover_voice || 'en-us';
+    $('shVoVol').value = sh.voiceover_volume ?? 100;
+    $('voVolLabel').textContent = `${sh.voiceover_volume ?? 100}%`;
+    const player = $('voAudioPlayer');
+    if (sh.voiceover_url) {
+      player.style.display = 'block';
+      player.src = sh.voiceover_url;
+      drawWaveform(sh.voiceover_url);
+    } else {
+      player.style.display = 'none';
+      player.removeAttribute('src');
+      clearWaveform();
+    }
+
+    // Graphics / Screenshots & Lower-Third
+    $('shOverlayStyle').value = sh.overlay_style || 'none';
+    $('overlayBadge').textContent = sh.overlay_style || 'none';
+    $('overlayPathText').textContent = sh.overlay_path ? sh.overlay_path.split('/').pop() : 'No graphic attached';
+    $('shLtTitle').value = sh.lower_third_title || '';
+    $('shLtSub').value = sh.lower_third_subtitle || '';
+  }
+
+  function mediaUrlFromPath(p) {
+    if (!p) return '';
+    const idx = p.indexOf('/projects/');
+    if (idx >= 0) return '/media' + p.slice(idx);
+    return '';
+  }
+
+  function renderMonitor() {
+    const b = state.bundle;
+    const sh = currentShot();
+    if (!b || !sh) return;
+    const bk = b.brand_kit;
+    const frame = $('previewFrame');
+    frame.classList.toggle('vertical', b.project.height > b.project.width);
+    frame.style.setProperty('--pv-primary', bk.primary_color || '#78b6ff');
+
+    // Background
+    const pvBg = $('pvBg');
+    const mUrl = mediaUrlFromPath(sh.media_path);
+    if (sh.media_kind === 'image' && mUrl) {
+      pvBg.style.background = '';
+      pvBg.innerHTML = `<img src="${mUrl}" alt="${sh.title}" />`;
+    } else if (sh.media_kind === 'video' && mUrl) {
+      pvBg.style.background = '';
+      pvBg.innerHTML = `<video src="${mUrl}" muted loop autoplay playsinline></video>`;
+    } else {
+      pvBg.innerHTML = '';
+      pvBg.style.background = `radial-gradient(circle at 22% 20%, ${sh.accent_color || bk.primary_color || '#78b6ff'}44, transparent 58%), linear-gradient(135deg, ${sh.bg_color || bk.bg_color || '#0c131d'}, #141923)`;
+    }
+
+    // Wordmark
+    const wm = $('pvWordmark');
+    const idx = b.shots.findIndex((x) => x.id === sh.id);
+    const isIntroOutro = idx === 0 || idx === b.shots.length - 1;
+    const wmVisible = bk.wordmark_position !== 'hidden' && (bk.wordmark_position !== 'intro-outro' || isIntroOutro) && (bk.wordmark_url || bk.wordmark_text);
+    wm.style.display = wmVisible ? 'inline-flex' : 'none';
+    wm.className = 'pv-wordmark pos-' + (bk.wordmark_position === 'intro-outro' ? 'top-left' : (bk.wordmark_position || 'top-left'));
+    if (bk.wordmark_url) {
+      wm.innerHTML = `<img src="${bk.wordmark_url}" alt="Wordmark" />`;
+    } else {
+      wm.textContent = bk.wordmark_text || 'SAKUEI';
+      wm.style.color = bk.secondary_color || '#edf2fa';
+      wm.style.borderColor = (bk.primary_color || '#78b6ff') + '66';
+    }
+
+    // Logo
+    const logoEl = $('pvLogo');
+    if (bk.logo_url && bk.logo_position !== 'hidden') {
+      logoEl.style.display = 'block';
+      logoEl.className = 'pv-logo pos-' + (bk.logo_position || 'top-right');
+      logoEl.style.width = `${Math.max(4, Math.min(35, bk.logo_scale_pct || 10))}%`;
+      logoEl.style.opacity = String((bk.logo_opacity_pct || 90) / 100);
+      $('pvLogoImg').src = bk.logo_url;
+    } else {
+      logoEl.style.display = 'none';
+    }
+
+    // Shot Overlay Graphic / Screenshot
+    const ov = $('pvOverlay');
+    const ovUrl = sh.overlay_url || mediaUrlFromPath(sh.overlay_path);
+    const hasOverlay = ovUrl && sh.overlay_style && sh.overlay_style !== 'none';
+    ov.className = 'pv-overlay' + (hasOverlay ? ' ' + sh.overlay_style : '');
+    if (hasOverlay) $('pvOverlayImg').src = ovUrl;
+
+    // Title card text (hidden when framed screenshot / full graphic occupies center)
+    const center = $('pvCenterTitle');
+    center.style.display = (hasOverlay && (sh.overlay_style === 'screenshot_frame' || sh.overlay_style === 'full_graphic')) ? 'none' : 'flex';
+    $('pvTitle').textContent = sh.title;
+    $('pvTitle').style.color = bk.text_color || '#edf2fa';
+    $('pvNarration').textContent = sh.narration || sh.visual_prompt;
+
+    // Lower-Third
+    const lt = $('pvLowerThird');
+    if (bk.show_lower_third && sh.lower_third_title) {
+      lt.style.display = 'block';
+      $('pvLtTitle').textContent = sh.lower_third_title;
+      $('pvLtSub').textContent = sh.lower_third_subtitle || '';
+    } else {
+      lt.style.display = 'none';
+    }
+
+    // Caption
+    const capWrap = $('pvCaptionWrap');
+    if (sh.caption_text) {
+      capWrap.style.display = 'block';
+      $('pvCaption').textContent = sh.caption_text;
+    } else {
+      capWrap.style.display = 'none';
+    }
+  }
+
+  function clearWaveform() {
+    const c = $('voWaveform');
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.strokeStyle = 'rgba(159, 176, 198, 0.25)';
+    ctx.beginPath();
+    ctx.moveTo(0, c.height / 2);
+    ctx.lineTo(c.width, c.height / 2);
+    ctx.stroke();
+  }
+
+  async function drawWaveform(url) {
+    clearWaveform();
+    try {
+      const resp = await fetch(url);
+      const buf = await resp.arrayBuffer();
+      const ac = new (window.AudioContext || window.webkitAudioContext)();
+      const decoded = await ac.decodeAudioData(buf);
+      const data = decoded.getChannelData(0);
+      const c = $('voWaveform');
+      const ctx = c.getContext('2d');
+      ctx.clearRect(0, 0, c.width, c.height);
+      const step = Math.max(1, Math.floor(data.length / c.width));
+      const amp = c.height / 2;
+      ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#78b6ff';
+      for (let x = 0; x < c.width; x++) {
+        let min = 1, max = -1;
+        for (let j = 0; j < step; j++) {
+          const v = data[x * step + j] || 0;
+          if (v < min) min = v;
+          if (v > max) max = v;
+        }
+        const h = Math.max(2, (max - min) * amp);
+        ctx.fillRect(x, amp - h / 2, 1, h);
+      }
+      ac.close();
+    } catch { /* ignore decode error */ }
+  }
+
+  async function reorderShots(ids) {
+    if (!state.bundle) return;
+    try {
+      await apiJson(`/api/projects/${state.bundle.project.id}/reorder-shots`, 'POST', { shot_ids: ids });
+      await loadProject(state.bundle.project.id);
+      toast('Timeline order updated');
+    } catch (e) { toast(e.message, true); }
+  }
+
+  async function saveCurrentShot(patch = {}) {
+    const sh = currentShot();
+    if (!state.bundle || !sh) return;
+    const payload = {
+      order_index: sh.order_index,
+      title: $('shTitle').value.trim() || sh.title,
+      narration: $('shNarration').value,
+      visual_prompt: $('shVisualPrompt').value,
+      media_kind: sh.media_kind,
+      media_path: sh.media_path,
+      bg_color: $('shBgColor').value,
+      accent_color: $('shAccentColor').value,
+      motion: $('shMotion').value,
+      transition: $('shTransition').value,
+      duration_ms: parseInt($('shDuration').value, 10) || 3000,
+      caption_text: $('shCaption').value,
+      voiceover_path: sh.voiceover_path,
+      voiceover_url: sh.voiceover_url,
+      voiceover_volume: parseInt($('shVoVol').value, 10) || 100,
+      overlay_path: sh.overlay_path,
+      overlay_url: sh.overlay_url,
+      overlay_style: $('shOverlayStyle').value,
+      lower_third_title: $('shLtTitle').value.trim(),
+      lower_third_subtitle: $('shLtSub').value.trim(),
+      ...patch,
+    };
+    await apiJson(`/api/projects/${state.bundle.project.id}/shots/${sh.id}`, 'PUT', payload);
+    await loadProject(state.bundle.project.id);
+  }
+
+  // Event Wiring: Project Controls
+  $('projectSelect').addEventListener('change', (e) => loadProject(Number(e.target.value)));
+  $('btnNewProject').addEventListener('click', () => openModal('newProjectModal'));
+  $('btnCreateProjectConfirm').addEventListener('click', async () => {
+    try {
+      const created = await apiJson('/api/projects', 'POST', {
+        title: $('npTitle').value.trim() || 'Untitled Cut',
+        brief: $('npBrief').value.trim() || 'Opening frame. Main feature showcase. Call to action.',
+        pipeline_id: $('npPipeline').value || 'explainer',
+        auto_plan: true,
+      });
+      state.projects = await api('/api/projects');
+      state.bundle = created;
+      state.selectedShotId = created.shots[0] ? created.shots[0].id : null;
+      renderProjectSelect();
+      renderBundle();
+      closeModal('newProjectModal');
+      toast('Project created');
+    } catch (e) { toast(e.message, true); }
+  });
+
+  $('btnSaveProject').addEventListener('click', async () => {
+    if (!state.bundle) return;
+    try {
+      const p = state.bundle.project;
+      await apiJson(`/api/projects/${p.id}`, 'PUT', {
+        title: $('projTitle').value.trim() || p.title,
+        brief: $('projBrief').value,
+        status: p.status,
+        width: parseInt($('projWidth').value, 10) || 1280,
+        height: parseInt($('projHeight').value, 10) || 720,
+        fps: parseInt($('projFps').value, 10) || 30,
+        bg_music_path: p.bg_music_path,
+        bg_music_volume: parseInt($('bgMusicVol').value, 10) || 25,
+      });
+      state.projects = await api('/api/projects');
+      await loadProject(p.id);
+      toast('Project settings saved');
+    } catch (e) { toast(e.message, true); }
+  });
+
+  $('btnAutoPlan').addEventListener('click', async () => {
+    if (!state.bundle) return;
+    try {
+      await apiJson(`/api/projects/${state.bundle.project.id}/plan`, 'POST', { provider: 'local-procedural', replace_existing: true });
+      await loadProject(state.bundle.project.id);
+      toast('Storyboard re-planned from brief');
+    } catch (e) { toast(e.message, true); }
+  });
+
+  $('btnDeleteProject').addEventListener('click', async () => {
+    if (!state.bundle || !confirm(`Delete project "${state.bundle.project.title}"?`)) return;
+    try {
+      await api(`/api/projects/${state.bundle.project.id}`, { method: 'DELETE' });
+      state.projects = await api('/api/projects');
+      renderProjectSelect();
+      if (state.projects.length > 0) await loadProject(state.projects[0].id);
+      toast('Project deleted');
+    } catch (e) { toast(e.message, true); }
+  });
+
+  // BG Music
+  $('bgMusicVol').addEventListener('input', (e) => { $('bgVolLabel').textContent = `${e.target.value}%`; });
+  $('bgMusicVol').addEventListener('change', () => $('btnSaveProject').click());
+  $('btnUploadBgMusic').addEventListener('click', () => $('bgMusicFile').click());
+  $('bgMusicFile').addEventListener('change', async (e) => {
+    const f = e.target.files[0];
+    if (!f || !state.bundle) return;
+    try {
+      const up = await uploadProjectFile(f, 'audio');
+      const p = state.bundle.project;
+      await apiJson(`/api/projects/${p.id}`, 'PUT', { ...p, bg_music_path: up.path });
+      await loadProject(p.id);
+      toast('Background music attached');
+    } catch (err) { toast(err.message, true); }
+    e.target.value = '';
+  });
+  $('btnClearBgMusic').addEventListener('click', async () => {
+    if (!state.bundle) return;
+    const p = state.bundle.project;
+    await apiJson(`/api/projects/${p.id}`, 'PUT', { ...p, bg_music_path: '' });
+    await loadProject(p.id);
+    toast('Background music cleared');
+  });
+
+  // Monitor Tabs + Render
+  function setMonitorTab(tab) {
+    $('tabStoryboard').classList.toggle('active', tab === 'storyboard');
+    $('tabMaster').classList.toggle('active', tab === 'master');
+    $('previewFrame').style.display = tab === 'storyboard' ? 'block' : 'none';
+    $('masterPlayer').style.display = tab === 'master' ? 'flex' : 'none';
+  }
+  $('tabStoryboard').addEventListener('click', () => setMonitorTab('storyboard'));
+  $('tabMaster').addEventListener('click', () => setMonitorTab('master'));
+
+  async function runRender(forceDraft) {
+    if (!state.bundle) return;
+    toast('Rendering branded H.264 MP4 + SRT...');
+    $('btnRender').disabled = true;
+    try {
+      await apiJson(`/api/projects/${state.bundle.project.id}/render`, 'POST', {
+        force_draft: forceDraft,
+        burn_captions: $('chkBurnCaptions').checked,
+      });
+      await loadProject(state.bundle.project.id);
+      setMonitorTab('master');
+      toast('Master MP4 rendered!');
+    } catch (e) { toast(e.message, true); }
+    finally { $('btnRender').disabled = false; }
+  }
+  $('btnRender').addEventListener('click', () => runRender($('chkForceDraft').checked));
+  $('btnRenderDraft').addEventListener('click', () => runRender(true));
+
+  // Timeline Move & Add Shot
+  $('btnAddShot').addEventListener('click', async () => {
+    if (!state.bundle) return;
+    try {
+      const sh = await apiJson(`/api/projects/${state.bundle.project.id}/shots`, 'POST', {
+        title: `Scene ${state.bundle.shots.length + 1}`,
+        narration: 'Describe this beat in your voiceover.',
+        caption_text: 'New scene beat',
+        bg_color: state.bundle.brand_kit.bg_color || '#0c131d',
+        accent_color: state.bundle.brand_kit.primary_color || '#78b6ff',
+      });
+      state.selectedShotId = sh.id;
+      await loadProject(state.bundle.project.id);
+      toast('Shot added');
+    } catch (e) { toast(e.message, true); }
+  });
+  $('btnMoveLeft').addEventListener('click', () => {
+    if (!state.bundle || !state.selectedShotId) return;
+    const ids = state.bundle.shots.map((x) => x.id);
+    const i = ids.indexOf(state.selectedShotId);
+    if (i > 0) { [ids[i - 1], ids[i]] = [ids[i], ids[i - 1]]; reorderShots(ids); }
+  });
+  $('btnMoveRight').addEventListener('click', () => {
+    if (!state.bundle || !state.selectedShotId) return;
+    const ids = state.bundle.shots.map((x) => x.id);
+    const i = ids.indexOf(state.selectedShotId);
+    if (i >= 0 && i < ids.length - 1) { [ids[i + 1], ids[i]] = [ids[i], ids[i + 1]]; reorderShots(ids); }
+  });
+
+  // Shot Inspector Actions
+  $('btnSaveShot').addEventListener('click', async () => {
+    try { await saveCurrentShot(); toast('Shot saved'); } catch (e) { toast(e.message, true); }
+  });
+  $('btnDeleteShot').addEventListener('click', async () => {
+    const sh = currentShot();
+    if (!state.bundle || !sh) return;
+    try {
+      await api(`/api/projects/${state.bundle.project.id}/shots/${sh.id}`, { method: 'DELETE' });
+      await loadProject(state.bundle.project.id);
+      toast('Shot deleted');
+    } catch (e) { toast(e.message, true); }
+  });
+  $('shVoVol').addEventListener('input', (e) => { $('voVolLabel').textContent = `${e.target.value}%`; });
+  $('shOverlayStyle').addEventListener('change', async () => {
+    try { await saveCurrentShot(); } catch (e) { toast(e.message, true); }
+  });
+
+  // TTS + Voice Upload
+  $('btnGenTts').addEventListener('click', async () => {
+    const sh = currentShot();
+    if (!state.bundle || !sh) return;
+    try {
+      await saveCurrentShot();
+      toast('Synthesizing voiceover...');
+      await apiJson(`/api/projects/${state.bundle.project.id}/shots/${sh.id}/tts`, 'POST', {
+        provider: $('ttsProvider').value || 'espeak-ng',
+        voice: $('ttsVoice').value.trim(),
+        auto_fit_duration: true,
+      });
+      await loadProject(state.bundle.project.id);
+      toast('Voiceover synthesized & duration synced');
+    } catch (e) { toast(e.message, true); }
+  });
+  $('btnUploadVo').addEventListener('click', () => $('voUploadFile').click());
+  $('voUploadFile').addEventListener('change', async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    try {
+      const up = await uploadProjectFile(f, 'audio');
+      await saveCurrentShot({
+        voiceover_path: up.path,
+        voiceover_url: up.url,
+        duration_ms: up.duration_ms > 0 ? up.duration_ms + 300 : undefined,
+      });
+      toast('Voiceover audio uploaded');
+    } catch (err) { toast(err.message, true); }
+    e.target.value = '';
+  });
+  $('btnClearVo').addEventListener('click', async () => {
+    try { await saveCurrentShot({ voiceover_path: '', voiceover_url: '' }); toast('Voiceover cleared'); } catch (e) { toast(e.message, true); }
+  });
+
+  // Graphic / Screenshot Overlay Upload
+  function wireDropzone(zoneId, inputId, handler) {
+    const z = $(zoneId);
+    const inp = $(inputId);
+    z.addEventListener('click', () => inp.click());
+    z.addEventListener('dragover', (e) => { e.preventDefault(); z.classList.add('drag'); });
+    z.addEventListener('dragleave', () => z.classList.remove('drag'));
+    z.addEventListener('drop', (e) => {
+      e.preventDefault(); z.classList.remove('drag');
+      if (e.dataTransfer.files[0]) handler(e.dataTransfer.files[0]);
+    });
+    inp.addEventListener('change', (e) => {
+      if (e.target.files[0]) handler(e.target.files[0]);
+      e.target.value = '';
+    });
+  }
+
+  wireDropzone('overlayDropzone', 'overlayFile', async (file) => {
+    try {
+      const up = await uploadProjectFile(file, 'assets');
+      const curStyle = $('shOverlayStyle').value;
+      const nextStyle = curStyle === 'none' ? 'screenshot_frame' : curStyle;
+      await saveCurrentShot({ overlay_path: up.path, overlay_url: up.url, overlay_style: nextStyle });
+      toast('Graphic / screenshot attached');
+    } catch (e) { toast(e.message, true); }
+  });
+  $('btnClearOverlay').addEventListener('click', async () => {
+    try { await saveCurrentShot({ overlay_path: '', overlay_url: '', overlay_style: 'none' }); toast('Overlay cleared'); } catch (e) { toast(e.message, true); }
+  });
+
+  wireDropzone('mediaDropzone', 'mediaFile', async (file) => {
+    try {
+      const up = await uploadProjectFile(file, 'assets');
+      await saveCurrentShot({ media_kind: up.media_kind, media_path: up.path });
+      toast(`Attached ${up.media_kind} asset`);
+    } catch (e) { toast(e.message, true); }
+  });
+  $('btnResetCard').addEventListener('click', async () => {
+    try { await saveCurrentShot({ media_kind: 'gradient_card', media_path: '' }); toast('Reset to color card'); } catch (e) { toast(e.message, true); }
+  });
+  $('btnGenAsset').addEventListener('click', async () => {
+    const sh = currentShot();
+    if (!state.bundle || !sh) return;
+    try {
+      toast('Generating visual asset...');
+      await apiJson(`/api/projects/${state.bundle.project.id}/shots/${sh.id}/generate`, 'POST', {
+        provider: $('mediaProvider').value || 'local-procedural',
+      });
+      await loadProject(state.bundle.project.id);
+      toast('Visual asset generated');
+    } catch (e) { toast(e.message, true); }
+  });
+
+  // SCRIPT STUDIO MODAL
+  const SAMPLE_SCRIPT = `## Opening Title
+VO: Meet Sakuei, the self-contained agentic video studio built in Blood.
+CAPTION: Native agentic video production
+LOWER_THIRD: Sakuei Studio | Atomic 22 Industries
+DURATION: 4000
+
+## Brand Kit & Typography
+VO: Drop in custom fonts, corner logos, typographic wordmarks, and product screenshots with Quantos precision.
+CAPTION: Custom fonts, logos & framed screenshots
+OVERLAY_STYLE: screenshot_frame
+DURATION: 4500
+
+## Full MCP Agentic Control
+VO: Control every scene, voiceover, approval gate, and H.264 render directly from your AI agent over MCP.
+CAPTION: 20 native MCP tools over stdio & HTTP
+LOWER_THIRD: MCP JSON-RPC 2.0 | Auto / Gated / Readonly
+DURATION: 4200`;
+
+  $('btnScript').addEventListener('click', () => openModal('scriptModal'));
+  $('btnOpenScriptLeft').addEventListener('click', () => openModal('scriptModal'));
+  $('btnLoadExampleScript').addEventListener('click', () => { $('scriptText').value = SAMPLE_SCRIPT; });
+  $('btnApplyScript').addEventListener('click', async () => {
+    if (!state.bundle) return;
+    const text = $('scriptText').value.trim();
+    if (!text) return toast('Enter a script first', true);
+    toast($('scriptAutoVoice').checked ? 'Parsing script & synthesizing voiceovers...' : 'Applying script...');
+    $('btnApplyScript').disabled = true;
+    try {
+      const updated = await apiJson(`/api/projects/${state.bundle.project.id}/script`, 'POST', {
+        script_text: text,
+        voice_provider: $('scriptTtsProvider').value || 'espeak-ng',
+        voice: $('scriptTtsVoice').value.trim(),
+        auto_voice: $('scriptAutoVoice').checked,
+        replace_existing: $('scriptReplace').checked,
+      });
+      state.bundle = updated;
+      state.selectedShotId = updated.shots[0] ? updated.shots[0].id : null;
+      renderBundle();
+      closeModal('scriptModal');
+      toast(`Applied ${updated.shots.length} scripted scenes`);
+    } catch (e) { toast(e.message, true); }
+    finally { $('btnApplyScript').disabled = false; }
+  });
+
+  // BRAND KIT MODAL
+  function openBrandModal() {
+    if (!state.bundle) return;
+    const bk = { ...state.bundle.brand_kit };
+    state.draftBrand = bk;
+    $('bkName').value = bk.name || 'Quantos Brand';
+    $('bkPrimary').value = bk.primary_color || '#78b6ff';
+    $('bkSecondary').value = bk.secondary_color || '#edf2fa';
+    $('bkBg').value = bk.bg_color || '#0c131d';
+    $('bkText').value = bk.text_color || '#edf2fa';
+    $('bkShowLt').checked = bk.show_lower_third === 1 || bk.show_lower_third === true;
+    $('bkLogoPos').value = bk.logo_position || 'top-right';
+    $('bkLogoScale').value = bk.logo_scale_pct || 10;
+    $('bkLogoOpacity').value = bk.logo_opacity_pct || 90;
+    $('bkLogoStatus').textContent = bk.logo_path ? bk.logo_path.split('/').pop() : 'No logo uploaded';
+    $('bkWordmarkText').value = bk.wordmark_text || '';
+    $('bkWordmarkPos').value = bk.wordmark_position || 'top-left';
+    $('bkWordmarkStatus').textContent = bk.wordmark_path ? bk.wordmark_path.split('/').pop() : 'Text wordmark active';
+    $('bkFontStatus').textContent = bk.font_path ? `${bk.font_name} (${bk.font_path.split('/').pop()})` : 'Using system font';
+    if (bk.font_path) {
+      const opt = Array.from($('bkFontSelect').options).find((o) => o.value === bk.font_path);
+      if (opt) $('bkFontSelect').value = bk.font_path;
+    }
+    openModal('brandModal');
+  }
+  $('btnBrand').addEventListener('click', openBrandModal);
+  $('btnOpenBrandLeft').addEventListener('click', openBrandModal);
+  $('btnQuantosPreset').addEventListener('click', () => {
+    $('bkPrimary').value = '#78b6ff';
+    $('bkSecondary').value = '#edf2fa';
+    $('bkBg').value = '#0c131d';
+    $('bkText').value = '#edf2fa';
+    toast('Quantos palette loaded');
+  });
+  $('bkFontSelect').addEventListener('change', (e) => {
+    if (!state.draftBrand) return;
+    const opt = e.target.selectedOptions[0];
+    state.draftBrand.font_path = e.target.value;
+    state.draftBrand.font_name = opt ? opt.dataset.name : 'System Font';
+    state.draftBrand.font_url = '';
+    $('bkFontStatus').textContent = state.draftBrand.font_name;
+  });
+  wireDropzone('bkFontDropzone', 'bkFontFile', async (file) => {
+    try {
+      const up = await uploadProjectFile(file, 'branding');
+      state.draftBrand.font_path = up.path;
+      state.draftBrand.font_url = up.url;
+      state.draftBrand.font_name = file.name.replace(/\.(ttf|otf|woff2?)$/i, '');
+      $('bkFontStatus').textContent = `Custom: ${file.name}`;
+      toast('Brand font uploaded');
+    } catch (e) { toast(e.message, true); }
+  });
+  wireDropzone('bkLogoDropzone', 'bkLogoFile', async (file) => {
+    try {
+      const up = await uploadProjectFile(file, 'branding');
+      state.draftBrand.logo_path = up.path;
+      state.draftBrand.logo_url = up.url;
+      $('bkLogoStatus').textContent = file.name;
+      toast('Brand logo uploaded');
+    } catch (e) { toast(e.message, true); }
+  });
+  $('btnClearLogo').addEventListener('click', () => {
+    if (!state.draftBrand) return;
+    state.draftBrand.logo_path = '';
+    state.draftBrand.logo_url = '';
+    $('bkLogoStatus').textContent = 'No logo uploaded';
+  });
+  wireDropzone('bkWordmarkDropzone', 'bkWordmarkFile', async (file) => {
+    try {
+      const up = await uploadProjectFile(file, 'branding');
+      state.draftBrand.wordmark_path = up.path;
+      state.draftBrand.wordmark_url = up.url;
+      $('bkWordmarkStatus').textContent = file.name;
+      toast('Wordmark graphic uploaded');
+    } catch (e) { toast(e.message, true); }
+  });
+  $('btnClearWordmarkImg').addEventListener('click', () => {
+    if (!state.draftBrand) return;
+    state.draftBrand.wordmark_path = '';
+    state.draftBrand.wordmark_url = '';
+    $('bkWordmarkStatus').textContent = 'Text wordmark active';
+  });
+  $('btnSaveBrandKit').addEventListener('click', async () => {
+    if (!state.bundle || !state.draftBrand) return;
+    try {
+      await apiJson(`/api/projects/${state.bundle.project.id}/brand`, 'PUT', {
+        name: $('bkName').value.trim() || 'Quantos Brand',
+        primary_color: $('bkPrimary').value,
+        secondary_color: $('bkSecondary').value,
+        bg_color: $('bkBg').value,
+        text_color: $('bkText').value,
+        font_name: state.draftBrand.font_name || 'System Sans Bold',
+        font_path: state.draftBrand.font_path || '',
+        font_url: state.draftBrand.font_url || '',
+        logo_path: state.draftBrand.logo_path || '',
+        logo_url: state.draftBrand.logo_url || '',
+        logo_position: $('bkLogoPos').value,
+        logo_scale_pct: parseInt($('bkLogoScale').value, 10) || 10,
+        logo_opacity_pct: parseInt($('bkLogoOpacity').value, 10) || 90,
+        wordmark_text: $('bkWordmarkText').value,
+        wordmark_path: state.draftBrand.wordmark_path || '',
+        wordmark_url: state.draftBrand.wordmark_url || '',
+        wordmark_position: $('bkWordmarkPos').value,
+        show_lower_third: $('bkShowLt').checked,
+      });
+      await loadProject(state.bundle.project.id);
+      closeModal('brandModal');
+      toast('Brand Kit saved & applied');
+    } catch (e) { toast(e.message, true); }
+  });
+
+  // STOCK ARCHIVE MODAL
+  async function searchStock() {
+    const provider = $('stockProvider').value || 'nasa';
+    const query = $('stockQuery').value.trim();
+    if (!query) return;
+    $('stockStatus').textContent = `Searching ${provider}...`;
+    $('stockResults').innerHTML = '';
+    try {
+      const items = await apiJson('/api/stock/search', 'POST', { provider, query, media_type: 'image', limit: 12 });
+      $('stockStatus').textContent = `Found ${items.length} items from ${provider}. Click Attach to import into selected shot.`;
+      $('stockResults').innerHTML = items.map((it, i) => `
+        <div class="stock-card">
+          <img src="${it.thumb_url}" alt="${it.title}" loading="lazy" />
+          <div class="sc-body">
+            <div class="sc-title">${it.title}</div>
+            <div class="muted" style="font-size:10.5px;">${it.attribution}</div>
+            <button class="btn sm primary" data-sidx="${i}" style="margin-top:auto;">Attach to Shot</button>
+          </div>
+        </div>
+      `).join('');
+      $('stockResults').querySelectorAll('button[data-sidx]').forEach((b) =>
+        b.addEventListener('click', async () => {
+          const sh = currentShot();
+          if (!state.bundle || !sh) return toast('Select a shot first', true);
+          const item = items[Number(b.dataset.sidx)];
+          b.disabled = true;
+          b.textContent = 'Importing...';
+          try {
+            await apiJson(`/api/projects/${state.bundle.project.id}/shots/${sh.id}/import-stock`, 'POST', {
+              provider: item.provider,
+              title: item.title,
+              media_kind: item.media_kind,
+              download_url: item.download_url,
+              attribution: item.attribution,
+            });
+            await loadProject(state.bundle.project.id);
+            closeModal('stockModal');
+            toast('Stock asset imported');
+          } catch (e) { toast(e.message, true); b.disabled = false; b.textContent = 'Attach to Shot'; }
+        })
+      );
+    } catch (e) {
+      $('stockStatus').textContent = 'Search failed: ' + e.message;
+    }
+  }
+  $('btnStock').addEventListener('click', () => { openModal('stockModal'); if (!$('stockResults').children.length) searchStock(); });
+  $('btnPickStockForShot').addEventListener('click', () => { openModal('stockModal'); if (!$('stockResults').children.length) searchStock(); });
+  $('btnStockSearch').addEventListener('click', searchStock);
+  $('stockQuery').addEventListener('keydown', (e) => { if (e.key === 'Enter') searchStock(); });
+
+  // MCP CONTROL CENTER MODAL
+  function openMcpModal() {
+    const cfg = state.mcpConfig || {};
+    $('mcpPolicyMode').value = cfg.policy_mode || 'auto';
+    $('mcpAllowCloud').checked = cfg.allow_cloud_providers !== 0;
+    $('mcpAllowDestructive').checked = cfg.allow_destructive !== 0;
+    $('mcpDefTts').value = cfg.default_tts_provider || 'espeak-ng';
+    $('mcpDefVoice').value = cfg.default_tts_voice || 'en-us';
+    $('mcpDefMedia').value = cfg.default_media_provider || 'local-procedural';
+    $('mcpDefStock').value = cfg.default_stock_provider || 'nasa';
+
+    const dataDir = (state.health && state.health.data_dir) || './sakuei-data';
+    $('mcpStdioSnippet').textContent = JSON.stringify({
+      mcpServers: {
+        sakuei: {
+          command: 'sakuei',
+          args: ['mcp', '--data', dataDir],
+        },
+      },
+    }, null, 2);
+
+    const origin = window.location.origin;
+    $('mcpHttpSnippet').textContent = `HTTP JSON-RPC 2.0:\nPOST ${origin}/mcp\n\nAndroid / LAN Companion:\nsakuei serve --host 0.0.0.0 --port 7842\nOpen http://<desktop-ip>:7842 on Android\nand tap "Install App" (PWA) or launch Sakuei Android.`;
+    openModal('mcpModal');
+  }
+  $('btnMcp').addEventListener('click', openMcpModal);
+  $('btnSaveMcpConfig').addEventListener('click', async () => {
+    try {
+      state.mcpConfig = await apiJson('/api/mcp/config', 'PUT', {
+        policy_mode: $('mcpPolicyMode').value,
+        allow_cloud_providers: $('mcpAllowCloud').checked,
+        allow_destructive: $('mcpAllowDestructive').checked,
+        default_tts_provider: $('mcpDefTts').value.trim() || 'espeak-ng',
+        default_tts_voice: $('mcpDefVoice').value.trim() || 'en-us',
+        default_media_provider: $('mcpDefMedia').value.trim() || 'local-procedural',
+        default_stock_provider: $('mcpDefStock').value.trim() || 'nasa',
+      });
+      renderHealth();
+      toast(`MCP policy updated (${state.mcpConfig.policy_mode})`);
+    } catch (e) { toast(e.message, true); }
+  });
+  $('btnCopyStdio').addEventListener('click', () => {
+    navigator.clipboard.writeText($('mcpStdioSnippet').textContent);
+    toast('Copied stdio MCP config');
+  });
+  $('btnCopyHttp').addEventListener('click', () => {
+    navigator.clipboard.writeText(`${window.location.origin}/mcp`);
+    toast('Copied HTTP MCP endpoint URL');
+  });
+  $('btnTestMcp').addEventListener('click', async () => {
+    $('mcpTestStatus').textContent = 'Calling POST /mcp (tools/list)...';
+    try {
+      const rpc = await apiJson('/mcp', 'POST', { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} });
+      const tools = (rpc && rpc.result && rpc.result.tools) || [];
+      $('mcpTestStatus').textContent = `Connected! ${tools.length} native Sakuei MCP tools active (policy: ${$('mcpPolicyMode').value}).`;
+      $('mcpToolsList').innerHTML = tools.map((t) =>
+        `<div class="tool-chip"><div class="tn">${t.name}</div><div class="td">${t.description}</div></div>`
+      ).join('');
+    } catch (e) { $('mcpTestStatus').textContent = 'MCP test failed: ' + e.message; }
+  });
+
+  // YAML PIPELINES MODAL
+  $('btnPipelines').addEventListener('click', () => openModal('pipelinesModal'));
+  $('plInspectSelect').addEventListener('change', (e) => {
+    const found = state.pipelines.find((p) => p.id === e.target.value);
+    if (found) $('plYamlEditor').value = found.yaml_source || '';
+  });
+  $('btnValidateYaml').addEventListener('click', async () => {
+    try {
+      const r = await apiJson('/api/pipelines/validate', 'POST', { yaml: $('plYamlEditor').value });
+      $('plValidBadge').textContent = r.valid ? `Valid (${r.pipeline.stages.length} stages)` : `Invalid: ${r.error}`;
+      $('plValidBadge').className = 'badge ' + (r.valid ? 'ok' : 'danger');
+    } catch (e) { toast(e.message, true); }
+  });
+
+  bootstrap();
+})();
+</script>
+</body>
+</html>
+"####

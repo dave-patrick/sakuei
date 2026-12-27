@@ -1,0 +1,454 @@
+namespace sakuei.tests
+
+test "builtin YAML pipelines parse cleanly" {
+    let all = sakuei.pipelines.builtin_pipelines()
+    assert all.len() == 4u64
+    assert all[0].id == "explainer"
+    assert all[0].stages.len() == 5u64
+    assert all[0].default_shots.len() == 4u64
+    assert all[3].id == "short-clip"
+    assert all[3].default_width == 720
+    assert all[3].default_height == 1280
+}
+
+test "YAML pipeline validator rejects missing id or empty stages" {
+    let bad = "name: Missing Id\nstages:\n  - key: brief\n"
+    match (try sakuei.pipelines.parse_pipeline_yaml(bad)) {
+        .Ok(_) => assert false
+        .Err(err) => assert sakuei.model.describe_error(err).contains("id")
+    }
+
+    let no_stages = "id: empty\nname: No Stages\n"
+    match (try sakuei.pipelines.parse_pipeline_yaml(no_stages)) {
+        .Ok(_) => assert false
+        .Err(err) => assert sakuei.model.describe_error(err).contains("stage")
+    }
+}
+
+test "brief planner preserves abbreviations like H.264 and splits sentences cleanly" {
+    let pl = sakuei.pipelines.parse_pipeline_yaml(sakuei.pipelines.EXPLAINER_YAML)?
+    let shots = sakuei.pipelines.draft_shots_from_brief(
+        "Launch Reel",
+        "Export H.264 MP4s locally. Approve each stage before rendering. Ship crisp cuts.",
+        pl,
+    )
+    assert shots.len() == 4u64
+    assert shots[0].title == "Launch Reel"
+    assert shots[0].caption_text == "Export H.264 MP4s locally"
+    assert shots[1].caption_text == "Approve each stage before rendering"
+    assert shots[3].title == "Closing Frame"
+}
+
+test "script parser handles YAML scenes and Markdown screenplays with voiceovers and lower-thirds" {
+    let yaml_scenes = sakuei.scripts.parse_script_text(sakuei.scripts.EXAMPLE_SCRIPT_YAML)?
+    assert yaml_scenes.len() == 3u64
+    assert yaml_scenes[0].title == "Introducing Sakuei"
+    assert yaml_scenes[0].lower_third_title == "Sakuei Studio"
+    assert yaml_scenes[1].overlay_style == "screenshot_frame"
+
+    let md = "## Scene One\nVO: Hello from Sakuei.\nCAPTION: Native Blood Studio\nLOWER_THIRD: Dave Patrick | Atomic 22\nOVERLAY_STYLE: pip_right\nDURATION: 4200\n\n## Scene Two\nVO: Final beat.\nCAPTION: Ready to ship.\n"
+    let md_scenes = sakuei.scripts.parse_script_text(md)?
+    assert md_scenes.len() == 2u64
+    assert md_scenes[0].title == "Scene One"
+    assert md_scenes[0].voiceover == "Hello from Sakuei."
+    assert md_scenes[0].caption == "Native Blood Studio"
+    assert md_scenes[0].lower_third_title == "Dave Patrick"
+    assert md_scenes[0].lower_third_subtitle == "Atomic 22"
+    assert md_scenes[0].overlay_style == "pip_right"
+    assert md_scenes[0].duration_ms == 4200
+    assert md_scenes[1].title == "Scene Two"
+}
+
+test "SRT formatter, volume scaling, and music mix filter work cleanly" {
+    assert sakuei.renderer.format_srt_time(0) == "00:00:00,000"
+    assert sakuei.renderer.format_srt_time(3500) == "00:00:03,500"
+    assert sakuei.renderer.format_srt_time(3_661_007) == "01:01:01,007"
+
+    assert sakuei.renderer.format_volume_factor(0) == "0.00"
+    assert sakuei.renderer.format_volume_factor(25) == "0.25"
+    assert sakuei.renderer.format_volume_factor(100) == "1.00"
+    assert sakuei.renderer.format_volume_factor(150) == "1.50"
+    assert sakuei.renderer.format_volume_factor(999) == "2.00"
+
+    let mix = sakuei.renderer.build_music_mix_filter(25)
+    assert mix.contains("volume=0.25")
+    assert mix.contains("amix=inputs=2")
+    assert mix.contains("normalize=0")
+
+    let shots: Vec<sakuei.model.Shot> = [
+        sakuei.model.Shot {
+            id: 1
+            project_id: 1
+            order_index: 0
+            title: "Hook"
+            narration: "Hello"
+            visual_prompt: ""
+            media_kind: "title_card"
+            media_path: ""
+            bg_color: "#0c131d"
+            accent_color: "#78b6ff"
+            motion: "zoom_in"
+            transition: "fade"
+            duration_ms: 2500
+            caption_text: "First beat"
+            provider_used: "local-procedural"
+            cost_cents: 0
+            voiceover_path: ""
+            voiceover_url: ""
+            voiceover_provider: ""
+            voiceover_voice: ""
+            voiceover_volume: 100
+            overlay_path: ""
+            overlay_url: ""
+            overlay_style: "none"
+            lower_third_title: ""
+            lower_third_subtitle: ""
+        },
+        sakuei.model.Shot {
+            id: 2
+            project_id: 1
+            order_index: 1
+            title: "Body"
+            narration: "Next"
+            visual_prompt: ""
+            media_kind: "gradient_card"
+            media_path: ""
+            bg_color: "#202123"
+            accent_color: "#7fd8a6"
+            motion: "pan_right"
+            transition: "fade"
+            duration_ms: 3000
+            caption_text: "Second beat"
+            provider_used: "local-procedural"
+            cost_cents: 0
+            voiceover_path: ""
+            voiceover_url: ""
+            voiceover_provider: ""
+            voiceover_voice: ""
+            voiceover_volume: 100
+            overlay_path: ""
+            overlay_url: ""
+            overlay_style: "screenshot_frame"
+            lower_third_title: "Sakuei"
+            lower_third_subtitle: "Atomic 22"
+        },
+    ]
+    let srt = sakuei.renderer.build_srt(shots)
+    assert srt.contains("00:00:00,000 --> 00:00:02,500\nFirst beat")
+    assert srt.contains("00:00:02,500 --> 00:00:05,500\nSecond beat")
+}
+
+test "property: SRT timecodes preserve exact HH:MM:SS,mmm format" (seed: u64, mut random: std.Tape) {
+    let a = random.pick(36_000_000u64).to_i64()
+    let delta = random.pick(36_000_000u64).to_i64()
+    let b = a + delta
+    let sa = sakuei.renderer.format_srt_time(a)
+    let sb = sakuei.renderer.format_srt_time(b)
+    assert sa.len() == 12u64
+    assert sb.len() == 12u64
+    assert sa.contains(",")
+    assert sb.contains(",")
+}
+
+test "TTS duration parser, voice sanitizer, stock URL guard, and upload classifier" {
+    assert sakuei.tts.parse_seconds_to_ms("3.428500") == 3428
+    assert sakuei.tts.parse_seconds_to_ms("0.5") == 500
+    assert sakuei.tts.parse_seconds_to_ms("12") == 12000
+    assert sakuei.tts.sanitize_voice_name("en-us+f3; rm -rf /", "en-us") == "en-us+f3rm-rf"
+    assert sakuei.tts.sanitize_voice_name("", "en-us") == "en-us"
+
+    assert sakuei.stock.is_safe_http_url("https://images-assets.nasa.gov/image/PIA12345/a.jpg")
+    assert !sakuei.stock.is_safe_http_url("file:///etc/passwd")
+    assert !sakuei.stock.is_safe_http_url("https://example.com/a b.jpg")
+    assert sakuei.stock.url_encode_query("earth from space") == "earth%20from%20space"
+    assert sakuei.stock.infer_extension("https://example.com/clip.mp4?x=1", "video") == "mp4"
+
+    assert sakuei.server.sanitize_upload_filename("../../evil clip (1).mp4") == "evil_clip_1.mp4"
+    assert sakuei.server.classify_media_kind("hero.PNG") == "image"
+    assert sakuei.server.classify_media_kind("clip.mp4") == "video"
+    assert sakuei.server.classify_media_kind("voice.wav") == "audio"
+    assert sakuei.server.classify_media_kind("ChakraPetch-Bold.TTF") == "font"
+    assert sakuei.server.classify_media_kind("BrandSans.otf") == "font"
+}
+
+test "SQLite store manages project lifecycle, Brand Kit, MCP policy, gates, voiceovers, and shot reordering" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        sakuei.store.init_schema()?
+        let pl = sakuei.pipelines.parse_pipeline_yaml(sakuei.pipelines.PRODUCT_DEMO_YAML)?
+        let req = sakuei.model.CreateProjectReq {
+            title: "Alpha Cut"
+            brief: "Ship faster with one binary. Control every creative gate."
+            pipeline_id: "product-demo"
+            auto_plan: true
+        }
+        let drafts = sakuei.pipelines.draft_shots_from_brief(req.title, req.brief, pl)
+        let bundle = sakuei.store.create_project(req, pl, drafts)?
+
+        assert bundle.project.title == "Alpha Cut"
+        assert bundle.project.bg_music_volume == 25
+        assert bundle.brand_kit.primary_color == "#78b6ff"
+        assert bundle.stages.len() == 4u64
+        assert bundle.shots.len() == 3u64
+        assert !bundle.all_gates_approved
+
+        // Update Brand Kit
+        let bk = sakuei.store.upsert_brand_kit(bundle.project.id, sakuei.model.UpdateBrandKitReq {
+            name: "Atomic 22 Brand"
+            primary_color: "#5fd3c4"
+            wordmark_text: "ATOMIC 22"
+            logo_position: "bottom-right"
+            logo_scale_pct: 12
+            logo_opacity_pct: 85
+            show_lower_third: true
+        })?
+        assert bk.name == "Atomic 22 Brand"
+        assert bk.primary_color == "#5fd3c4"
+        assert bk.wordmark_text == "ATOMIC 22"
+
+        // Update MCP policy config
+        let cfg = sakuei.store.update_mcp_config(sakuei.model.UpdateMcpConfigReq {
+            policy_mode: "gated"
+            allow_cloud_providers: false
+            allow_destructive: false
+            default_tts_provider: "espeak-ng"
+            default_tts_voice: "en-gb"
+            default_media_provider: "local-procedural"
+            default_stock_provider: "wikimedia"
+        })?
+        assert cfg.policy_mode == "gated"
+        assert cfg.allow_cloud_providers == 0
+        assert cfg.allow_destructive == 0
+
+        // Reorder shots: move last shot first
+        let s0 = bundle.shots[0].id
+        let s1 = bundle.shots[1].id
+        let s2 = bundle.shots[2].id
+        let reordered = sakuei.store.reorder_shots(bundle.project.id, [s2, s0, s1])?
+        assert reordered[0].id == s2
+        assert reordered[1].id == s0
+        assert reordered[2].id == s1
+
+        // Attach voiceover metadata & auto-fit duration
+        let voiced = sakuei.store.update_shot_voiceover(
+            bundle.project.id,
+            s2,
+            "/mem/vo.wav",
+            "/media/projects/1/audio/vo.wav",
+            "espeak-ng",
+            "en-us",
+            4100,
+            0,
+        )?
+        assert voiced.voiceover_provider == "espeak-ng"
+        assert voiced.duration_ms == 4100
+
+        // Approve required gates
+        let _ = sakuei.store.set_gate_decision(bundle.project.id, "brief", "approved", "Looks great")?
+        let _ = sakuei.store.set_gate_decision(bundle.project.id, "storyboard", "approved", "Locked")?
+        let _ = sakuei.store.add_cost(bundle.project.id, "gemini", "generate_asset", "1 frame", 3, "Hero shot")?
+        let ready = sakuei.store.get_project_bundle(bundle.project.id)?
+        assert ready.all_gates_approved
+        assert ready.total_cost_cents == 3
+    }
+}
+
+test "MCP JSON-RPC 2.0 handles initialize, tools/list, tools/call, and enforces readonly/destructive policy" {
+    provide {
+        std.sys.Clock.Fixed,
+        std.sys.MemFs,
+        std.sys.Process.Test,
+        sql.sqlite.Memory,
+        sakuei.providers.MediaProvider.Mock,
+        sakuei.tts.VoiceProvider.Mock,
+        sakuei.stock.StockProvider.Mock,
+    } {
+        sakuei.store.init_schema()?
+
+        // Initialize handshake
+        let init_rep = sakuei.mcp.handle_jsonrpc_message(
+            r##"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"##,
+            "/memdata",
+        )
+        assert init_rep is .Some(_)
+        if init_rep is .Some(txt) {
+            assert txt.contains("sakuei")
+            assert txt.contains("2024-11-05")
+        }
+
+        // List tools
+        let tools_rep = sakuei.mcp.handle_jsonrpc_message(
+            r##"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"##,
+            "/memdata",
+        )
+        if tools_rep is .Some(txt) {
+            assert txt.contains("sakuei_create_project")
+            assert txt.contains("sakuei_set_brand_kit")
+            assert txt.contains("sakuei_apply_script")
+            assert txt.contains("sakuei_render_project")
+        } else {
+            assert false
+        }
+
+        // Create project via MCP
+        let create_rep = sakuei.mcp.handle_jsonrpc_message(
+            r##"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"sakuei_create_project","arguments":{"title":"Agentic Cut","brief":"Build with MCP. Brand cleanly.","pipeline_id":"explainer"}}}"##,
+            "/memdata",
+        )
+        if create_rep is .Some(txt) {
+            assert txt.contains("Agentic Cut")
+            assert !txt.contains("\"isError\":true")
+        } else {
+            assert false
+        }
+
+        let projs = sakuei.store.list_projects()?
+        assert projs.len() == 1u64
+        let pid = projs[0].id
+
+        // Set Brand Kit via MCP
+        let brand_req = "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"sakuei_set_brand_kit\",\"arguments\":{\"project_id\":$pid,\"name\":\"Quantos Pro\",\"wordmark_text\":\"QUANTOS\",\"primary_color\":\"#78b6ff\"}}}"
+        let brand_rep = sakuei.mcp.handle_jsonrpc_message(brand_req, "/memdata")
+        if brand_rep is .Some(txt) {
+            assert txt.contains("Quantos Pro")
+            assert !txt.contains("\"isError\":true")
+        } else {
+            assert false
+        }
+
+        // Switch MCP policy to readonly -> write tool must be blocked!
+        let _ = sakuei.store.update_mcp_config(sakuei.model.UpdateMcpConfigReq {
+            policy_mode: "readonly"
+            allow_cloud_providers: false
+            allow_destructive: false
+        })?
+        let blocked_rep = sakuei.mcp.handle_jsonrpc_message(
+            r##"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"sakuei_create_project","arguments":{"title":"Should Fail"}}}"##,
+            "/memdata",
+        )
+        if blocked_rep is .Some(txt) {
+            assert txt.contains("\"isError\":true")
+            assert txt.contains("readonly")
+        } else {
+            assert false
+        }
+    }
+}
+
+test "HTTP API end-to-end over loopback without sockets (PWA, MCP, Brand Kit, Script, TTS, Stock, Upload, Gates)" {
+    provide {
+        std.sys.Clock.Fixed,
+        std.sys.MemFs,
+        std.sys.Process.Test,
+        sql.sqlite.Memory,
+        sakuei.providers.MediaProvider.Mock,
+        sakuei.tts.VoiceProvider.Mock,
+        sakuei.stock.StockProvider.Mock,
+        sakuei.server.SakueiApp("/memdata"),
+    } {
+        sakuei.store.init_schema()?
+
+        // Embedded Sakuei Studio UI + PWA Manifest + Icon + Fonts
+        let ui_res = http.call(.Get, "/")
+        assert ui_res.status == 200u16
+        let man_res = http.call(.Get, "/manifest.webmanifest")
+        assert man_res.status == 200u16
+        let ico_res = http.call(.Get, "/icon.svg")
+        assert ico_res.status == 200u16
+        let fonts_res = http.call(.Get, "/api/fonts")
+        assert fonts_res.status == 200u16
+
+        // HTTP MCP endpoint
+        let mcp_res = http.call(
+            .Post,
+            "/mcp",
+            "Content-Type: application/json\r\n",
+            r##"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"##,
+        )
+        assert mcp_res.status == 200u16
+
+        // TTS & Stock provider discovery endpoints
+        let tts_p = http.call(.Get, "/api/tts/providers")
+        assert tts_p.status == 200u16
+        let stock_p = http.call(.Get, "/api/stock/providers")
+        assert stock_p.status == 200u16
+
+        // Stock search via mocked provider
+        let search_body = std.json.encode(sakuei.model.StockSearchReq { provider: "nasa", query: "nebula" })
+        let search_res = http.call(.Post, "/api/stock/search", "Content-Type: application/json\r\n", search_body)
+        assert search_res.status == 200u16
+
+        // Create project
+        let create_body = std.json.encode(sakuei.model.CreateProjectReq {
+            title: "Sakuei API Demo"
+            brief: "First beat. Second beat."
+            pipeline_id: "short-clip"
+            auto_plan: true
+        })
+        let created_res = http.call(.Post, "/api/projects", "Content-Type: application/json\r\n", create_body)
+        assert created_res.status == 201u16
+
+        let list = sakuei.store.list_projects()?
+        let pid = list[0].id
+
+        // Update Brand Kit via API
+        let bk_body = std.json.encode(sakuei.model.UpdateBrandKitReq {
+            name: "Quantos Studio"
+            primary_color: "#78b6ff"
+            wordmark_text: "SAKUEI"
+            show_lower_third: true
+        })
+        let bk_res = http.call(.Put, "/api/projects/$pid/brand", "Content-Type: application/json\r\n", bk_body)
+        assert bk_res.status == 200u16
+
+        // Apply Markdown script with auto_voice via API
+        let sc_body = std.json.encode(sakuei.model.ApplyScriptReq {
+            script_text: "## Intro\nVO: Hello Sakuei.\nCAPTION: Intro beat\n\n## Demo\nVO: Watch this.\nCAPTION: Demo beat\n\n## Outro\nVO: Goodbye.\nCAPTION: End card\n"
+            voice_provider: "espeak-ng"
+            voice: "en-gb"
+            auto_voice: true
+            replace_existing: true
+        })
+        let sc_res = http.call(.Post, "/api/projects/$pid/script", "Content-Type: application/json\r\n", sc_body)
+        assert sc_res.status == 200u16
+
+        let shots = sakuei.store.list_shots(pid)?
+        assert shots.len() == 3u64
+        assert shots[0].voiceover_voice == "en-gb"
+
+        // Import stock item onto shot 1
+        let imp_body = std.json.encode(sakuei.model.ImportStockReq {
+            provider: "nasa"
+            title: "Carina Nebula"
+            media_kind: "image"
+            download_url: "https://images-assets.nasa.gov/image/PIA12345/PIA12345~orig.jpg"
+            attribution: "NASA"
+        })
+        let imp_res = http.call(.Post, "/api/projects/$pid/shots/${shots[1].id}/import-stock", "Content-Type: application/json\r\n", imp_body)
+        assert imp_res.status == 200u16
+
+        // Direct binary upload of custom font to branding directory
+        let font_up = http.call(
+            .Post,
+            "/api/projects/$pid/upload",
+            "x-sakuei-filename: CustomBrand.ttf\r\nx-sakuei-kind: branding\r\n",
+            "TTFDATA",
+        )
+        assert font_up.status == 201u16
+
+        // Reorder shots via API
+        let reord_body = std.json.encode(sakuei.model.ReorderShotsReq { shot_ids: [shots[2].id, shots[1].id, shots[0].id] })
+        let reord_res = http.call(.Post, "/api/projects/$pid/reorder-shots", "Content-Type: application/json\r\n", reord_body)
+        assert reord_res.status == 200u16
+
+        let after = sakuei.store.get_project_bundle(pid)?
+        assert after.shots[0].id == shots[2].id
+        assert after.shots[1].media_kind == "image"
+        assert after.shots[2].voiceover_voice == "en-gb"
+        assert after.shots[2].duration_ms == 2800
+
+        // Strict render must be blocked (409) until required gates are approved
+        let strict_body = std.json.encode(sakuei.model.RenderReq { force_draft: false, burn_captions: true })
+        let blocked_res = http.call(.Post, "/api/projects/$pid/render", "Content-Type: application/json\r\n", strict_body)
+        assert blocked_res.status == 409u16
+    }
+}

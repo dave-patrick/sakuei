@@ -1,0 +1,774 @@
+namespace sakuei.renderer
+
+pub struct RenderOutcome {
+    pub output_path: str
+    pub media_url: str
+    pub srt_path: str
+    pub srt_url: str
+    pub duration_ms: i64
+    pub size_bytes: i64
+    pub log: str
+}
+
+priv fn pad2(n: i64) -> str {
+    if n < 10 { "0$n" } else { "$n" }
+}
+
+priv fn pad3(n: i64) -> str {
+    if n < 10 {
+        "00$n"
+    } else if n < 100 {
+        "0$n"
+    } else {
+        "$n"
+    }
+}
+
+/// Formats a non-negative millisecond timestamp as an SRT timecode (HH:MM:SS,mmm).
+pub fn format_srt_time(ms: i64) -> str {
+    let clamped = if ms < 0 { 0 } else { ms }
+    let hours = clamped / 3_600_000
+    let rem1 = clamped % 3_600_000
+    let mins = rem1 / 60_000
+    let rem2 = rem1 % 60_000
+    let secs = rem2 / 1000
+    let millis = rem2 % 1000
+    "${pad2(hours)}:${pad2(mins)}:${pad2(secs)},${pad3(millis)}"
+}
+
+/// Converts a volume/opacity percentage (0..200) into an FFmpeg decimal factor string.
+pub fn format_volume_factor(percent: i64) -> str {
+    let clamped = if percent < 0 {
+        0
+    } else if percent > 200 {
+        200
+    } else {
+        percent
+    }
+    let whole = clamped / 100
+    let frac = clamped % 100
+    "$whole.${pad2(frac)}"
+}
+
+/// Builds a full SubRip (.srt) subtitle file aligned sequentially to shot durations.
+pub fn build_srt(shots: Vec<sakuei.model.Shot>) -> str {
+    let out = ""
+    let cursor_ms: i64 = 0
+    let cue_idx: i64 = 1
+    for sh in shots {
+        let dur = if sh.duration_ms >= 500 { sh.duration_ms } else { 3000 }
+        let start_ms = cursor_ms
+        let end_ms = cursor_ms + dur
+        cursor_ms = end_ms
+
+        let text = sh.caption_text.trim()
+        if !text.is_empty() {
+            out.push("$cue_idx\n")
+            out.push("${format_srt_time(start_ms)} --> ${format_srt_time(end_ms)}\n")
+            out.push("$text\n\n")
+            cue_idx += 1
+        }
+    }
+    move out
+}
+
+pub fn compute_total_duration_ms(shots: Vec<sakuei.model.Shot>) -> i64 {
+    let total: i64 = 0
+    for sh in shots {
+        total += if sh.duration_ms >= 500 { sh.duration_ms } else { 3000 }
+    }
+    total
+}
+
+priv fn is_hex_byte(b: u8) -> bool {
+    (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+}
+
+/// Sanitizes a #RRGGBB hex color into FFmpeg's 0xRRGGBB notation.
+pub fn sanitize_hex_color(raw: str, fallback: str) -> str {
+    let s = raw.trim()
+    if s.len() == 7u64 && s.byte(0u64) == '#' {
+        let valid = true
+        for i in 1..7u64 {
+            if !is_hex_byte(s.byte(i)) {
+                valid = false
+            }
+        }
+        if valid {
+            return "0x${s[1..7]}"
+        }
+    }
+    if s.len() == 8u64 && s.starts_with("0x") {
+        let valid = true
+        for i in 2..8u64 {
+            if !is_hex_byte(s.byte(i)) {
+                valid = false
+            }
+        }
+        if valid {
+            return s.clone()
+        }
+    }
+    fallback.clone()
+}
+
+/// Escapes text safely for FFmpeg drawtext filter single-quoted strings.
+pub fn escape_drawtext(raw: str) -> str {
+    let clean = raw.replace("\r", " ").replace("\n", " ").trim()
+    let out = ""
+    let len = clean.len()
+    for i in 0..len {
+        let b = clean.byte(i)
+        if b == '\\' {
+            out.push("\\\\")
+        } else if b == '\'' {
+            out.push(" ")
+        } else if b == ':' {
+            out.push("\\:")
+        } else if b == '%' {
+            out.push("%%")
+        } else if b == ',' || b == ';' || b == '[' || b == ']' {
+            out.push(" ")
+        } else if b >= 32u8 && b <= 126u8 {
+            out.push(clean[i..(i + 1)])
+        } else {
+            out.push(" ")
+        }
+    }
+    if out.len() > 84u64 {
+        "${out[0..81]}..."
+    } else {
+        move out
+    }
+}
+
+/// Formats milliseconds as a decimal seconds string (e.g. 3500 -> "3.500").
+pub fn format_seconds(ms: i64) -> str {
+    let clamped = if ms < 100 { 100 } else { ms }
+    let secs = clamped / 1000
+    let rem = clamped % 1000
+    "$secs.${pad3(rem)}"
+}
+
+/// Computes FFmpeg overlay x:y expression for a corner placement string.
+pub fn corner_overlay_coords(pos: str, margin: i64) -> str {
+    if pos == "top-left" {
+        "x=${margin}:y=${margin}"
+    } else if pos == "bottom-left" {
+        "x=${margin}:y=H-h-${margin}"
+    } else if pos == "bottom-right" {
+        "x=W-w-${margin}:y=H-h-${margin}"
+    } else {
+        "x=W-w-${margin}:y=${margin}"
+    }
+}
+
+/// Computes FFmpeg drawtext x:y expression for a typographic wordmark corner placement.
+pub fn corner_text_coords(pos: str, margin: i64) -> str {
+    if pos == "top-right" {
+        "x=w-text_w-${margin}:y=${margin}"
+    } else if pos == "bottom-left" {
+        "x=${margin}:y=h-text_h-${margin}"
+    } else if pos == "bottom-right" {
+        "x=w-text_w-${margin}:y=h-text_h-${margin}"
+    } else {
+        "x=${margin}:y=${margin}"
+    }
+}
+
+/// Builds an FFmpeg Ken Burns zoompan filter for still-image animation.
+pub fn build_zoompan_filter(motion: str, width: i64, height: i64, fps: i64, frames: i64) -> str {
+    let safe_frames = if frames < 1 { 1 } else { frames }
+    let scale_w = width * 2
+    let scale_h = height * 2
+    let pre = "scale=${scale_w}:${scale_h}:force_original_aspect_ratio=increase,crop=${scale_w}:${scale_h}"
+    if motion == "zoom_in" {
+        "${pre},zoompan=z='min(zoom+0.0018,1.25)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${safe_frames}:s=${width}x${height}:fps=${fps}"
+    } else if motion == "zoom_out" {
+        "${pre},zoompan=z='max(1.25-0.0018*on,1.0)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${safe_frames}:s=${width}x${height}:fps=${fps}"
+    } else if motion == "pan_right" {
+        "${pre},zoompan=z='1.15':x='(iw-iw/zoom)*on/${safe_frames}':y='ih/2-(ih/zoom/2)':d=${safe_frames}:s=${width}x${height}:fps=${fps}"
+    } else if motion == "pan_left" {
+        "${pre},zoompan=z='1.15':x='(iw-iw/zoom)*(1-on/${safe_frames})':y='ih/2-(ih/zoom/2)':d=${safe_frames}:s=${width}x${height}:fps=${fps}"
+    } else {
+        "scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black,fps=${fps}"
+    }
+}
+
+/// Builds the FFmpeg audio filter for mixing concatenated voiceover with a ducked background music bed.
+pub fn build_music_mix_filter(bg_music_volume: i64) -> str {
+    let bg_vol = format_volume_factor(bg_music_volume)
+    "[0:a]aresample=44100,aformat=channel_layouts=stereo[vo];[1:a]aresample=44100,aformat=channel_layouts=stereo,volume=${bg_vol}[bg];[vo][bg]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]"
+}
+
+pub fn list_system_fonts() -> Vec<sakuei.model.FontInfo> needs { std.sys.Fs } {
+    let out: Vec<sakuei.model.FontInfo> = []
+    let paths = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf",
+        "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
+        "C:/Windows/Fonts/segoeuib.ttf",
+        "C:/Windows/Fonts/segoeui.ttf",
+        "C:/Windows/Fonts/consolab.ttf",
+        "C:/Windows/Fonts/arialbd.ttf",
+    ]
+    let names = [
+        "DejaVu Sans Bold",
+        "DejaVu Sans Regular",
+        "DejaVu Sans Mono Bold",
+        "DejaVu Serif Bold",
+        "Liberation Sans Bold",
+        "Liberation Mono Bold",
+        "FreeSans Bold",
+        "Segoe UI Bold",
+        "Segoe UI Regular",
+        "Consolas Bold",
+        "Arial Bold",
+    ]
+    for i in 0..paths.len() {
+        if (std.sys.Fs.exists(paths[i]) ?? false) {
+            out.push(sakuei.model.FontInfo {
+                name: names[i].clone()
+                path: paths[i].clone()
+                source: "system"
+            })
+        }
+    }
+    move out
+}
+
+pub fn find_system_font() -> str needs { std.sys.Fs } {
+    let candidates = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
+        "C:/Windows/Fonts/segoeuib.ttf",
+        "C:/Windows/Fonts/segoeui.ttf",
+        "C:/Windows/Fonts/consolab.ttf",
+        "C:/Windows/Fonts/arialbd.ttf",
+        "/System/Library/Fonts/Helvetica.ttc",
+        "/Library/Fonts/Arial.ttf",
+    ]
+    for path in candidates {
+        if (std.sys.Fs.exists(path) ?? false) {
+            return path.clone()
+        }
+    }
+    ""
+}
+
+pub fn resolve_brand_font(brand: sakuei.model.BrandKit) -> str needs { std.sys.Fs } {
+    let custom = brand.font_path.trim()
+    if !custom.is_empty() && (std.sys.Fs.exists(custom) ?? false) {
+        return move custom
+    }
+    find_system_font()
+}
+
+pub fn detect_ffmpeg() -> (bool, str) needs { std.sys.Process } {
+    let cmd = std.sys.command("ffmpeg")
+    std.sys.arg(mut cmd, "-version")
+    match (try std.sys.Process.run_status(cmd)) {
+        .Ok(out) => {
+            let ok = match out.status {
+                .Code { code } => code == 0u8
+                _ => false
+            }
+            if ok {
+                let lines = out.stdout.lines()
+                let first = if lines.len() > 0u64 { lines[0].trim() } else { "ffmpeg available" }
+                (true, move first)
+            } else {
+                (false, "ffmpeg returned non-zero exit")
+            }
+        }
+        .Err(_) => (false, "ffmpeg not found on PATH")
+    }
+}
+
+priv fn run_ffmpeg(args: [str], stage_label: str) -> str needs { std.sys.Process } fails { sakuei.model.SakueiError } {
+    let cmd = std.sys.command("ffmpeg")
+    for a in args {
+        std.sys.arg(mut cmd, a)
+    }
+    let out = std.sys.Process.run_status(cmd) catch {
+        _ => fail sakuei.model.SakueiError.RenderFailed { message: "Failed to spawn ffmpeg during $stage_label" }
+    }
+    let ok = match out.status {
+        .Code { code } => code == 0u8
+        _ => false
+    }
+    if !ok {
+        let tail = if out.stderr.len() > 600u64 {
+            out.stderr[(out.stderr.len() - 600u64)..out.stderr.len()].clone()
+        } else {
+            out.stderr.clone()
+        }
+        fail sakuei.model.SakueiError.RenderFailed { message: "FFmpeg failed ($stage_label): $tail" }
+    }
+    out.stderr.clone()
+}
+
+priv fn build_caption_overlay(
+    caption: str,
+    font_path: str,
+    text_color: str,
+    height: i64,
+    burn_captions: bool,
+) -> str {
+    if !burn_captions || caption.trim().is_empty() || font_path.is_empty() {
+        return ""
+    }
+    let safe_cap = escape_drawtext(caption)
+    if safe_cap.is_empty() {
+        return ""
+    }
+    let cap_size: i64 = if height >= 1000 { 32 } else { 22 }
+    let box_h = cap_size + 32
+    let box_y = height - box_h - 28
+    let txt_y = box_y + 16
+    ",drawbox=x=56:y=${box_y}:w=iw-112:h=${box_h}:color=0x0c131d@0.74:t=fill,drawtext=fontfile=${font_path}:text='${safe_cap}':fontcolor=${text_color}:fontsize=${cap_size}:x=(w-text_w)/2:y=${txt_y}"
+}
+
+priv fn build_lower_third_overlay(
+    shot: sakuei.model.Shot,
+    brand: sakuei.model.BrandKit,
+    font_path: str,
+    height: i64,
+) -> str {
+    if brand.show_lower_third == 0 || shot.lower_third_title.trim().is_empty() || font_path.is_empty() {
+        return ""
+    }
+    let lt_t = escape_drawtext(shot.lower_third_title)
+    let lt_s = escape_drawtext(shot.lower_third_subtitle)
+    let accent = sanitize_hex_color(brand.primary_color, "0x78b6ff")
+    let txt_col = sanitize_hex_color(brand.text_color, "0xedf2fa")
+    let box_y = height - 164
+    let box_h: i64 = if lt_s.is_empty() { 46 } else { 68 }
+    let out = ",drawbox=x=56:y=${box_y}:w=440:h=${box_h}:color=0x202123@0.88:t=fill"
+    out.push(",drawbox=x=56:y=${box_y}:w=6:h=${box_h}:color=${accent}:t=fill")
+    out.push(",drawtext=fontfile=${font_path}:text='${lt_t}':fontcolor=${txt_col}:fontsize=22:x=76:y=${box_y + 10}")
+    if !lt_s.is_empty() {
+        out.push(",drawtext=fontfile=${font_path}:text='${lt_s}':fontcolor=0x9fb0c6:fontsize=15:x=76:y=${box_y + 38}")
+    }
+    move out
+}
+
+priv fn build_wordmark_text_overlay(
+    brand: sakuei.model.BrandKit,
+    font_path: str,
+    shot_idx: u64,
+    total_shots: u64,
+) -> str {
+    let pos = brand.wordmark_position.trim()
+    if pos == "hidden" || brand.wordmark_text.trim().is_empty() || font_path.is_empty() {
+        return ""
+    }
+    if pos == "intro-outro" && shot_idx != 0u64 && shot_idx + 1u64 != total_shots {
+        return ""
+    }
+    let wm = escape_drawtext(brand.wordmark_text)
+    let coords = corner_text_coords(if pos == "intro-outro" { "top-left" } else { pos }, 26)
+    let col = sanitize_hex_color(brand.secondary_color, "0xedf2fa")
+    ",drawtext=fontfile=${font_path}:text='${wm}':fontcolor=${col}@0.88:fontsize=19:${coords}"
+}
+
+priv fn build_fade_suffix(transition: str, dur_ms: i64) -> str {
+    if transition != "fade" || dur_ms < 900 {
+        return ""
+    }
+    let fade_out_ms = dur_ms - 350
+    let fade_out_s = format_seconds(fade_out_ms)
+    ",fade=t=in:st=0:d=0.35,fade=t=out:st=${fade_out_s}:d=0.35"
+}
+
+/// Renders one shot segment with normalized H.264 video, Brand Kit font/logo/wordmark/lower-third,
+/// optional screenshot/graphic overlay, and stereo 44.1kHz AAC audio (voiceover or silence).
+priv fn render_shot_segment(
+    shot: sakuei.model.Shot,
+    brand: sakuei.model.BrandKit,
+    shot_idx: u64,
+    total_shots: u64,
+    width: i64,
+    height: i64,
+    fps: i64,
+    font_path: str,
+    burn_captions: bool,
+    seg_path: str,
+) -> str needs { std.sys.Fs, std.sys.Process } fails { sakuei.model.SakueiError } {
+    let dur_ms = if shot.duration_ms >= 500 { shot.duration_ms } else { 3000 }
+    let dur_s = format_seconds(dur_ms)
+    let frames = (dur_ms * fps) / 1000
+    let bg = sanitize_hex_color(shot.bg_color, sanitize_hex_color(brand.bg_color, "0x0c131d"))
+    let accent = sanitize_hex_color(shot.accent_color, sanitize_hex_color(brand.primary_color, "0x78b6ff"))
+    let txt_col = sanitize_hex_color(brand.text_color, "0xedf2fa")
+
+    let has_file = !shot.media_path.trim().is_empty() && (std.sys.Fs.exists(shot.media_path) ?? false)
+    let has_vo = !shot.voiceover_path.trim().is_empty() && (std.sys.Fs.exists(shot.voiceover_path) ?? false)
+    let has_overlay = shot.overlay_style != "none" && !shot.overlay_path.trim().is_empty() && (std.sys.Fs.exists(shot.overlay_path) ?? false)
+    let has_logo = brand.logo_position != "hidden" && !brand.logo_path.trim().is_empty() && (std.sys.Fs.exists(brand.logo_path) ?? false)
+    let has_wm_img = brand.wordmark_position != "hidden" && !brand.wordmark_path.trim().is_empty() && (std.sys.Fs.exists(brand.wordmark_path) ?? false)
+    let show_wm_img = has_wm_img && (brand.wordmark_position != "intro-outro" || shot_idx == 0u64 || shot_idx + 1u64 == total_shots)
+
+    let vo_vol = format_volume_factor(shot.voiceover_volume)
+    let af_vo = "aresample=44100,aformat=channel_layouts=stereo,volume=${vo_vol},apad=whole_dur=${dur_s}"
+
+    let args: Vec<str> = [
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+    ]
+
+    // Input 0: Visual base
+    let base_vf = ""
+    let label = ""
+    if shot.media_kind == "image" && has_file {
+        base_vf = build_zoompan_filter(shot.motion, width, height, fps, frames)
+        label = "image shot ${shot.id}"
+        args.push("-loop")
+        args.push("1")
+        args.push("-i")
+        args.push(shot.media_path.clone())
+    } else if shot.media_kind == "video" && has_file {
+        base_vf = "scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=${bg},fps=${fps}"
+        label = "video shot ${shot.id}"
+        args.push("-i")
+        args.push(shot.media_path.clone())
+    } else {
+        let title_size: i64 = if height >= 1000 { 56 } else { 42 }
+        let sub_size: i64 = if height >= 1000 { 24 } else { 19 }
+        let safe_title = escape_drawtext(shot.title)
+        let safe_sub = escape_drawtext(shot.narration)
+
+        base_vf = "drawbox=x=0:y=0:w=iw:h=8:color=${accent}:t=fill"
+        base_vf.push(",drawbox=x=40:y=40:w=iw-80:h=ih-80:color=${accent}@0.24:t=2")
+        if shot.media_kind == "gradient_card" {
+            base_vf.push(",drawbox=x=40:y=40:w=10:h=ih-80:color=${accent}:t=fill")
+        }
+        // Only draw center title/sub when not covered by a centered screenshot frame
+        let center_occupied = has_overlay && (shot.overlay_style == "screenshot_frame" || shot.overlay_style == "full_graphic")
+        if !font_path.is_empty() && !safe_title.is_empty() && !center_occupied {
+            let title_y = if shot.media_kind == "title_card" { "(h-text_h)/2-26" } else { "(h-text_h)/2-48" }
+            base_vf.push(",drawtext=fontfile=${font_path}:text='${safe_title}':fontcolor=${txt_col}:fontsize=${title_size}:x=(w-text_w)/2:y=${title_y}")
+            if !safe_sub.is_empty() && safe_sub != escape_drawtext(shot.caption_text) {
+                base_vf.push(",drawtext=fontfile=${font_path}:text='${safe_sub}':fontcolor=0x9fb0c6:fontsize=${sub_size}:x=(w-text_w)/2:y=(h-text_h)/2+32")
+            }
+        } else if !font_path.is_empty() && !safe_title.is_empty() && has_overlay && shot.overlay_style == "screenshot_frame" {
+            base_vf.push(",drawtext=fontfile=${font_path}:text='${safe_title}':fontcolor=${txt_col}:fontsize=28:x=(w-text_w)/2:y=56")
+        }
+        label = "branded card shot ${shot.id}"
+        args.push("-f")
+        args.push("lavfi")
+        args.push("-i")
+        args.push("color=c=${bg}:s=${width}x${height}:r=${fps}:d=${dur_s}")
+    }
+
+    // Input 1: Audio (shot voiceover or silent bed)
+    if has_vo {
+        args.push("-i")
+        args.push(shot.voiceover_path.clone())
+    } else {
+        args.push("-f")
+        args.push("lavfi")
+        args.push("-i")
+        args.push("anullsrc=channel_layout=stereo:sample_rate=44100")
+    }
+
+    // Optional graphic / screenshot / logo / wordmark inputs
+    let next_in: i64 = 2
+    let ov_in: i64 = -1
+    if has_overlay {
+        ov_in = next_in
+        next_in += 1
+        args.push("-i")
+        args.push(shot.overlay_path.clone())
+    }
+    let logo_in: i64 = -1
+    if has_logo {
+        logo_in = next_in
+        next_in += 1
+        args.push("-i")
+        args.push(brand.logo_path.clone())
+    }
+    let wm_in: i64 = -1
+    if show_wm_img {
+        wm_in = next_in
+        next_in += 1
+        args.push("-i")
+        args.push(brand.wordmark_path.clone())
+    }
+
+    // Build unified filter_complex for clean compositing
+    let fc = "[0:v]${base_vf}[v0]"
+    let cur_v = "v0"
+
+    if ov_in >= 0 {
+        if shot.overlay_style == "screenshot_frame" {
+            let sw = (width * 72) / 100
+            let sh_h = (height * 64) / 100
+            let bx = (width - sw) / 2 - 8
+            let by = (height - sh_h) / 2 + 8 - 8
+            fc.push(";[${cur_v}]drawbox=x=${bx}:y=${by}:w=${sw + 16}:h=${sh_h + 16}:color=0x252628@0.96:t=fill,drawbox=x=${bx}:y=${by}:w=${sw + 16}:h=4:color=${accent}:t=fill[v0f]")
+            fc.push(";[${ov_in}:v]scale=${sw}:${sh_h}:force_original_aspect_ratio=decrease,pad=${sw}:${sh_h}:(ow-iw)/2:(oh-ih)/2:color=0x1b1c1e[ov]")
+            fc.push(";[v0f][ov]overlay=x=(W-w)/2:y=(H-h)/2+8[v1]")
+        } else if shot.overlay_style == "pip_right" {
+            let sw = (width * 40) / 100
+            let sh_h = (height * 56) / 100
+            fc.push(";[${ov_in}:v]scale=${sw}:${sh_h}:force_original_aspect_ratio=decrease,pad=iw+8:ih+8:4:4:color=${accent}[ov]")
+            fc.push(";[${cur_v}][ov]overlay=x=W-w-44:y=(H-h)/2[v1]")
+        } else if shot.overlay_style == "pip_left" {
+            let sw = (width * 40) / 100
+            let sh_h = (height * 56) / 100
+            fc.push(";[${ov_in}:v]scale=${sw}:${sh_h}:force_original_aspect_ratio=decrease,pad=iw+8:ih+8:4:4:color=${accent}[ov]")
+            fc.push(";[${cur_v}][ov]overlay=x=44:y=(H-h)/2[v1]")
+        } else {
+            fc.push(";[${ov_in}:v]scale=${width}:${height}:force_original_aspect_ratio=decrease[ov]")
+            fc.push(";[${cur_v}][ov]overlay=x=(W-w)/2:y=(H-h)/2[v1]")
+        }
+        cur_v = "v1"
+    }
+
+    if logo_in >= 0 {
+        let lw = (width * brand.logo_scale_pct) / 100
+        let safe_lw = if lw < 36 { 36 } else { lw }
+        let alpha = format_volume_factor(brand.logo_opacity_pct)
+        let coords = corner_overlay_coords(brand.logo_position, 24)
+        fc.push(";[${logo_in}:v]scale=${safe_lw}:-1,format=rgba,colorchannelmixer=aa=${alpha}[lg]")
+        fc.push(";[${cur_v}][lg]overlay=${coords}[v2]")
+        cur_v = "v2"
+    }
+
+    if wm_in >= 0 {
+        let ww = (width * 18) / 100
+        let safe_ww = if ww < 80 { 80 } else { ww }
+        let pos = if brand.wordmark_position == "intro-outro" { "top-left" } else { brand.wordmark_position }
+        let coords = corner_overlay_coords(pos, 24)
+        fc.push(";[${wm_in}:v]scale=${safe_ww}:-1,format=rgba[wm]")
+        fc.push(";[${cur_v}][wm]overlay=${coords}[v3]")
+        cur_v = "v3"
+    }
+
+    let wm_text_vf = if wm_in < 0 { build_wordmark_text_overlay(brand, font_path, shot_idx, total_shots) } else { "" }
+    let lt_vf = build_lower_third_overlay(shot, brand, font_path, height)
+    let cap_vf = build_caption_overlay(shot.caption_text, font_path, txt_col, height, burn_captions)
+    let fade_vf = build_fade_suffix(shot.transition, dur_ms)
+
+    fc.push(";[${cur_v}]null${wm_text_vf}${lt_vf}${cap_vf}${fade_vf},format=yuv420p[vout]")
+
+    args.push("-filter_complex")
+    args.push(fc)
+    args.push("-map")
+    args.push("[vout]")
+    args.push("-map")
+    args.push("1:a:0")
+    args.push("-t")
+    args.push(dur_s)
+    if has_vo {
+        args.push("-af")
+        args.push(af_vo)
+    }
+    args.push("-c:v")
+    args.push("libx264")
+    args.push("-preset")
+    args.push("veryfast")
+    args.push("-pix_fmt")
+    args.push("yuv420p")
+    args.push("-r")
+    args.push("$fps")
+    args.push("-c:a")
+    args.push("aac")
+    args.push("-ar")
+    args.push("44100")
+    args.push("-ac")
+    args.push("2")
+    args.push("-b:a")
+    args.push("128k")
+    args.push(seg_path.clone())
+
+    run_ffmpeg(args, label)?
+}
+
+/// Renders an entire project storyboard with Brand Kit, synced voiceovers, overlays, and captions.
+pub fn render_project(
+    project: sakuei.model.Project,
+    brand: sakuei.model.BrandKit,
+    shots: Vec<sakuei.model.Shot>,
+    data_dir: str,
+    burn_captions: bool,
+) -> RenderOutcome needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { sakuei.model.SakueiError } {
+    if shots.is_empty() {
+        fail sakuei.model.SakueiError.InvalidInput { message: "Cannot render a project with zero shots" }
+    }
+
+    let (has_ff, ff_msg) = detect_ffmpeg()
+    if !has_ff {
+        fail sakuei.model.SakueiError.RenderFailed { message: "FFmpeg is required to render MP4s: $ff_msg" }
+    }
+
+    let proj_dir = std.path.join(std.path.join(data_dir, "projects"), "${project.id}")
+    let renders_dir = std.path.join(proj_dir, "renders")
+    let tmp_dir = std.path.join(renders_dir, "tmp_${std.time.wall_ns()}")
+    std.sys.Fs.make_dir_all(renders_dir) catch {
+        _ => fail sakuei.model.SakueiError.RenderFailed { message: "Failed to create renders directory" }
+    }
+    std.sys.Fs.make_dir_all(tmp_dir) catch {
+        _ => fail sakuei.model.SakueiError.RenderFailed { message: "Failed to create render temp directory" }
+    }
+
+    let stamp = std.time.wall_ns() / 1_000_000_000
+    let mp4_name = "cut_${stamp}.mp4"
+    let srt_name = "cut_${stamp}.srt"
+    let output_path = std.path.join(renders_dir, mp4_name)
+    let srt_path = std.path.join(renders_dir, srt_name)
+    let media_url = "/media/projects/${project.id}/renders/${mp4_name}"
+    let srt_url = "/media/projects/${project.id}/renders/${srt_name}"
+
+    let srt_content = build_srt(shots)
+    std.sys.write_text(srt_path, srt_content) catch {
+        _ => fail sakuei.model.SakueiError.RenderFailed { message: "Failed to write SRT caption file" }
+    }
+
+    let font_path = resolve_brand_font(brand)
+    let concat_manifest = ""
+    let log_buf = "Sakuei FFmpeg render started (${project.width}x${project.height} @ ${project.fps}fps, ${shots.len()} shots, brand='${brand.name}')\n"
+    let voiced_count: i64 = 0
+    let total_shots = shots.len()
+
+    let idx: u64 = 0u64
+    for sh in shots {
+        let seg_path = std.path.join(tmp_dir, "seg_${idx}.mp4")
+        let _ = render_shot_segment(
+            sh,
+            brand,
+            idx,
+            total_shots,
+            project.width,
+            project.height,
+            project.fps,
+            font_path,
+            burn_captions,
+            seg_path,
+        )?
+        let resolved_seg = match (try std.sys.Fs.resolve(seg_path)) {
+            .Ok(r) => move r
+            .Err(_) => seg_path.clone()
+        }
+        concat_manifest.push("file '${resolved_seg}'\n")
+        let vo_tag = if !sh.voiceover_path.trim().is_empty() && (std.sys.Fs.exists(sh.voiceover_path) ?? false) {
+            voiced_count += 1
+            " + VO(${sh.voiceover_volume}%)"
+        } else {
+            ""
+        }
+        log_buf.push("  - shot ${idx + 1u64} '${sh.title}' (${sh.media_kind}, ${sh.duration_ms}ms${vo_tag}) rendered\n")
+        idx += 1u64
+    }
+
+    let concat_list_path = std.path.join(tmp_dir, "concat.txt")
+    std.sys.write_text(concat_list_path, concat_manifest) catch {
+        _ => fail sakuei.model.SakueiError.RenderFailed { message: "Failed to write concat manifest" }
+    }
+
+    let total_ms = compute_total_duration_ms(shots)
+    let total_s = format_seconds(total_ms)
+    let has_music = !project.bg_music_path.trim().is_empty() && (std.sys.Fs.exists(project.bg_music_path) ?? false)
+
+    if has_music {
+        let mix_filter = build_music_mix_filter(project.bg_music_volume)
+        let args = [
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            concat_list_path.clone(),
+            "-stream_loop",
+            "-1",
+            "-i",
+            project.bg_music_path.clone(),
+            "-filter_complex",
+            mix_filter,
+            "-map",
+            "0:v:0",
+            "-map",
+            "[aout]",
+            "-t",
+            total_s,
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-ar",
+            "44100",
+            "-ac",
+            "2",
+            "-b:a",
+            "160k",
+            "-movflags",
+            "+faststart",
+            output_path.clone(),
+        ]
+        let _ = run_ffmpeg(args, "concat + ducked music mix")?
+        log_buf.push("Mixed ${voiced_count} voiceover track(s) with looped music bed (${project.bg_music_volume}%)\n")
+    } else {
+        let args = [
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            concat_list_path.clone(),
+            "-t",
+            total_s,
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-ar",
+            "44100",
+            "-ac",
+            "2",
+            "-b:a",
+            "128k",
+            "-movflags",
+            "+faststart",
+            output_path.clone(),
+        ]
+        let _ = run_ffmpeg(args, "concat voiced master")?
+        log_buf.push("Muxed master MP4 with ${voiced_count} synced voiceover track(s) + faststart\n")
+    }
+
+    match (try std.sys.Fs.remove_tree(tmp_dir)) {
+        .Ok(_) => ()
+        .Err(_) => ()
+    }
+
+    let size_bytes: i64 = match (try std.sys.Fs.stat(output_path)) {
+        .Ok(st) => st.len.to_i64()
+        .Err(_) => 0
+    }
+    log_buf.push("Master output: $output_path ($size_bytes bytes)\n")
+
+    RenderOutcome {
+        output_path: move output_path
+        media_url: move media_url
+        srt_path: move srt_path
+        srt_url: move srt_url
+        duration_ms: total_ms
+        size_bytes: size_bytes
+        log: move log_buf
+    }
+}

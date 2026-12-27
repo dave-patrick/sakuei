@@ -1,0 +1,893 @@
+namespace sakuei.store
+
+pub const SCHEMA_SQL: str = r##"
+CREATE TABLE IF NOT EXISTS projects (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    brief TEXT NOT NULL,
+    pipeline_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'draft',
+    width INTEGER NOT NULL DEFAULT 1280,
+    height INTEGER NOT NULL DEFAULT 720,
+    fps INTEGER NOT NULL DEFAULT 30,
+    bg_music_path TEXT NOT NULL DEFAULT '',
+    bg_music_volume INTEGER NOT NULL DEFAULT 25,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS brand_kits (
+    project_id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL DEFAULT 'Quantos Dark',
+    primary_color TEXT NOT NULL DEFAULT '#78b6ff',
+    secondary_color TEXT NOT NULL DEFAULT '#edf2fa',
+    bg_color TEXT NOT NULL DEFAULT '#0c131d',
+    text_color TEXT NOT NULL DEFAULT '#edf2fa',
+    font_name TEXT NOT NULL DEFAULT 'System Sans Bold',
+    font_path TEXT NOT NULL DEFAULT '',
+    font_url TEXT NOT NULL DEFAULT '',
+    logo_path TEXT NOT NULL DEFAULT '',
+    logo_url TEXT NOT NULL DEFAULT '',
+    logo_position TEXT NOT NULL DEFAULT 'top-right',
+    logo_scale_pct INTEGER NOT NULL DEFAULT 10,
+    logo_opacity_pct INTEGER NOT NULL DEFAULT 90,
+    wordmark_text TEXT NOT NULL DEFAULT 'SAKUEI',
+    wordmark_path TEXT NOT NULL DEFAULT '',
+    wordmark_url TEXT NOT NULL DEFAULT '',
+    wordmark_position TEXT NOT NULL DEFAULT 'top-left',
+    show_lower_third INTEGER NOT NULL DEFAULT 1,
+    updated_at INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS stage_gates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL,
+    stage_key TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    order_index INTEGER NOT NULL DEFAULT 0,
+    gate_required INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'pending',
+    notes TEXT NOT NULL DEFAULT '',
+    updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS shots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL,
+    order_index INTEGER NOT NULL DEFAULT 0,
+    title TEXT NOT NULL,
+    narration TEXT NOT NULL DEFAULT '',
+    visual_prompt TEXT NOT NULL DEFAULT '',
+    media_kind TEXT NOT NULL DEFAULT 'gradient_card',
+    media_path TEXT NOT NULL DEFAULT '',
+    bg_color TEXT NOT NULL DEFAULT '#0c131d',
+    accent_color TEXT NOT NULL DEFAULT '#78b6ff',
+    motion TEXT NOT NULL DEFAULT 'zoom_in',
+    transition TEXT NOT NULL DEFAULT 'fade',
+    duration_ms INTEGER NOT NULL DEFAULT 3000,
+    caption_text TEXT NOT NULL DEFAULT '',
+    provider_used TEXT NOT NULL DEFAULT 'local-procedural',
+    cost_cents INTEGER NOT NULL DEFAULT 0,
+    voiceover_path TEXT NOT NULL DEFAULT '',
+    voiceover_url TEXT NOT NULL DEFAULT '',
+    voiceover_provider TEXT NOT NULL DEFAULT '',
+    voiceover_voice TEXT NOT NULL DEFAULT '',
+    voiceover_volume INTEGER NOT NULL DEFAULT 100,
+    overlay_path TEXT NOT NULL DEFAULT '',
+    overlay_url TEXT NOT NULL DEFAULT '',
+    overlay_style TEXT NOT NULL DEFAULT 'none',
+    lower_third_title TEXT NOT NULL DEFAULT '',
+    lower_third_subtitle TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS cost_entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL,
+    provider TEXT NOT NULL,
+    operation TEXT NOT NULL,
+    units TEXT NOT NULL DEFAULT '',
+    cost_cents INTEGER NOT NULL DEFAULT 0,
+    detail TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS render_jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL,
+    output_path TEXT NOT NULL,
+    media_url TEXT NOT NULL,
+    srt_path TEXT NOT NULL DEFAULT '',
+    srt_url TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'completed',
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    log TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS mcp_config (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    policy_mode TEXT NOT NULL DEFAULT 'auto',
+    allow_cloud_providers INTEGER NOT NULL DEFAULT 1,
+    allow_destructive INTEGER NOT NULL DEFAULT 1,
+    default_tts_provider TEXT NOT NULL DEFAULT 'espeak-ng',
+    default_tts_voice TEXT NOT NULL DEFAULT 'en-us',
+    default_media_provider TEXT NOT NULL DEFAULT 'local-procedural',
+    default_stock_provider TEXT NOT NULL DEFAULT 'nasa',
+    updated_at INTEGER NOT NULL DEFAULT 0
+);
+"##
+
+priv fn now_epoch_s() -> i64 needs { std.sys.Clock } {
+    std.time.wall_ns() / 1_000_000_000
+}
+
+priv fn clamp_range(v: i64, lo: i64, hi: i64, fallback: i64) -> i64 {
+    if v < lo {
+        fallback
+    } else if v > hi {
+        hi
+    } else {
+        v
+    }
+}
+
+priv fn db_err(context: str) -> sakuei.model.SakueiError {
+    sakuei.model.SakueiError.StorageFailed { message: "Database error during $context" }
+}
+
+pub fn default_brand_kit(project_id: i64, now: i64) -> sakuei.model.BrandKit {
+    sakuei.model.BrandKit {
+        project_id: project_id
+        name: "Quantos Dark"
+        primary_color: "#78b6ff"
+        secondary_color: "#edf2fa"
+        bg_color: "#0c131d"
+        text_color: "#edf2fa"
+        font_name: "System Sans Bold"
+        font_path: ""
+        font_url: ""
+        logo_path: ""
+        logo_url: ""
+        logo_position: "top-right"
+        logo_scale_pct: 10
+        logo_opacity_pct: 90
+        wordmark_text: "SAKUEI"
+        wordmark_path: ""
+        wordmark_url: ""
+        wordmark_position: "top-left"
+        show_lower_third: 1
+        updated_at: now
+    }
+}
+
+pub fn init_schema() needs { sql.Db } fails { sakuei.model.SakueiError } {
+    sql.exec_script(SCHEMA_SQL) catch { _ => fail db_err("schema initialization") }
+    let _ = sql.exec(
+        "INSERT OR IGNORE INTO mcp_config(id, policy_mode, allow_cloud_providers, allow_destructive, default_tts_provider, default_tts_voice, default_media_provider, default_stock_provider, updated_at) VALUES(1, 'auto', 1, 1, 'espeak-ng', 'en-us', 'local-procedural', 'nasa', 0)",
+        [],
+    ) catch { _ => fail db_err("seed mcp_config") }
+}
+
+pub fn get_mcp_config() -> sakuei.model.McpConfig needs { sql.Db } fails { sakuei.model.SakueiError } {
+    let opt = sql.query_opt<sakuei.model.McpConfig>(
+        "SELECT id, policy_mode, allow_cloud_providers, allow_destructive, default_tts_provider, default_tts_voice, default_media_provider, default_stock_provider, updated_at FROM mcp_config WHERE id = 1",
+        [],
+    ) catch { _ => fail db_err("get_mcp_config") }
+    match opt {
+        .Some(cfg) => move cfg
+        .None => sakuei.model.McpConfig {
+            id: 1
+            policy_mode: "auto"
+            allow_cloud_providers: 1
+            allow_destructive: 1
+            default_tts_provider: "espeak-ng"
+            default_tts_voice: "en-us"
+            default_media_provider: "local-procedural"
+            default_stock_provider: "nasa"
+            updated_at: 0
+        }
+    }
+}
+
+pub fn update_mcp_config(req: sakuei.model.UpdateMcpConfigReq) -> sakuei.model.McpConfig needs { sql.Db, std.sys.Clock } fails { sakuei.model.SakueiError } {
+    let mode = req.policy_mode.trim()
+    if mode != "auto" && mode != "gated" && mode != "readonly" {
+        fail sakuei.model.SakueiError.InvalidInput { message: "Invalid policy_mode '$mode' (expected auto, gated, or readonly)" }
+    }
+    let now = now_epoch_s()
+    let cloud_flag: i64 = if req.allow_cloud_providers { 1 } else { 0 }
+    let destr_flag: i64 = if req.allow_destructive { 1 } else { 0 }
+    let _ = sql.exec(
+        "INSERT OR REPLACE INTO mcp_config(id, policy_mode, allow_cloud_providers, allow_destructive, default_tts_provider, default_tts_voice, default_media_provider, default_stock_provider, updated_at) VALUES(1, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            sql.text(mode),
+            sql.int(cloud_flag),
+            sql.int(destr_flag),
+            sql.text(req.default_tts_provider.trim()),
+            sql.text(req.default_tts_voice.trim()),
+            sql.text(req.default_media_provider.trim()),
+            sql.text(req.default_stock_provider.trim()),
+            sql.int(now),
+        ],
+    ) catch { _ => fail db_err("update_mcp_config") }
+    get_mcp_config()?
+}
+
+pub fn get_brand_kit(project_id: i64) -> sakuei.model.BrandKit needs { sql.Db } fails { sakuei.model.SakueiError } {
+    let opt = sql.query_opt<sakuei.model.BrandKit>(
+        "SELECT project_id, name, primary_color, secondary_color, bg_color, text_color, font_name, font_path, font_url, logo_path, logo_url, logo_position, logo_scale_pct, logo_opacity_pct, wordmark_text, wordmark_path, wordmark_url, wordmark_position, show_lower_third, updated_at FROM brand_kits WHERE project_id = ?",
+        [sql.int(project_id)],
+    ) catch { _ => fail db_err("get_brand_kit") }
+    match opt {
+        .Some(bk) => move bk
+        .None => default_brand_kit(project_id, 0)
+    }
+}
+
+pub fn upsert_brand_kit(
+    project_id: i64,
+    req: sakuei.model.UpdateBrandKitReq,
+) -> sakuei.model.BrandKit needs { sql.Db, std.sys.Clock } fails { sakuei.model.SakueiError } {
+    let _ = get_project(project_id)?
+    let now = now_epoch_s()
+    let scale = clamp_range(req.logo_scale_pct, 4, 35, 10)
+    let opac = clamp_range(req.logo_opacity_pct, 10, 100, 90)
+    let lt_flag: i64 = if req.show_lower_third { 1 } else { 0 }
+    let _ = sql.exec(
+        "INSERT OR REPLACE INTO brand_kits(project_id, name, primary_color, secondary_color, bg_color, text_color, font_name, font_path, font_url, logo_path, logo_url, logo_position, logo_scale_pct, logo_opacity_pct, wordmark_text, wordmark_path, wordmark_url, wordmark_position, show_lower_third, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            sql.int(project_id),
+            sql.text(req.name.trim()),
+            sql.text(req.primary_color.trim()),
+            sql.text(req.secondary_color.trim()),
+            sql.text(req.bg_color.trim()),
+            sql.text(req.text_color.trim()),
+            sql.text(req.font_name.trim()),
+            sql.text(req.font_path.trim()),
+            sql.text(req.font_url.trim()),
+            sql.text(req.logo_path.trim()),
+            sql.text(req.logo_url.trim()),
+            sql.text(req.logo_position.trim()),
+            sql.int(scale),
+            sql.int(opac),
+            sql.text(req.wordmark_text.trim()),
+            sql.text(req.wordmark_path.trim()),
+            sql.text(req.wordmark_url.trim()),
+            sql.text(req.wordmark_position.trim()),
+            sql.int(lt_flag),
+            sql.int(now),
+        ],
+    ) catch { _ => fail db_err("upsert_brand_kit") }
+    let _ = sql.exec("UPDATE projects SET updated_at = ? WHERE id = ?", [sql.int(now), sql.int(project_id)]) catch { _ => fail db_err("touch project") }
+    get_brand_kit(project_id)?
+}
+
+pub fn list_projects() -> Vec<sakuei.model.Project> needs { sql.Db } fails { sakuei.model.SakueiError } {
+    sql.query_as<sakuei.model.Project>(
+        "SELECT id, title, brief, pipeline_id, status, width, height, fps, bg_music_path, bg_music_volume, created_at, updated_at FROM projects ORDER BY updated_at DESC, id DESC",
+        [],
+    ) catch { _ => fail db_err("list_projects") }
+}
+
+pub fn get_project(id: i64) -> sakuei.model.Project needs { sql.Db } fails { sakuei.model.SakueiError } {
+    let opt = sql.query_opt<sakuei.model.Project>(
+        "SELECT id, title, brief, pipeline_id, status, width, height, fps, bg_music_path, bg_music_volume, created_at, updated_at FROM projects WHERE id = ?",
+        [sql.int(id)],
+    ) catch { _ => fail db_err("get_project") }
+    match opt {
+        .Some(p) => move p
+        .None => fail sakuei.model.SakueiError.NotFound { message: "Project $id not found" }
+    }
+}
+
+pub fn list_stages(project_id: i64) -> Vec<sakuei.model.StageGate> needs { sql.Db } fails { sakuei.model.SakueiError } {
+    sql.query_as<sakuei.model.StageGate>(
+        "SELECT id, project_id, stage_key, title, description, order_index, gate_required, status, notes, updated_at FROM stage_gates WHERE project_id = ? ORDER BY order_index ASC, id ASC",
+        [sql.int(project_id)],
+    ) catch { _ => fail db_err("list_stages") }
+}
+
+pub fn list_shots(project_id: i64) -> Vec<sakuei.model.Shot> needs { sql.Db } fails { sakuei.model.SakueiError } {
+    sql.query_as<sakuei.model.Shot>(
+        "SELECT id, project_id, order_index, title, narration, visual_prompt, media_kind, media_path, bg_color, accent_color, motion, transition, duration_ms, caption_text, provider_used, cost_cents, voiceover_path, voiceover_url, voiceover_provider, voiceover_voice, voiceover_volume, overlay_path, overlay_url, overlay_style, lower_third_title, lower_third_subtitle FROM shots WHERE project_id = ? ORDER BY order_index ASC, id ASC",
+        [sql.int(project_id)],
+    ) catch { _ => fail db_err("list_shots") }
+}
+
+pub fn get_shot(project_id: i64, shot_id: i64) -> sakuei.model.Shot needs { sql.Db } fails { sakuei.model.SakueiError } {
+    let opt = sql.query_opt<sakuei.model.Shot>(
+        "SELECT id, project_id, order_index, title, narration, visual_prompt, media_kind, media_path, bg_color, accent_color, motion, transition, duration_ms, caption_text, provider_used, cost_cents, voiceover_path, voiceover_url, voiceover_provider, voiceover_voice, voiceover_volume, overlay_path, overlay_url, overlay_style, lower_third_title, lower_third_subtitle FROM shots WHERE project_id = ? AND id = ?",
+        [sql.int(project_id), sql.int(shot_id)],
+    ) catch { _ => fail db_err("get_shot") }
+    match opt {
+        .Some(s) => move s
+        .None => fail sakuei.model.SakueiError.NotFound { message: "Shot $shot_id not found in project $project_id" }
+    }
+}
+
+pub fn list_costs(project_id: i64) -> Vec<sakuei.model.CostEntry> needs { sql.Db } fails { sakuei.model.SakueiError } {
+    sql.query_as<sakuei.model.CostEntry>(
+        "SELECT id, project_id, provider, operation, units, cost_cents, detail, created_at FROM cost_entries WHERE project_id = ? ORDER BY id DESC",
+        [sql.int(project_id)],
+    ) catch { _ => fail db_err("list_costs") }
+}
+
+pub fn list_renders(project_id: i64) -> Vec<sakuei.model.RenderJob> needs { sql.Db } fails { sakuei.model.SakueiError } {
+    sql.query_as<sakuei.model.RenderJob>(
+        "SELECT id, project_id, output_path, media_url, srt_path, srt_url, status, duration_ms, size_bytes, log, created_at FROM render_jobs WHERE project_id = ? ORDER BY id DESC",
+        [sql.int(project_id)],
+    ) catch { _ => fail db_err("list_renders") }
+}
+
+pub fn get_project_bundle(project_id: i64) -> sakuei.model.ProjectBundle needs { sql.Db } fails { sakuei.model.SakueiError } {
+    let project = get_project(project_id)?
+    let brand_kit = get_brand_kit(project_id)?
+    let stages = list_stages(project_id)?
+    let shots = list_shots(project_id)?
+    let costs = list_costs(project_id)?
+    let renders = list_renders(project_id)?
+
+    let total_cost: i64 = 0
+    for c in costs {
+        total_cost += c.cost_cents
+    }
+
+    let total_dur: i64 = 0
+    for s in shots {
+        total_dur += s.duration_ms
+    }
+
+    let all_approved = true
+    for st in stages {
+        if st.gate_required != 0 && st.status != "approved" {
+            all_approved = false
+        }
+    }
+
+    sakuei.model.ProjectBundle {
+        project: move project
+        brand_kit: move brand_kit
+        stages: move stages
+        shots: move shots
+        costs: move costs
+        renders: move renders
+        total_cost_cents: total_cost
+        total_duration_ms: total_dur
+        all_gates_approved: all_approved
+    }
+}
+
+pub fn create_project(
+    req: sakuei.model.CreateProjectReq,
+    pipeline: sakuei.model.PipelineTemplate,
+    initial_shots: Vec<sakuei.model.ShotTemplate>,
+) -> sakuei.model.ProjectBundle needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock } fails { sakuei.model.SakueiError } {
+    let clean_title = req.title.trim()
+    if clean_title.is_empty() {
+        fail sakuei.model.SakueiError.InvalidInput { message: "Project title cannot be empty" }
+    }
+
+    let width = if req.width > 0 { req.width } else { pipeline.default_width }
+    let height = if req.height > 0 { req.height } else { pipeline.default_height }
+    let fps = if req.fps > 0 { req.fps } else { pipeline.default_fps }
+    let now = now_epoch_s()
+
+    let _ = sql.exec(
+        "INSERT INTO projects(title, brief, pipeline_id, status, width, height, fps, bg_music_path, bg_music_volume, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            sql.text(clean_title),
+            sql.text(req.brief.trim()),
+            sql.text(pipeline.id),
+            sql.text("draft"),
+            sql.int(width),
+            sql.int(height),
+            sql.int(fps),
+            sql.text(""),
+            sql.int(25),
+            sql.int(now),
+            sql.int(now),
+        ],
+    ) catch { _ => fail db_err("insert project") }
+
+    let project_id = sql.sqlite.Sqlite.last_insert_rowid() catch { _ => fail db_err("last_insert_rowid") }
+
+    // Create default Quantos-aligned Brand Kit for the project
+    let _ = sql.exec(
+        "INSERT INTO brand_kits(project_id, name, primary_color, secondary_color, bg_color, text_color, font_name, font_path, font_url, logo_path, logo_url, logo_position, logo_scale_pct, logo_opacity_pct, wordmark_text, wordmark_path, wordmark_url, wordmark_position, show_lower_third, updated_at) VALUES(?, 'Quantos Dark', '#78b6ff', '#edf2fa', '#0c131d', '#edf2fa', 'System Sans Bold', '', '', '', '', 'top-right', 10, 90, 'SAKUEI', '', '', 'top-left', 1, ?)",
+        [sql.int(project_id), sql.int(now)],
+    ) catch { _ => fail db_err("insert default brand_kit") }
+
+    let stage_idx: i64 = 0
+    for st in pipeline.stages {
+        let req_flag: i64 = if st.gate_required { 1 } else { 0 }
+        let initial_status = if stage_idx == 0 { "in_review" } else { "pending" }
+        let _ = sql.exec(
+            "INSERT INTO stage_gates(project_id, stage_key, title, description, order_index, gate_required, status, notes, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                sql.int(project_id),
+                sql.text(st.key),
+                sql.text(st.title),
+                sql.text(st.description),
+                sql.int(stage_idx),
+                sql.int(req_flag),
+                sql.text(initial_status),
+                sql.text(""),
+                sql.int(now),
+            ],
+        ) catch { _ => fail db_err("insert stage_gate") }
+        stage_idx += 1
+    }
+
+    let shot_idx: i64 = 0
+    for sh in initial_shots {
+        let _ = sql.exec(
+            "INSERT INTO shots(project_id, order_index, title, narration, visual_prompt, media_kind, media_path, bg_color, accent_color, motion, transition, duration_ms, caption_text, provider_used, cost_cents, voiceover_path, voiceover_url, voiceover_provider, voiceover_voice, voiceover_volume, overlay_path, overlay_url, overlay_style, lower_third_title, lower_third_subtitle) VALUES(?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, 'local-procedural', 0, '', '', '', '', 100, '', '', 'none', '', '')",
+            [
+                sql.int(project_id),
+                sql.int(shot_idx),
+                sql.text(sh.title),
+                sql.text(sh.narration),
+                sql.text(sh.visual_prompt),
+                sql.text(sh.media_kind),
+                sql.text(sh.bg_color),
+                sql.text(sh.accent_color),
+                sql.text(sh.motion),
+                sql.text(sh.transition),
+                sql.int(sh.duration_ms),
+                sql.text(sh.caption_text),
+            ],
+        ) catch { _ => fail db_err("insert initial shot") }
+        shot_idx += 1
+    }
+
+    get_project_bundle(project_id)?
+}
+
+pub fn update_project(
+    id: i64,
+    req: sakuei.model.UpdateProjectReq,
+) -> sakuei.model.Project needs { sql.Db, std.sys.Clock } fails { sakuei.model.SakueiError } {
+    let _ = get_project(id)?
+    let clean_title = req.title.trim()
+    if clean_title.is_empty() {
+        fail sakuei.model.SakueiError.InvalidInput { message: "Project title cannot be empty" }
+    }
+    let now = now_epoch_s()
+    let vol = clamp_range(req.bg_music_volume, 0, 200, 25)
+    let _ = sql.exec(
+        "UPDATE projects SET title = ?, brief = ?, status = ?, width = ?, height = ?, fps = ?, bg_music_path = ?, bg_music_volume = ?, updated_at = ? WHERE id = ?",
+        [
+            sql.text(clean_title),
+            sql.text(req.brief.trim()),
+            sql.text(req.status),
+            sql.int(req.width),
+            sql.int(req.height),
+            sql.int(req.fps),
+            sql.text(req.bg_music_path.trim()),
+            sql.int(vol),
+            sql.int(now),
+            sql.int(id),
+        ],
+    ) catch { _ => fail db_err("update_project") }
+    get_project(id)?
+}
+
+pub fn delete_project(id: i64) needs { sql.Db } fails { sakuei.model.SakueiError } {
+    let _ = get_project(id)?
+    let _ = sql.exec("DELETE FROM brand_kits WHERE project_id = ?", [sql.int(id)]) catch { _ => fail db_err("delete brand_kit") }
+    let _ = sql.exec("DELETE FROM stage_gates WHERE project_id = ?", [sql.int(id)]) catch { _ => fail db_err("delete gates") }
+    let _ = sql.exec("DELETE FROM shots WHERE project_id = ?", [sql.int(id)]) catch { _ => fail db_err("delete shots") }
+    let _ = sql.exec("DELETE FROM cost_entries WHERE project_id = ?", [sql.int(id)]) catch { _ => fail db_err("delete costs") }
+    let _ = sql.exec("DELETE FROM render_jobs WHERE project_id = ?", [sql.int(id)]) catch { _ => fail db_err("delete renders") }
+    let _ = sql.exec("DELETE FROM projects WHERE id = ?", [sql.int(id)]) catch { _ => fail db_err("delete project") }
+}
+
+pub fn set_gate_decision(
+    project_id: i64,
+    stage_key: str,
+    status: str,
+    notes: str,
+) -> sakuei.model.StageGate needs { sql.Db, std.sys.Clock } fails { sakuei.model.SakueiError } {
+    let _ = get_project(project_id)?
+    if status != "pending" && status != "in_review" && status != "approved" && status != "rejected" {
+        fail sakuei.model.SakueiError.InvalidInput {
+            message: "Invalid gate status '$status' (expected pending, in_review, approved, or rejected)"
+        }
+    }
+    let now = now_epoch_s()
+    let changed = sql.exec(
+        "UPDATE stage_gates SET status = ?, notes = ?, updated_at = ? WHERE project_id = ? AND stage_key = ?",
+        [sql.text(status), sql.text(notes), sql.int(now), sql.int(project_id), sql.text(stage_key)],
+    ) catch { _ => fail db_err("set_gate_decision") }
+    if changed == 0 {
+        fail sakuei.model.SakueiError.NotFound { message: "Stage '$stage_key' not found for project $project_id" }
+    }
+
+    if status == "approved" {
+        let stages = list_stages(project_id)?
+        let found_current = false
+        for st in stages {
+            if found_current && st.status == "pending" {
+                let _ = sql.exec(
+                    "UPDATE stage_gates SET status = 'in_review', updated_at = ? WHERE id = ?",
+                    [sql.int(now), sql.int(st.id)],
+                ) catch { _ => fail db_err("advance next stage") }
+                break
+            }
+            if st.stage_key == stage_key {
+                found_current = true
+            }
+        }
+    }
+
+    let _ = sql.exec("UPDATE projects SET updated_at = ? WHERE id = ?", [sql.int(now), sql.int(project_id)]) catch { _ => fail db_err("touch project") }
+
+    let opt = sql.query_opt<sakuei.model.StageGate>(
+        "SELECT id, project_id, stage_key, title, description, order_index, gate_required, status, notes, updated_at FROM stage_gates WHERE project_id = ? AND stage_key = ?",
+        [sql.int(project_id), sql.text(stage_key)],
+    ) catch { _ => fail db_err("reload gate") }
+    match opt {
+        .Some(g) => move g
+        .None => fail sakuei.model.SakueiError.NotFound { message: "Stage '$stage_key' not found" }
+    }
+}
+
+pub fn create_shot(
+    project_id: i64,
+    req: sakuei.model.CreateShotReq,
+) -> sakuei.model.Shot needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock } fails { sakuei.model.SakueiError } {
+    let _ = get_project(project_id)?
+    let existing = list_shots(project_id)?
+    let next_order = existing.len().to_i64()
+    let dur = if req.duration_ms >= 500 { req.duration_ms } else { 3000 }
+    let caption = if req.caption_text.trim().is_empty() { req.narration } else { req.caption_text }
+    let vo_vol = clamp_range(req.voiceover_volume, 0, 200, 100)
+
+    let _ = sql.exec(
+        "INSERT INTO shots(project_id, order_index, title, narration, visual_prompt, media_kind, media_path, bg_color, accent_color, motion, transition, duration_ms, caption_text, provider_used, cost_cents, voiceover_path, voiceover_url, voiceover_provider, voiceover_voice, voiceover_volume, overlay_path, overlay_url, overlay_style, lower_third_title, lower_third_subtitle) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', 0, ?, ?, '', '', ?, ?, ?, ?, ?, ?)",
+        [
+            sql.int(project_id),
+            sql.int(next_order),
+            sql.text(req.title.trim()),
+            sql.text(req.narration),
+            sql.text(req.visual_prompt),
+            sql.text(req.media_kind),
+            sql.text(req.media_path.trim()),
+            sql.text(req.bg_color),
+            sql.text(req.accent_color),
+            sql.text(req.motion),
+            sql.text(req.transition),
+            sql.int(dur),
+            sql.text(caption),
+            sql.text(req.voiceover_path.trim()),
+            sql.text(req.voiceover_url.trim()),
+            sql.int(vo_vol),
+            sql.text(req.overlay_path.trim()),
+            sql.text(req.overlay_url.trim()),
+            sql.text(req.overlay_style.trim()),
+            sql.text(req.lower_third_title.trim()),
+            sql.text(req.lower_third_subtitle.trim()),
+        ],
+    ) catch { _ => fail db_err("create_shot") }
+
+    let shot_id = sql.sqlite.Sqlite.last_insert_rowid() catch { _ => fail db_err("last_insert_rowid") }
+    let now = now_epoch_s()
+    let _ = sql.exec("UPDATE projects SET updated_at = ? WHERE id = ?", [sql.int(now), sql.int(project_id)]) catch { _ => fail db_err("touch project") }
+    get_shot(project_id, shot_id)?
+}
+
+pub fn update_shot(
+    project_id: i64,
+    shot_id: i64,
+    req: sakuei.model.UpdateShotReq,
+) -> sakuei.model.Shot needs { sql.Db, std.sys.Clock } fails { sakuei.model.SakueiError } {
+    let _ = get_shot(project_id, shot_id)?
+    let dur = if req.duration_ms >= 500 { req.duration_ms } else { 3000 }
+    let vo_vol = clamp_range(req.voiceover_volume, 0, 200, 100)
+    let _ = sql.exec(
+        "UPDATE shots SET order_index = ?, title = ?, narration = ?, visual_prompt = ?, media_kind = ?, media_path = ?, bg_color = ?, accent_color = ?, motion = ?, transition = ?, duration_ms = ?, caption_text = ?, voiceover_path = ?, voiceover_url = ?, voiceover_volume = ?, overlay_path = ?, overlay_url = ?, overlay_style = ?, lower_third_title = ?, lower_third_subtitle = ? WHERE project_id = ? AND id = ?",
+        [
+            sql.int(req.order_index),
+            sql.text(req.title.trim()),
+            sql.text(req.narration),
+            sql.text(req.visual_prompt),
+            sql.text(req.media_kind),
+            sql.text(req.media_path.trim()),
+            sql.text(req.bg_color),
+            sql.text(req.accent_color),
+            sql.text(req.motion),
+            sql.text(req.transition),
+            sql.int(dur),
+            sql.text(req.caption_text),
+            sql.text(req.voiceover_path.trim()),
+            sql.text(req.voiceover_url.trim()),
+            sql.int(vo_vol),
+            sql.text(req.overlay_path.trim()),
+            sql.text(req.overlay_url.trim()),
+            sql.text(req.overlay_style.trim()),
+            sql.text(req.lower_third_title.trim()),
+            sql.text(req.lower_third_subtitle.trim()),
+            sql.int(project_id),
+            sql.int(shot_id),
+        ],
+    ) catch { _ => fail db_err("update_shot") }
+    let now = now_epoch_s()
+    let _ = sql.exec("UPDATE projects SET updated_at = ? WHERE id = ?", [sql.int(now), sql.int(project_id)]) catch { _ => fail db_err("touch project") }
+    get_shot(project_id, shot_id)?
+}
+
+pub fn update_shot_asset(
+    project_id: i64,
+    shot_id: i64,
+    media_kind: str,
+    media_path: str,
+    provider_used: str,
+    cost_cents: i64,
+) -> sakuei.model.Shot needs { sql.Db, std.sys.Clock } fails { sakuei.model.SakueiError } {
+    let _ = get_shot(project_id, shot_id)?
+    let _ = sql.exec(
+        "UPDATE shots SET media_kind = ?, media_path = ?, provider_used = ?, cost_cents = cost_cents + ? WHERE project_id = ? AND id = ?",
+        [
+            sql.text(media_kind),
+            sql.text(media_path),
+            sql.text(provider_used),
+            sql.int(cost_cents),
+            sql.int(project_id),
+            sql.int(shot_id),
+        ],
+    ) catch { _ => fail db_err("update_shot_asset") }
+    let now = now_epoch_s()
+    let _ = sql.exec("UPDATE projects SET updated_at = ? WHERE id = ?", [sql.int(now), sql.int(project_id)]) catch { _ => fail db_err("touch project") }
+    get_shot(project_id, shot_id)?
+}
+
+pub fn update_shot_voiceover(
+    project_id: i64,
+    shot_id: i64,
+    voiceover_path: str,
+    voiceover_url: str,
+    voiceover_provider: str,
+    voiceover_voice: str,
+    new_duration_ms: i64,
+    cost_cents: i64,
+) -> sakuei.model.Shot needs { sql.Db, std.sys.Clock } fails { sakuei.model.SakueiError } {
+    let cur = get_shot(project_id, shot_id)?
+    let final_dur = if new_duration_ms >= 500 { new_duration_ms } else { cur.duration_ms }
+    let _ = sql.exec(
+        "UPDATE shots SET voiceover_path = ?, voiceover_url = ?, voiceover_provider = ?, voiceover_voice = ?, duration_ms = ?, cost_cents = cost_cents + ? WHERE project_id = ? AND id = ?",
+        [
+            sql.text(voiceover_path),
+            sql.text(voiceover_url),
+            sql.text(voiceover_provider),
+            sql.text(voiceover_voice),
+            sql.int(final_dur),
+            sql.int(cost_cents),
+            sql.int(project_id),
+            sql.int(shot_id),
+        ],
+    ) catch { _ => fail db_err("update_shot_voiceover") }
+    let now = now_epoch_s()
+    let _ = sql.exec("UPDATE projects SET updated_at = ? WHERE id = ?", [sql.int(now), sql.int(project_id)]) catch { _ => fail db_err("touch project") }
+    get_shot(project_id, shot_id)?
+}
+
+pub fn apply_script_scenes(
+    project_id: i64,
+    scenes: Vec<sakuei.model.ScriptSceneSpec>,
+    replace_existing: bool,
+) -> Vec<sakuei.model.Shot> needs { sql.Db, std.sys.Clock } fails { sakuei.model.SakueiError } {
+    let _ = get_project(project_id)?
+    let brand = get_brand_kit(project_id)?
+    let start_idx: i64 = if replace_existing {
+        let _ = sql.exec("DELETE FROM shots WHERE project_id = ?", [sql.int(project_id)]) catch { _ => fail db_err("clear shots for script") }
+        0
+    } else {
+        let existing = list_shots(project_id)?
+        existing.len().to_i64()
+    }
+    let idx = start_idx
+    for sc in scenes {
+        let bg = if sc.bg_color.trim().is_empty() { brand.bg_color } else { sc.bg_color.trim() }
+        let acc = if sc.accent_color.trim().is_empty() { brand.primary_color } else { sc.accent_color.trim() }
+        let cap = if sc.caption.trim().is_empty() { sc.voiceover.trim() } else { sc.caption.trim() }
+        let dur = if sc.duration_ms >= 500 { sc.duration_ms } else { 3500 }
+        let kind = if sc.media_kind.trim().is_empty() { "gradient_card" } else { sc.media_kind.trim() }
+        let mot = if sc.motion.trim().is_empty() { "zoom_in" } else { sc.motion.trim() }
+        let trans = if sc.transition.trim().is_empty() { "fade" } else { sc.transition.trim() }
+        let ov_style = if sc.overlay_style.trim().is_empty() { "none" } else { sc.overlay_style.trim() }
+        let _ = sql.exec(
+            "INSERT INTO shots(project_id, order_index, title, narration, visual_prompt, media_kind, media_path, bg_color, accent_color, motion, transition, duration_ms, caption_text, provider_used, cost_cents, voiceover_path, voiceover_url, voiceover_provider, voiceover_voice, voiceover_volume, overlay_path, overlay_url, overlay_style, lower_third_title, lower_third_subtitle) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'script', 0, '', '', '', '', 100, ?, ?, ?, ?, ?)",
+            [
+                sql.int(project_id),
+                sql.int(idx),
+                sql.text(sc.title.trim()),
+                sql.text(sc.voiceover.trim()),
+                sql.text(sc.visual_prompt.trim()),
+                sql.text(kind),
+                sql.text(sc.media_path.trim()),
+                sql.text(bg),
+                sql.text(acc),
+                sql.text(mot),
+                sql.text(trans),
+                sql.int(dur),
+                sql.text(cap),
+                sql.text(sc.overlay_path.trim()),
+                sql.text(sc.overlay_url.trim()),
+                sql.text(ov_style),
+                sql.text(sc.lower_third_title.trim()),
+                sql.text(sc.lower_third_subtitle.trim()),
+            ],
+        ) catch { _ => fail db_err("insert script shot") }
+        idx += 1
+    }
+    let now = now_epoch_s()
+    let _ = sql.exec("UPDATE projects SET updated_at = ? WHERE id = ?", [sql.int(now), sql.int(project_id)]) catch { _ => fail db_err("touch project") }
+    list_shots(project_id)?
+}
+
+pub fn reorder_shots(
+    project_id: i64,
+    shot_ids: Vec<i64>,
+) -> Vec<sakuei.model.Shot> needs { sql.Db, std.sys.Clock } fails { sakuei.model.SakueiError } {
+    let _ = get_project(project_id)?
+    if shot_ids.is_empty() {
+        fail sakuei.model.SakueiError.InvalidInput { message: "shot_ids cannot be empty" }
+    }
+    let existing = list_shots(project_id)?
+    let next_idx: i64 = 0
+    for sid in shot_ids {
+        let found = false
+        for sh in existing {
+            if sh.id == sid {
+                found = true
+            }
+        }
+        if found {
+            let _ = sql.exec(
+                "UPDATE shots SET order_index = ? WHERE project_id = ? AND id = ?",
+                [sql.int(next_idx), sql.int(project_id), sql.int(sid)],
+            ) catch { _ => fail db_err("reorder_shots") }
+            next_idx += 1
+        }
+    }
+    for sh in existing {
+        let in_req = false
+        for sid in shot_ids {
+            if sid == sh.id {
+                in_req = true
+            }
+        }
+        if !in_req {
+            let _ = sql.exec(
+                "UPDATE shots SET order_index = ? WHERE project_id = ? AND id = ?",
+                [sql.int(next_idx), sql.int(project_id), sql.int(sh.id)],
+            ) catch { _ => fail db_err("reorder_shots tail") }
+            next_idx += 1
+        }
+    }
+    let now = now_epoch_s()
+    let _ = sql.exec("UPDATE projects SET updated_at = ? WHERE id = ?", [sql.int(now), sql.int(project_id)]) catch { _ => fail db_err("touch project") }
+    list_shots(project_id)?
+}
+
+pub fn delete_shot(project_id: i64, shot_id: i64) needs { sql.Db, std.sys.Clock } fails { sakuei.model.SakueiError } {
+    let _ = get_shot(project_id, shot_id)?
+    let _ = sql.exec("DELETE FROM shots WHERE project_id = ? AND id = ?", [sql.int(project_id), sql.int(shot_id)]) catch { _ => fail db_err("delete_shot") }
+    let now = now_epoch_s()
+    let _ = sql.exec("UPDATE projects SET updated_at = ? WHERE id = ?", [sql.int(now), sql.int(project_id)]) catch { _ => fail db_err("touch project") }
+}
+
+pub fn replace_project_shots(
+    project_id: i64,
+    drafts: Vec<sakuei.model.ShotTemplate>,
+    provider_used: str,
+) -> Vec<sakuei.model.Shot> needs { sql.Db, std.sys.Clock } fails { sakuei.model.SakueiError } {
+    let _ = get_project(project_id)?
+    let _ = sql.exec("DELETE FROM shots WHERE project_id = ?", [sql.int(project_id)]) catch { _ => fail db_err("clear shots") }
+    let idx: i64 = 0
+    for sh in drafts {
+        let _ = sql.exec(
+            "INSERT INTO shots(project_id, order_index, title, narration, visual_prompt, media_kind, media_path, bg_color, accent_color, motion, transition, duration_ms, caption_text, provider_used, cost_cents, voiceover_path, voiceover_url, voiceover_provider, voiceover_voice, voiceover_volume, overlay_path, overlay_url, overlay_style, lower_third_title, lower_third_subtitle) VALUES(?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, 0, '', '', '', '', 100, '', '', 'none', '', '')",
+            [
+                sql.int(project_id),
+                sql.int(idx),
+                sql.text(sh.title),
+                sql.text(sh.narration),
+                sql.text(sh.visual_prompt),
+                sql.text(sh.media_kind),
+                sql.text(sh.bg_color),
+                sql.text(sh.accent_color),
+                sql.text(sh.motion),
+                sql.text(sh.transition),
+                sql.int(sh.duration_ms),
+                sql.text(sh.caption_text),
+                sql.text(provider_used),
+            ],
+        ) catch { _ => fail db_err("insert drafted shot") }
+        idx += 1
+    }
+    let now = now_epoch_s()
+    let _ = sql.exec("UPDATE projects SET updated_at = ? WHERE id = ?", [sql.int(now), sql.int(project_id)]) catch { _ => fail db_err("touch project") }
+    list_shots(project_id)?
+}
+
+pub fn add_cost(
+    project_id: i64,
+    provider: str,
+    operation: str,
+    units: str,
+    cost_cents: i64,
+    detail: str,
+) -> sakuei.model.CostEntry needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock } fails { sakuei.model.SakueiError } {
+    let now = now_epoch_s()
+    let _ = sql.exec(
+        "INSERT INTO cost_entries(project_id, provider, operation, units, cost_cents, detail, created_at) VALUES(?, ?, ?, ?, ?, ?, ?)",
+        [
+            sql.int(project_id),
+            sql.text(provider),
+            sql.text(operation),
+            sql.text(units),
+            sql.int(cost_cents),
+            sql.text(detail),
+            sql.int(now),
+        ],
+    ) catch { _ => fail db_err("add_cost") }
+    let id = sql.sqlite.Sqlite.last_insert_rowid() catch { _ => fail db_err("last_insert_rowid") }
+    sakuei.model.CostEntry {
+        id: id
+        project_id: project_id
+        provider: provider.clone()
+        operation: operation.clone()
+        units: units.clone()
+        cost_cents: cost_cents
+        detail: detail.clone()
+        created_at: now
+    }
+}
+
+pub fn record_render_job(
+    project_id: i64,
+    output_path: str,
+    media_url: str,
+    srt_path: str,
+    srt_url: str,
+    status: str,
+    duration_ms: i64,
+    size_bytes: i64,
+    log: str,
+) -> sakuei.model.RenderJob needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock } fails { sakuei.model.SakueiError } {
+    let now = now_epoch_s()
+    let _ = sql.exec(
+        "INSERT INTO render_jobs(project_id, output_path, media_url, srt_path, srt_url, status, duration_ms, size_bytes, log, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            sql.int(project_id),
+            sql.text(output_path),
+            sql.text(media_url),
+            sql.text(srt_path),
+            sql.text(srt_url),
+            sql.text(status),
+            sql.int(duration_ms),
+            sql.int(size_bytes),
+            sql.text(log),
+            sql.int(now),
+        ],
+    ) catch { _ => fail db_err("record_render_job") }
+    let id = sql.sqlite.Sqlite.last_insert_rowid() catch { _ => fail db_err("last_insert_rowid") }
+    let next_status = if status == "completed" { "rendered" } else { "draft" }
+    let _ = sql.exec("UPDATE projects SET status = ?, updated_at = ? WHERE id = ?", [sql.text(next_status), sql.int(now), sql.int(project_id)]) catch { _ => fail db_err("update project status") }
+    sakuei.model.RenderJob {
+        id: id
+        project_id: project_id
+        output_path: output_path.clone()
+        media_url: media_url.clone()
+        srt_path: srt_path.clone()
+        srt_url: srt_url.clone()
+        status: status.clone()
+        duration_ms: duration_ms
+        size_bytes: size_bytes
+        log: log.clone()
+        created_at: now
+    }
+}

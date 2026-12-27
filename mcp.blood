@@ -1,0 +1,851 @@
+namespace sakuei.mcp
+
+priv const PROTOCOL_VERSION: str = "2024-11-05"
+
+priv const TOOLS_CATALOG_JSON: str = r####"[
+  {
+    "name": "sakuei_health",
+    "description": "Check Sakuei engine health (FFmpeg, eSpeak NG, configured providers, and active MCP agentic policy).",
+    "inputSchema": { "type": "object", "properties": {} }
+  },
+  {
+    "name": "sakuei_get_mcp_config",
+    "description": "Read the active MCP policy (auto/gated/readonly), cloud-provider permissions, and default TTS/media/stock providers.",
+    "inputSchema": { "type": "object", "properties": {} }
+  },
+  {
+    "name": "sakuei_list_pipelines",
+    "description": "List all built-in and custom YAML video production pipelines with stages and default dimensions.",
+    "inputSchema": { "type": "object", "properties": {} }
+  },
+  {
+    "name": "sakuei_list_fonts",
+    "description": "List available system and uploaded TrueType/OpenType fonts that can be assigned in a Brand Kit.",
+    "inputSchema": { "type": "object", "properties": {} }
+  },
+  {
+    "name": "sakuei_list_projects",
+    "description": "List all Sakuei video projects stored in embedded SQLite.",
+    "inputSchema": { "type": "object", "properties": {} }
+  },
+  {
+    "name": "sakuei_get_project",
+    "description": "Get full project details including Brand Kit, approval gates, shots, voiceovers, cost ledger, and render history.",
+    "inputSchema": {
+      "type": "object",
+      "properties": { "project_id": { "type": "integer" } },
+      "required": ["project_id"]
+    }
+  },
+  {
+    "name": "sakuei_create_project",
+    "description": "Create a new video project from a creative brief and YAML pipeline template.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "brief": { "type": "string" },
+        "pipeline_id": { "type": "string", "default": "explainer" },
+        "width": { "type": "integer" },
+        "height": { "type": "integer" },
+        "fps": { "type": "integer" },
+        "auto_plan": { "type": "boolean", "default": true }
+      },
+      "required": ["title"]
+    }
+  },
+  {
+    "name": "sakuei_update_project",
+    "description": "Update project title, brief, fps, background music path, and ducked music bed volume (0-200%).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project_id": { "type": "integer" },
+        "title": { "type": "string" },
+        "brief": { "type": "string" },
+        "fps": { "type": "integer" },
+        "bg_music_path": { "type": "string" },
+        "bg_music_volume": { "type": "integer" }
+      },
+      "required": ["project_id"]
+    }
+  },
+  {
+    "name": "sakuei_delete_project",
+    "description": "Delete a project and all its shots, gates, brand kit, and render records (blocked when destructive actions are disabled).",
+    "inputSchema": {
+      "type": "object",
+      "properties": { "project_id": { "type": "integer" } },
+      "required": ["project_id"]
+    }
+  },
+  {
+    "name": "sakuei_set_brand_kit",
+    "description": "Configure project branding: custom font path/name, primary/secondary/bg/text hex colors, logo image path/position/scale/opacity, wordmark text or image path, and lower-third visibility.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project_id": { "type": "integer" },
+        "name": { "type": "string" },
+        "primary_color": { "type": "string" },
+        "secondary_color": { "type": "string" },
+        "bg_color": { "type": "string" },
+        "text_color": { "type": "string" },
+        "font_name": { "type": "string" },
+        "font_path": { "type": "string" },
+        "logo_path": { "type": "string" },
+        "logo_position": { "type": "string", "enum": ["top-left", "top-right", "bottom-left", "bottom-right", "hidden"] },
+        "logo_scale_pct": { "type": "integer" },
+        "logo_opacity_pct": { "type": "integer" },
+        "wordmark_text": { "type": "string" },
+        "wordmark_path": { "type": "string" },
+        "wordmark_position": { "type": "string", "enum": ["top-left", "top-right", "bottom-left", "bottom-right", "intro-outro", "hidden"] },
+        "show_lower_third": { "type": "boolean" }
+      },
+      "required": ["project_id"]
+    }
+  },
+  {
+    "name": "sakuei_apply_script",
+    "description": "Apply a complete multi-scene script (YAML `scenes:` or Markdown `## Scene` + `VO:` + `CAPTION:` + `VISUAL:` + `LOWER_THIRD:`) to a project, optionally synthesizing TTS voiceovers for every scene.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project_id": { "type": "integer" },
+        "script_text": { "type": "string" },
+        "voice_provider": { "type": "string", "default": "espeak-ng" },
+        "voice": { "type": "string" },
+        "auto_voice": { "type": "boolean", "default": false },
+        "replace_existing": { "type": "boolean", "default": true }
+      },
+      "required": ["project_id", "script_text"]
+    }
+  },
+  {
+    "name": "sakuei_add_shot",
+    "description": "Append a shot to a project with narration, captions, visual prompt, motion, screenshot/graphic overlay path/style, and lower-third.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project_id": { "type": "integer" },
+        "title": { "type": "string" },
+        "narration": { "type": "string" },
+        "caption_text": { "type": "string" },
+        "visual_prompt": { "type": "string" },
+        "media_kind": { "type": "string" },
+        "media_path": { "type": "string" },
+        "overlay_path": { "type": "string" },
+        "overlay_style": { "type": "string", "enum": ["none", "screenshot_frame", "pip_right", "pip_left", "full_graphic"] },
+        "lower_third_title": { "type": "string" },
+        "lower_third_subtitle": { "type": "string" },
+        "duration_ms": { "type": "integer" }
+      },
+      "required": ["project_id", "title"]
+    }
+  },
+  {
+    "name": "sakuei_update_shot",
+    "description": "Update an existing shot's narration, captions, duration, motion, visual asset, graphic/screenshot overlay, lower-third, or voiceover volume.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project_id": { "type": "integer" },
+        "shot_id": { "type": "integer" },
+        "title": { "type": "string" },
+        "narration": { "type": "string" },
+        "caption_text": { "type": "string" },
+        "visual_prompt": { "type": "string" },
+        "media_kind": { "type": "string" },
+        "media_path": { "type": "string" },
+        "overlay_path": { "type": "string" },
+        "overlay_style": { "type": "string" },
+        "lower_third_title": { "type": "string" },
+        "lower_third_subtitle": { "type": "string" },
+        "duration_ms": { "type": "integer" },
+        "voiceover_volume": { "type": "integer" }
+      },
+      "required": ["project_id", "shot_id"]
+    }
+  },
+  {
+    "name": "sakuei_reorder_shots",
+    "description": "Reorder a project's timeline shots by passing an ordered array of shot_ids.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project_id": { "type": "integer" },
+        "shot_ids": { "type": "array", "items": { "type": "integer" } }
+      },
+      "required": ["project_id", "shot_ids"]
+    }
+  },
+  {
+    "name": "sakuei_set_gate",
+    "description": "Approve or reject a pipeline stage gate. Blocked in 'gated' or 'readonly' MCP policy modes.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project_id": { "type": "integer" },
+        "stage_key": { "type": "string" },
+        "status": { "type": "string", "enum": ["approved", "rejected", "in_review", "pending"] },
+        "notes": { "type": "string" }
+      },
+      "required": ["project_id", "stage_key", "status"]
+    }
+  },
+  {
+    "name": "sakuei_generate_asset",
+    "description": "Generate a visual frame for a shot using local-procedural, gemini, openai, or fal.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project_id": { "type": "integer" },
+        "shot_id": { "type": "integer" },
+        "provider": { "type": "string", "default": "local-procedural" }
+      },
+      "required": ["project_id", "shot_id"]
+    }
+  },
+  {
+    "name": "sakuei_synthesize_voiceover",
+    "description": "Synthesize TTS voiceover for a single shot (shot_id > 0) or all shots in a project (shot_id = 0).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project_id": { "type": "integer" },
+        "shot_id": { "type": "integer", "default": 0 },
+        "provider": { "type": "string", "default": "espeak-ng" },
+        "voice": { "type": "string" },
+        "auto_fit_duration": { "type": "boolean", "default": true }
+      },
+      "required": ["project_id"]
+    }
+  },
+  {
+    "name": "sakuei_search_stock",
+    "description": "Search free archival and stock media across NASA, Wikimedia Commons, or Pexels.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "provider": { "type": "string", "enum": ["nasa", "wikimedia", "pexels"], "default": "nasa" },
+        "query": { "type": "string" },
+        "media_type": { "type": "string", "default": "image" },
+        "limit": { "type": "integer", "default": 8 }
+      },
+      "required": ["query"]
+    }
+  },
+  {
+    "name": "sakuei_import_stock",
+    "description": "Download a stock media URL and attach it directly to a project shot.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project_id": { "type": "integer" },
+        "shot_id": { "type": "integer" },
+        "provider": { "type": "string" },
+        "title": { "type": "string" },
+        "media_kind": { "type": "string", "default": "image" },
+        "download_url": { "type": "string" },
+        "attribution": { "type": "string" }
+      },
+      "required": ["project_id", "shot_id", "download_url"]
+    }
+  },
+  {
+    "name": "sakuei_render_project",
+    "description": "Render the branded, voiced, captioned H.264/AAC MP4 master and aligned SRT subtitle file via FFmpeg.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project_id": { "type": "integer" },
+        "force_draft": { "type": "boolean", "default": false },
+        "burn_captions": { "type": "boolean", "default": true }
+      },
+      "required": ["project_id"]
+    }
+  }
+]"####
+
+priv const RESOURCES_CATALOG_JSON: str = r####"[
+  { "uri": "sakuei://health", "name": "Sakuei Engine Health", "mimeType": "application/json" },
+  { "uri": "sakuei://pipelines", "name": "YAML Pipeline Templates", "mimeType": "application/json" },
+  { "uri": "sakuei://projects", "name": "All Sakuei Projects", "mimeType": "application/json" },
+  { "uri": "sakuei://mcp-config", "name": "Active MCP Policy Configuration", "mimeType": "application/json" }
+]"####
+
+priv const PROMPTS_CATALOG_JSON: str = r####"[
+  {
+    "name": "direct_branded_explainer",
+    "description": "End-to-end prompt instructing an MCP agent to create a branded, voiced explainer cut in Sakuei.",
+    "arguments": [
+      { "name": "topic", "description": "Product or story topic", "required": true },
+      { "name": "brand_name", "description": "Brand wordmark text", "required": false }
+    ]
+  },
+  {
+    "name": "script_template",
+    "description": "Return a ready-to-edit YAML screenplay template with voiceover, captions, screenshot overlays, and lower-thirds.",
+    "arguments": []
+  }
+]"####
+
+priv fn json_escape_str(s: str) -> str {
+    std.json.encode(s)
+}
+
+priv fn ok_envelope(id_raw: str, result_raw: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":${id_raw},\"result\":${result_raw}}"
+}
+
+priv fn err_envelope(id_raw: str, code: i64, msg: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":${id_raw},\"error\":{\"code\":${code},\"message\":${json_escape_str(msg)}}}"
+}
+
+priv fn tool_text_result(id_raw: str, payload_text: str, is_error: bool) -> str {
+    let err_flag = if is_error { "true" } else { "false" }
+    let res = "{\"content\":[{\"type\":\"text\",\"text\":${json_escape_str(payload_text)}}],\"isError\":${err_flag}}"
+    ok_envelope(id_raw, res)
+}
+
+priv fn is_cloud_provider(p: str) -> bool {
+    p == "gemini" || p == "openai" || p == "fal" || p == "pexels"
+}
+
+priv fn require_writable(cfg: sakuei.model.McpConfig, tool_name: str) fails { sakuei.model.SakueiError } {
+    if cfg.policy_mode == "readonly" {
+        fail sakuei.model.SakueiError.GateBlocked {
+            message: "MCP policy is 'readonly'; tool '$tool_name' is blocked. Switch MCP policy to 'gated' or 'auto' in Sakuei Studio."
+        }
+    }
+}
+
+priv fn require_cloud_allowed(cfg: sakuei.model.McpConfig, provider: str) fails { sakuei.model.SakueiError } {
+    if cfg.allow_cloud_providers == 0 && is_cloud_provider(provider) {
+        fail sakuei.model.SakueiError.GateBlocked {
+            message: "MCP policy disables cloud/metered provider '$provider'. Enable allow_cloud_providers or use local/free providers."
+        }
+    }
+}
+
+priv fn cursor_opt_str(c: std.json.Cursor, key: str, fallback: str) -> str {
+    match (try c.str_or(key, fallback)) {
+        .Ok(v) => move v
+        .Err(_) => fallback.clone()
+    }
+}
+
+priv fn cursor_opt_i64(c: std.json.Cursor, key: str, fallback: i64) -> i64 {
+    match (try c.i64_or(key, fallback)) {
+        .Ok(v) => v
+        .Err(_) => fallback
+    }
+}
+
+priv fn cursor_opt_bool(c: std.json.Cursor, key: str, fallback: bool) -> bool {
+    match (try c.bool_or(key, fallback)) {
+        .Ok(v) => v
+        .Err(_) => fallback
+    }
+}
+
+priv fn dispatch_tool(
+    name: str,
+    args: std.json.Cursor,
+    data_dir: str,
+) -> str needs {
+    sql.Db,
+    sql.sqlite.Sqlite,
+    std.sys.Fs,
+    std.sys.Process,
+    std.sys.Clock,
+    sakuei.providers.MediaProvider,
+    sakuei.tts.VoiceProvider,
+    sakuei.stock.StockProvider,
+} fails { sakuei.model.SakueiError } {
+    let cfg = sakuei.store.get_mcp_config()?
+
+    if name == "sakuei_health" {
+        let (ff_ok, ff_ver) = sakuei.renderer.detect_ffmpeg()
+        let espeak_ok = sakuei.tts.detect_espeak()
+        let provs = sakuei.providers.MediaProvider.list_providers()
+        let pc: i64 = 0
+        for p in provs { if p.configured { pc += 1 } }
+        let tps = sakuei.tts.VoiceProvider.list_providers()
+        let tc: i64 = 0
+        for tp in tps { if tp.configured { tc += 1 } }
+        let sps = sakuei.stock.StockProvider.list_providers()
+        let sc: i64 = 0
+        for sp in sps { if sp.configured { sc += 1 } }
+        return std.json.encode(sakuei.model.HealthResp {
+            ok: true
+            app: "Sakuei Studio"
+            version: "0.2.0"
+            ffmpeg_available: ff_ok
+            ffmpeg_version: move ff_ver
+            espeak_available: espeak_ok
+            data_dir: data_dir.clone()
+            providers_configured: pc
+            tts_providers_configured: tc
+            stock_providers_configured: sc
+            mcp_policy_mode: cfg.policy_mode
+        })
+    }
+
+    if name == "sakuei_get_mcp_config" {
+        return std.json.encode(cfg)
+    }
+
+    if name == "sakuei_list_pipelines" {
+        return std.json.encode(sakuei.pipelines.load_pipelines(data_dir))
+    }
+
+    if name == "sakuei_list_fonts" {
+        return std.json.encode(sakuei.renderer.list_system_fonts())
+    }
+
+    if name == "sakuei_list_projects" {
+        return std.json.encode(sakuei.store.list_projects()?)
+    }
+
+    if name == "sakuei_get_project" {
+        let pid = cursor_opt_i64(args, "project_id", 0)
+        return std.json.encode(sakuei.store.get_project_bundle(pid)?)
+    }
+
+    if name == "sakuei_create_project" {
+        require_writable(cfg, name)?
+        let req = sakuei.model.CreateProjectReq {
+            title: cursor_opt_str(args, "title", "")
+            brief: cursor_opt_str(args, "brief", "")
+            pipeline_id: cursor_opt_str(args, "pipeline_id", "explainer")
+            width: cursor_opt_i64(args, "width", 0)
+            height: cursor_opt_i64(args, "height", 0)
+            fps: cursor_opt_i64(args, "fps", 0)
+            auto_plan: cursor_opt_bool(args, "auto_plan", true)
+        }
+        let pl = sakuei.pipelines.find_pipeline(data_dir, req.pipeline_id)?
+        let drafts = if req.auto_plan {
+            sakuei.pipelines.draft_shots_from_brief(req.title, req.brief, pl)
+        } else {
+            []
+        }
+        let bundle = sakuei.store.create_project(req, pl, drafts)?
+        return std.json.encode(bundle)
+    }
+
+    if name == "sakuei_update_project" {
+        require_writable(cfg, name)?
+        let pid = cursor_opt_i64(args, "project_id", 0)
+        let cur = sakuei.store.get_project(pid)?
+        let req = sakuei.model.UpdateProjectReq {
+            title: cursor_opt_str(args, "title", cur.title)
+            brief: cursor_opt_str(args, "brief", cur.brief)
+            status: cur.status
+            width: cur.width
+            height: cur.height
+            fps: cursor_opt_i64(args, "fps", cur.fps)
+            bg_music_path: cursor_opt_str(args, "bg_music_path", cur.bg_music_path)
+            bg_music_volume: cursor_opt_i64(args, "bg_music_volume", cur.bg_music_volume)
+        }
+        return std.json.encode(sakuei.store.update_project(pid, req)?)
+    }
+
+    if name == "sakuei_delete_project" {
+        require_writable(cfg, name)?
+        if cfg.allow_destructive == 0 {
+            fail sakuei.model.SakueiError.GateBlocked { message: "MCP policy disables destructive tool 'sakuei_delete_project'" }
+        }
+        let pid = cursor_opt_i64(args, "project_id", 0)
+        sakuei.store.delete_project(pid)?
+        return std.json.encode(sakuei.model.OkResp { ok: true, message: "Deleted project $pid" })
+    }
+
+    if name == "sakuei_set_brand_kit" {
+        require_writable(cfg, name)?
+        let pid = cursor_opt_i64(args, "project_id", 0)
+        let cur = sakuei.store.get_brand_kit(pid)?
+        let req = sakuei.model.UpdateBrandKitReq {
+            name: cursor_opt_str(args, "name", cur.name)
+            primary_color: cursor_opt_str(args, "primary_color", cur.primary_color)
+            secondary_color: cursor_opt_str(args, "secondary_color", cur.secondary_color)
+            bg_color: cursor_opt_str(args, "bg_color", cur.bg_color)
+            text_color: cursor_opt_str(args, "text_color", cur.text_color)
+            font_name: cursor_opt_str(args, "font_name", cur.font_name)
+            font_path: cursor_opt_str(args, "font_path", cur.font_path)
+            font_url: cursor_opt_str(args, "font_url", cur.font_url)
+            logo_path: cursor_opt_str(args, "logo_path", cur.logo_path)
+            logo_url: cursor_opt_str(args, "logo_url", cur.logo_url)
+            logo_position: cursor_opt_str(args, "logo_position", cur.logo_position)
+            logo_scale_pct: cursor_opt_i64(args, "logo_scale_pct", cur.logo_scale_pct)
+            logo_opacity_pct: cursor_opt_i64(args, "logo_opacity_pct", cur.logo_opacity_pct)
+            wordmark_text: cursor_opt_str(args, "wordmark_text", cur.wordmark_text)
+            wordmark_path: cursor_opt_str(args, "wordmark_path", cur.wordmark_path)
+            wordmark_url: cursor_opt_str(args, "wordmark_url", cur.wordmark_url)
+            wordmark_position: cursor_opt_str(args, "wordmark_position", cur.wordmark_position)
+            show_lower_third: cursor_opt_bool(args, "show_lower_third", cur.show_lower_third != 0)
+        }
+        return std.json.encode(sakuei.store.upsert_brand_kit(pid, req)?)
+    }
+
+    if name == "sakuei_apply_script" {
+        require_writable(cfg, name)?
+        let pid = cursor_opt_i64(args, "project_id", 0)
+        let text = cursor_opt_str(args, "script_text", "")
+        let replace = cursor_opt_bool(args, "replace_existing", true)
+        let auto_voice = cursor_opt_bool(args, "auto_voice", false)
+        let v_prov = cursor_opt_str(args, "voice_provider", cfg.default_tts_provider)
+        let v_name = cursor_opt_str(args, "voice", cfg.default_tts_voice)
+        let scenes = sakuei.scripts.parse_script_text(text)?
+        let shots = sakuei.store.apply_script_scenes(pid, scenes, replace)?
+        if auto_voice {
+            require_cloud_allowed(cfg, v_prov)?
+            for sh in shots {
+                let vo = sakuei.tts.VoiceProvider.synthesize_shot_voiceover(pid, sh, data_dir, v_prov, v_name)?
+                let _ = sakuei.store.update_shot_voiceover(
+                    pid,
+                    sh.id,
+                    vo.voiceover_path,
+                    vo.voiceover_url,
+                    vo.provider_used,
+                    vo.voice_used,
+                    vo.duration_ms,
+                    vo.cost_cents,
+                )?
+            }
+        }
+        return std.json.encode(sakuei.store.get_project_bundle(pid)?)
+    }
+
+    if name == "sakuei_add_shot" {
+        require_writable(cfg, name)?
+        let pid = cursor_opt_i64(args, "project_id", 0)
+        let brand = sakuei.store.get_brand_kit(pid)?
+        let req = sakuei.model.CreateShotReq {
+            title: cursor_opt_str(args, "title", "New Shot")
+            narration: cursor_opt_str(args, "narration", "")
+            caption_text: cursor_opt_str(args, "caption_text", "")
+            visual_prompt: cursor_opt_str(args, "visual_prompt", "")
+            media_kind: cursor_opt_str(args, "media_kind", "gradient_card")
+            media_path: cursor_opt_str(args, "media_path", "")
+            bg_color: cursor_opt_str(args, "bg_color", brand.bg_color)
+            accent_color: cursor_opt_str(args, "accent_color", brand.primary_color)
+            motion: cursor_opt_str(args, "motion", "zoom_in")
+            transition: cursor_opt_str(args, "transition", "fade")
+            duration_ms: cursor_opt_i64(args, "duration_ms", 3500)
+            overlay_path: cursor_opt_str(args, "overlay_path", "")
+            overlay_url: cursor_opt_str(args, "overlay_url", "")
+            overlay_style: cursor_opt_str(args, "overlay_style", "none")
+            lower_third_title: cursor_opt_str(args, "lower_third_title", "")
+            lower_third_subtitle: cursor_opt_str(args, "lower_third_subtitle", "")
+        }
+        return std.json.encode(sakuei.store.create_shot(pid, req)?)
+    }
+
+    if name == "sakuei_update_shot" {
+        require_writable(cfg, name)?
+        let pid = cursor_opt_i64(args, "project_id", 0)
+        let sid = cursor_opt_i64(args, "shot_id", 0)
+        let cur = sakuei.store.get_shot(pid, sid)?
+        let req = sakuei.model.UpdateShotReq {
+            order_index: cur.order_index
+            title: cursor_opt_str(args, "title", cur.title)
+            narration: cursor_opt_str(args, "narration", cur.narration)
+            visual_prompt: cursor_opt_str(args, "visual_prompt", cur.visual_prompt)
+            media_kind: cursor_opt_str(args, "media_kind", cur.media_kind)
+            media_path: cursor_opt_str(args, "media_path", cur.media_path)
+            bg_color: cursor_opt_str(args, "bg_color", cur.bg_color)
+            accent_color: cursor_opt_str(args, "accent_color", cur.accent_color)
+            motion: cursor_opt_str(args, "motion", cur.motion)
+            transition: cursor_opt_str(args, "transition", cur.transition)
+            duration_ms: cursor_opt_i64(args, "duration_ms", cur.duration_ms)
+            caption_text: cursor_opt_str(args, "caption_text", cur.caption_text)
+            voiceover_path: cursor_opt_str(args, "voiceover_path", cur.voiceover_path)
+            voiceover_url: cursor_opt_str(args, "voiceover_url", cur.voiceover_url)
+            voiceover_volume: cursor_opt_i64(args, "voiceover_volume", cur.voiceover_volume)
+            overlay_path: cursor_opt_str(args, "overlay_path", cur.overlay_path)
+            overlay_url: cursor_opt_str(args, "overlay_url", cur.overlay_url)
+            overlay_style: cursor_opt_str(args, "overlay_style", cur.overlay_style)
+            lower_third_title: cursor_opt_str(args, "lower_third_title", cur.lower_third_title)
+            lower_third_subtitle: cursor_opt_str(args, "lower_third_subtitle", cur.lower_third_subtitle)
+        }
+        return std.json.encode(sakuei.store.update_shot(pid, sid, req)?)
+    }
+
+    if name == "sakuei_reorder_shots" {
+        require_writable(cfg, name)?
+        let pid = cursor_opt_i64(args, "project_id", 0)
+        let req = match (try args.decode<sakuei.model.ReorderShotsReq>()) {
+            .Ok(r) => move r
+            .Err(_) => fail sakuei.model.SakueiError.InvalidInput { message: "Expected shot_ids integer array" }
+        }
+        return std.json.encode(sakuei.store.reorder_shots(pid, req.shot_ids)?)
+    }
+
+    if name == "sakuei_set_gate" {
+        require_writable(cfg, name)?
+        if cfg.policy_mode == "gated" {
+            fail sakuei.model.SakueiError.GateBlocked {
+                message: "MCP policy is 'gated': approval gates must be approved by a human in Sakuei Studio or CLI."
+            }
+        }
+        let pid = cursor_opt_i64(args, "project_id", 0)
+        let skey = cursor_opt_str(args, "stage_key", "")
+        let status = cursor_opt_str(args, "status", "approved")
+        let notes = cursor_opt_str(args, "notes", "Updated via MCP agent")
+        return std.json.encode(sakuei.store.set_gate_decision(pid, skey, status, notes)?)
+    }
+
+    if name == "sakuei_generate_asset" {
+        require_writable(cfg, name)?
+        let pid = cursor_opt_i64(args, "project_id", 0)
+        let sid = cursor_opt_i64(args, "shot_id", 0)
+        let prov = cursor_opt_str(args, "provider", cfg.default_media_provider)
+        require_cloud_allowed(cfg, prov)?
+        let proj = sakuei.store.get_project(pid)?
+        let shot = sakuei.store.get_shot(pid, sid)?
+        let out = sakuei.providers.MediaProvider.generate_shot_asset(pid, shot, proj.width, proj.height, data_dir, prov)?
+        let updated = sakuei.store.update_shot_asset(pid, sid, out.media_kind, out.media_path, out.provider_used, out.cost_cents)?
+        match (try sakuei.store.add_cost(pid, out.provider_used, "mcp_generate_asset", "1 frame", out.cost_cents, out.detail)) {
+            .Ok(_) => ()
+            .Err(_) => ()
+        }
+        return std.json.encode(updated)
+    }
+
+    if name == "sakuei_synthesize_voiceover" {
+        require_writable(cfg, name)?
+        let pid = cursor_opt_i64(args, "project_id", 0)
+        let sid = cursor_opt_i64(args, "shot_id", 0)
+        let prov = cursor_opt_str(args, "provider", cfg.default_tts_provider)
+        let voice = cursor_opt_str(args, "voice", cfg.default_tts_voice)
+        let fit = cursor_opt_bool(args, "auto_fit_duration", true)
+        require_cloud_allowed(cfg, prov)?
+        if sid > 0 {
+            let shot = sakuei.store.get_shot(pid, sid)?
+            let vo = sakuei.tts.VoiceProvider.synthesize_shot_voiceover(pid, shot, data_dir, prov, voice)?
+            let dur: i64 = if fit { vo.duration_ms } else { 0 }
+            let updated = sakuei.store.update_shot_voiceover(pid, sid, vo.voiceover_path, vo.voiceover_url, vo.provider_used, vo.voice_used, dur, vo.cost_cents)?
+            match (try sakuei.store.add_cost(pid, vo.provider_used, "mcp_tts", "1 voiceover", vo.cost_cents, vo.detail)) {
+                .Ok(_) => ()
+                .Err(_) => ()
+            }
+            return std.json.encode(updated)
+        }
+        let shots = sakuei.store.list_shots(pid)?
+        for sh in shots {
+            let vo = sakuei.tts.VoiceProvider.synthesize_shot_voiceover(pid, sh, data_dir, prov, voice)?
+            let dur: i64 = if fit { vo.duration_ms } else { 0 }
+            let _ = sakuei.store.update_shot_voiceover(pid, sh.id, vo.voiceover_path, vo.voiceover_url, vo.provider_used, vo.voice_used, dur, vo.cost_cents)?
+        }
+        return std.json.encode(sakuei.store.list_shots(pid)?)
+    }
+
+    if name == "sakuei_search_stock" {
+        let prov = cursor_opt_str(args, "provider", cfg.default_stock_provider)
+        require_cloud_allowed(cfg, prov)?
+        let req = sakuei.model.StockSearchReq {
+            provider: prov
+            query: cursor_opt_str(args, "query", "")
+            media_type: cursor_opt_str(args, "media_type", "image")
+            limit: cursor_opt_i64(args, "limit", 8)
+        }
+        return std.json.encode(sakuei.stock.StockProvider.search(req)?)
+    }
+
+    if name == "sakuei_import_stock" {
+        require_writable(cfg, name)?
+        let pid = cursor_opt_i64(args, "project_id", 0)
+        let sid = cursor_opt_i64(args, "shot_id", 0)
+        let req = sakuei.model.ImportStockReq {
+            provider: cursor_opt_str(args, "provider", "nasa")
+            title: cursor_opt_str(args, "title", "Stock Media")
+            media_kind: cursor_opt_str(args, "media_kind", "image")
+            download_url: cursor_opt_str(args, "download_url", "")
+            attribution: cursor_opt_str(args, "attribution", "")
+        }
+        let _ = sakuei.store.get_shot(pid, sid)?
+        let out = sakuei.stock.StockProvider.import_item(pid, sid, req, data_dir)?
+        return std.json.encode(sakuei.store.update_shot_asset(pid, sid, out.media_kind, out.media_path, out.provider_used, 0)?)
+    }
+
+    if name == "sakuei_render_project" {
+        require_writable(cfg, name)?
+        let pid = cursor_opt_i64(args, "project_id", 0)
+        let force_draft = cursor_opt_bool(args, "force_draft", false)
+        let burn = cursor_opt_bool(args, "burn_captions", true)
+        let bundle = sakuei.store.get_project_bundle(pid)?
+        let allow_draft = force_draft && cfg.policy_mode != "gated"
+        if !allow_draft && !bundle.all_gates_approved {
+            fail sakuei.model.SakueiError.GateBlocked {
+                message: "Cannot render: required approval gates are not approved (MCP policy='${cfg.policy_mode}')."
+            }
+        }
+        let out = sakuei.renderer.render_project(bundle.project, bundle.brand_kit, bundle.shots, data_dir, burn)?
+        let job = sakuei.store.record_render_job(pid, out.output_path, out.media_url, out.srt_path, out.srt_url, "completed", out.duration_ms, out.size_bytes, out.log)?
+        return std.json.encode(job)
+    }
+
+    fail sakuei.model.SakueiError.NotFound { message: "Unknown MCP tool '$name'" }
+}
+
+priv fn read_resource(
+    uri: str,
+    data_dir: str,
+) -> str needs {
+    sql.Db,
+    std.sys.Fs,
+    std.sys.Process,
+    sakuei.providers.MediaProvider,
+    sakuei.tts.VoiceProvider,
+    sakuei.stock.StockProvider,
+} fails { sakuei.model.SakueiError } {
+    if uri == "sakuei://pipelines" {
+        return std.json.encode(sakuei.pipelines.load_pipelines(data_dir))
+    }
+    if uri == "sakuei://projects" {
+        return std.json.encode(sakuei.store.list_projects()?)
+    }
+    if uri == "sakuei://mcp-config" {
+        return std.json.encode(sakuei.store.get_mcp_config()?)
+    }
+    if uri == "sakuei://health" {
+        let (ff_ok, ff_ver) = sakuei.renderer.detect_ffmpeg()
+        let espeak_ok = sakuei.tts.detect_espeak()
+        let cfg = sakuei.store.get_mcp_config()?
+        return std.json.encode(sakuei.model.HealthResp {
+            ok: true
+            app: "Sakuei Studio"
+            version: "0.2.0"
+            ffmpeg_available: ff_ok
+            ffmpeg_version: move ff_ver
+            espeak_available: espeak_ok
+            data_dir: data_dir.clone()
+            providers_configured: 1
+            tts_providers_configured: if espeak_ok { 1 } else { 0 }
+            stock_providers_configured: 2
+            mcp_policy_mode: cfg.policy_mode
+        })
+    }
+    fail sakuei.model.SakueiError.NotFound { message: "Unknown MCP resource '$uri'" }
+}
+
+/// Handles a single JSON-RPC 2.0 MCP message (shared by both `sakuei mcp` stdio and `POST /mcp` HTTP).
+pub fn handle_jsonrpc_message(
+    raw_line: str,
+    data_dir: str,
+) -> Option<str> needs {
+    sql.Db,
+    sql.sqlite.Sqlite,
+    std.sys.Fs,
+    std.sys.Process,
+    std.sys.Clock,
+    sakuei.providers.MediaProvider,
+    sakuei.tts.VoiceProvider,
+    sakuei.stock.StockProvider,
+} {
+    let trimmed = raw_line.trim()
+    if trimmed.is_empty() {
+        return .None
+    }
+
+    let raw_bytes = std.bytes.of_str(trimmed)
+    let empty_obj = std.bytes.of_str("{}")
+    let root = std.json.Cursor.new(raw_bytes.view_of())
+    let id_opt = match (try root.opt_field("id")) {
+        .Ok(opt) => opt
+        .Err(_) => return .Some(err_envelope("null", -32700, "Parse error: invalid JSON"))
+    }
+    let id_raw = match id_opt {
+        .Some(idc) => {
+            let b = match (try idc.raw()) {
+                .Ok(raw) => raw
+                .Err(_) => return .Some(err_envelope("null", -32700, "Invalid JSON-RPC id"))
+            }
+            match (try std.text.from_utf8_slice(b)) {
+                .Ok(s) => move s
+                .Err(_) => "null"
+            }
+        }
+        .None => ""
+    }
+
+    let method = cursor_opt_str(root, "method", "")
+    // Notifications have no id -> no JSON-RPC reply
+    if id_raw.is_empty() {
+        return .None
+    }
+
+    if method == "initialize" {
+        let init_res = "{\"protocolVersion\":\"${PROTOCOL_VERSION}\",\"capabilities\":{\"tools\":{\"listChanged\":false},\"resources\":{\"subscribe\":false,\"listChanged\":false},\"prompts\":{\"listChanged\":false}},\"serverInfo\":{\"name\":\"sakuei\",\"version\":\"0.2.0\"}}"
+        return .Some(ok_envelope(id_raw, init_res))
+    }
+
+    if method == "ping" {
+        return .Some(ok_envelope(id_raw, "{}"))
+    }
+
+    if method == "tools/list" {
+        return .Some(ok_envelope(id_raw, "{\"tools\":${TOOLS_CATALOG_JSON}}"))
+    }
+
+    if method == "resources/list" {
+        return .Some(ok_envelope(id_raw, "{\"resources\":${RESOURCES_CATALOG_JSON}}"))
+    }
+
+    if method == "prompts/list" {
+        return .Some(ok_envelope(id_raw, "{\"prompts\":${PROMPTS_CATALOG_JSON}}"))
+    }
+
+    if method == "prompts/get" {
+        let params = match (try root.opt_field("params")) {
+            .Ok(.Some(p)) => p
+            _ => std.json.Cursor.new(empty_obj.view_of())
+        }
+        let pname = cursor_opt_str(params, "name", "")
+        if pname == "script_template" {
+            let txt = sakuei.scripts.EXAMPLE_SCRIPT_YAML
+            let res = "{\"description\":\"Ready-to-edit YAML screenplay template\",\"messages\":[{\"role\":\"user\",\"content\":{\"type\":\"text\",\"text\":${json_escape_str(txt)}}}]}"
+            return .Some(ok_envelope(id_raw, res))
+        }
+        if pname == "direct_branded_explainer" {
+            let prompt_txt = "Use sakuei_create_project, sakuei_set_brand_kit, sakuei_apply_script (with auto_voice: true), optionally sakuei_search_stock + sakuei_import_stock, and sakuei_render_project to craft a complete branded, voiced MP4 video."
+            let res = "{\"description\":\"End-to-end branded explainer workflow\",\"messages\":[{\"role\":\"user\",\"content\":{\"type\":\"text\",\"text\":${json_escape_str(prompt_txt)}}}]}"
+            return .Some(ok_envelope(id_raw, res))
+        }
+        return .Some(err_envelope(id_raw, -32602, "Unknown prompt '$pname'"))
+    }
+
+    if method == "resources/read" {
+        let params = match (try root.opt_field("params")) {
+            .Ok(.Some(p)) => p
+            _ => std.json.Cursor.new(empty_obj.view_of())
+        }
+        let uri = cursor_opt_str(params, "uri", "")
+        match (try read_resource(uri, data_dir)) {
+            .Ok(txt) => {
+                let res = "{\"contents\":[{\"uri\":${json_escape_str(uri)},\"mimeType\":\"application/json\",\"text\":${json_escape_str(txt)}}]}"
+                return .Some(ok_envelope(id_raw, res))
+            }
+            .Err(e) => return .Some(err_envelope(id_raw, -32002, sakuei.model.describe_error(e)))
+        }
+    }
+
+    if method == "tools/call" {
+        let params = match (try root.opt_field("params")) {
+            .Ok(.Some(p)) => p
+            _ => return .Some(err_envelope(id_raw, -32602, "Missing params for tools/call"))
+        }
+        let tname = cursor_opt_str(params, "name", "")
+        let args = match (try params.opt_field("arguments")) {
+            .Ok(.Some(a)) => a
+            _ => std.json.Cursor.new(empty_obj.view_of())
+        }
+        match (try dispatch_tool(tname, args, data_dir)) {
+            .Ok(result_json) => return .Some(tool_text_result(id_raw, result_json, false))
+            .Err(e) => return .Some(tool_text_result(id_raw, sakuei.model.describe_error(e), true))
+        }
+    }
+
+    .Some(err_envelope(id_raw, -32601, "Method not found: $method"))
+}

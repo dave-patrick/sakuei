@@ -1,0 +1,29 @@
+# Compiled binaries
+/sakuei
+/sakuei.exe
+*.exe
+*.dylib
+*.so
+*.o
+
+# Local studio runtime data & SQLite DB
+/sakuei-data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+
+# Blood compiler cache/store
+/.blood/
+/build/
+/target/
+
+# Android Gradle build output
+/android/.gradle/
+/android/app/build/
+/android/local.properties
+
+# OS / Editor noise
+.DS_Store
+Thumbs.db
+*.log

@@ -1,0 +1,542 @@
+namespace sakuei.tts
+
+pub struct VoiceOutcome {
+    pub voiceover_path: str
+    pub voiceover_url: str
+    pub provider_used: str
+    pub voice_used: str
+    pub duration_ms: i64
+    pub cost_cents: i64
+    pub detail: str
+}
+
+/// Effect service for pluggable Text-to-Speech voiceover synthesis.
+pub service VoiceProvider {
+    fn list_providers() -> Vec<sakuei.model.TtsProviderInfo>
+    fn synthesize_shot_voiceover(
+        project_id: i64,
+        shot: sakuei.model.Shot,
+        data_dir: str,
+        provider_id: str,
+        voice: str,
+    ) -> VoiceOutcome fails { sakuei.model.SakueiError }
+}
+
+priv fn env_configured(name: str) -> bool needs { std.sys.Env } {
+    match std.sys.Env.var(name) {
+        .Some(v) => !v.trim().is_empty()
+        .None => false
+    }
+}
+
+pub fn detect_espeak() -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("espeak-ng")
+    std.sys.arg(mut cmd, "--version")
+    match (try std.sys.Process.run_status(cmd)) {
+        .Ok(out) => match out.status {
+            .Code { code } => code == 0u8
+            _ => false
+        }
+        .Err(_) => false
+    }
+}
+
+pub fn detect_piper() -> bool needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let .Some(model) = std.sys.Env.var("PIPER_MODEL") else { return false }
+    if model.trim().is_empty() || !(std.sys.Fs.exists(model.trim()) ?? false) {
+        return false
+    }
+    let cmd = std.sys.command("piper")
+    std.sys.arg(mut cmd, "--help")
+    match (try std.sys.Process.run_status(cmd)) {
+        .Ok(out) => match out.status {
+            .Code { code } => code == 0u8
+            _ => false
+        }
+        .Err(_) => false
+    }
+}
+
+/// Parses a decimal seconds string like "3.428500" into milliseconds (3428).
+pub fn parse_seconds_to_ms(raw: str) -> i64 {
+    let clean = raw.trim()
+    if clean.is_empty() {
+        return 0
+    }
+    let parts = clean.split(".")
+    if parts.is_empty() {
+        return 0
+    }
+    let secs = std.num.parse_i64(parts[0].trim()) ?? 0
+    let ms_part: i64 = if parts.len() > 1u64 {
+        let frac = parts[1].trim()
+        let padded = if frac.len() >= 3u64 {
+            frac[0..3u64].clone()
+        } else if frac.len() == 2u64 {
+            "${frac}0"
+        } else if frac.len() == 1u64 {
+            "${frac}00"
+        } else {
+            "000"
+        }
+        std.num.parse_i64(padded) ?? 0
+    } else {
+        0
+    }
+    let total = secs * 1000 + ms_part
+    if total < 0 { 0 } else { total }
+}
+
+/// Probes real media duration in milliseconds via ffprobe.
+pub fn probe_duration_ms(path: str) -> i64 needs { std.sys.Process } {
+    let cmd = std.sys.command("ffprobe")
+    std.sys.arg(mut cmd, "-v")
+    std.sys.arg(mut cmd, "error")
+    std.sys.arg(mut cmd, "-show_entries")
+    std.sys.arg(mut cmd, "format=duration")
+    std.sys.arg(mut cmd, "-of")
+    std.sys.arg(mut cmd, "default=noprint_wrappers=1:nokey=1")
+    std.sys.arg(mut cmd, path.clone())
+    match (try std.sys.Process.run_status(cmd)) {
+        .Ok(out) => {
+            let ok = match out.status {
+                .Code { code } => code == 0u8
+                _ => false
+            }
+            if ok {
+                parse_seconds_to_ms(out.stdout)
+            } else {
+                0
+            }
+        }
+        .Err(_) => 0
+    }
+}
+
+/// Sanitizes voice identifiers so only safe ASCII letters, digits, '+', '-', '_' are passed to CLIs.
+pub fn sanitize_voice_name(raw: str, fallback: str) -> str {
+    let s = raw.trim()
+    if s.is_empty() {
+        return fallback.clone()
+    }
+    let out = ""
+    let len = s.len()
+    for i in 0..len {
+        let b = s.byte(i)
+        let ok = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '+'
+        if ok {
+            out.push(s[i..(i + 1)])
+        }
+    }
+    if out.is_empty() { fallback.clone() } else { move out }
+}
+
+priv fn synth_espeak(
+    text: str,
+    voice: str,
+    out_path: str,
+) needs { std.sys.Process } fails { sakuei.model.SakueiError } {
+    let safe_voice = sanitize_voice_name(voice, "en-us")
+    let cmd = std.sys.command("espeak-ng")
+    std.sys.arg(mut cmd, "-v")
+    std.sys.arg(mut cmd, safe_voice)
+    std.sys.arg(mut cmd, "-s")
+    std.sys.arg(mut cmd, "158")
+    std.sys.arg(mut cmd, "-w")
+    std.sys.arg(mut cmd, out_path.clone())
+    std.sys.arg(mut cmd, text.clone())
+
+    let res = std.sys.Process.run_status(cmd) catch {
+        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to run espeak-ng (install with: sudo apt-get install espeak-ng)" }
+    }
+    let ok = match res.status {
+        .Code { code } => code == 0u8
+        _ => false
+    }
+    if !ok {
+        fail sakuei.model.SakueiError.ProviderFailed { message: "espeak-ng failed: ${res.stderr}" }
+    }
+}
+
+priv fn synth_piper(
+    text: str,
+    model_path: str,
+    out_path: str,
+) needs { std.sys.Process } fails { sakuei.model.SakueiError } {
+    let cmd = std.sys.command("sh")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, "printf '%s' \"$1\" | piper --model \"$2\" --output_file \"$3\"")
+    std.sys.arg(mut cmd, "_")
+    std.sys.arg(mut cmd, text.clone())
+    std.sys.arg(mut cmd, model_path.clone())
+    std.sys.arg(mut cmd, out_path.clone())
+    let res = std.sys.Process.run_status(cmd) catch {
+        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to invoke piper neural TTS" }
+    }
+    let ok = match res.status {
+        .Code { code } => code == 0u8
+        _ => false
+    }
+    if !ok {
+        fail sakuei.model.SakueiError.ProviderFailed { message: "piper TTS failed: ${res.stderr}" }
+    }
+}
+
+@derive(std.Json)
+priv struct OpenAiTtsReq {
+    model: str
+    input: str
+    voice: str
+    response_format: str
+}
+
+/// Calls OpenAI Speech API via system `curl` (system OpenSSL TLS).
+priv fn synth_openai_tts(
+    text: str,
+    voice: str,
+    api_key: str,
+    out_path: str,
+) needs { std.sys.Process, std.sys.Fs } fails { sakuei.model.SakueiError } {
+    let safe_voice = sanitize_voice_name(voice, "alloy")
+    let payload = std.json.encode(OpenAiTtsReq {
+        model: "tts-1"
+        input: text.clone()
+        voice: safe_voice
+        response_format: "wav"
+    })
+    let cmd = std.sys.command("curl")
+    std.sys.arg(mut cmd, "-fsSL")
+    std.sys.arg(mut cmd, "-X")
+    std.sys.arg(mut cmd, "POST")
+    std.sys.arg(mut cmd, "https://api.openai.com/v1/audio/speech")
+    std.sys.arg(mut cmd, "-H")
+    std.sys.arg(mut cmd, "Authorization: Bearer $api_key")
+    std.sys.arg(mut cmd, "-H")
+    std.sys.arg(mut cmd, "Content-Type: application/json")
+    std.sys.arg(mut cmd, "-d")
+    std.sys.arg(mut cmd, payload)
+    std.sys.arg(mut cmd, "-o")
+    std.sys.arg(mut cmd, out_path.clone())
+
+    let res = std.sys.Process.run_status(cmd) catch {
+        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to invoke curl for OpenAI TTS" }
+    }
+    let ok = match res.status {
+        .Code { code } => code == 0u8
+        _ => false
+    }
+    if !ok || !(std.sys.Fs.exists(out_path) ?? false) {
+        fail sakuei.model.SakueiError.ProviderFailed { message: "OpenAI TTS API failed: ${res.stderr}" }
+    }
+}
+
+@derive(std.Json)
+priv struct GeminiTtsPart {
+    text: str
+}
+
+@derive(std.Json)
+priv struct GeminiTtsContent {
+    parts: Vec<GeminiTtsPart>
+}
+
+@derive(std.Json)
+priv struct GeminiPrebuiltVoice {
+    voiceName: str
+}
+
+@derive(std.Json)
+priv struct GeminiVoiceConfig {
+    prebuiltVoiceConfig: GeminiPrebuiltVoice
+}
+
+@derive(std.Json)
+priv struct GeminiSpeechConfig {
+    voiceConfig: GeminiVoiceConfig
+}
+
+@derive(std.Json)
+priv struct GeminiTtsGenConfig {
+    responseModalities: Vec<str>
+    speechConfig: GeminiSpeechConfig
+}
+
+@derive(std.Json)
+priv struct GeminiTtsReq {
+    contents: Vec<GeminiTtsContent>
+    generationConfig: GeminiTtsGenConfig
+}
+
+/// Calls Gemini TTS via system `curl` and converts raw 24kHz PCM to WAV via FFmpeg.
+priv fn synth_gemini_tts(
+    text: str,
+    voice: str,
+    api_key: str,
+    out_path: str,
+) needs { std.sys.Process, std.sys.Fs } fails { sakuei.model.SakueiError } {
+    let safe_voice = sanitize_voice_name(voice, "Kore")
+    let payload = std.json.encode(GeminiTtsReq {
+        contents: [GeminiTtsContent { parts: [GeminiTtsPart { text: text.clone() }] }]
+        generationConfig: GeminiTtsGenConfig {
+            responseModalities: ["AUDIO"]
+            speechConfig: GeminiSpeechConfig {
+                voiceConfig: GeminiVoiceConfig {
+                    prebuiltVoiceConfig: GeminiPrebuiltVoice { voiceName: safe_voice }
+                }
+            }
+        }
+    })
+    let json_out = "${out_path}.resp.json"
+    let pcm_out = "${out_path}.pcm"
+    let url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${api_key}"
+    let cmd = std.sys.command("curl")
+    std.sys.arg(mut cmd, "-fsSL")
+    std.sys.arg(mut cmd, "-X")
+    std.sys.arg(mut cmd, "POST")
+    std.sys.arg(mut cmd, url)
+    std.sys.arg(mut cmd, "-H")
+    std.sys.arg(mut cmd, "Content-Type: application/json")
+    std.sys.arg(mut cmd, "-d")
+    std.sys.arg(mut cmd, payload)
+    std.sys.arg(mut cmd, "-o")
+    std.sys.arg(mut cmd, json_out.clone())
+
+    let res = std.sys.Process.run_status(cmd) catch {
+        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to invoke curl for Gemini TTS" }
+    }
+    let ok = match res.status {
+        .Code { code } => code == 0u8
+        _ => false
+    }
+    if !ok {
+        fail sakuei.model.SakueiError.ProviderFailed { message: "Gemini TTS API failed: ${res.stderr}" }
+    }
+
+    let decode_cmd = std.sys.command("sh")
+    std.sys.arg(mut decode_cmd, "-c")
+    std.sys.arg(mut decode_cmd, "jq -r '.candidates[0].content.parts[0].inlineData.data // empty' \"$1\" | base64 -d > \"$2\" && ffmpeg -y -hide_banner -loglevel error -f s16le -ar 24000 -ac 1 -i \"$2\" \"$3\"")
+    std.sys.arg(mut decode_cmd, "_")
+    std.sys.arg(mut decode_cmd, json_out.clone())
+    std.sys.arg(mut decode_cmd, pcm_out.clone())
+    std.sys.arg(mut decode_cmd, out_path.clone())
+    let dec = std.sys.Process.run_status(decode_cmd) catch {
+        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to decode Gemini TTS audio" }
+    }
+    match (try std.sys.Fs.remove(json_out)) {
+        .Ok(_) => ()
+        .Err(_) => ()
+    }
+    match (try std.sys.Fs.remove(pcm_out)) {
+        .Ok(_) => ()
+        .Err(_) => ()
+    }
+    let dec_ok = match dec.status {
+        .Code { code } => code == 0u8
+        _ => false
+    }
+    if !dec_ok || !(std.sys.Fs.exists(out_path) ?? false) {
+        fail sakuei.model.SakueiError.ProviderFailed { message: "Gemini TTS did not yield valid WAV audio" }
+    }
+}
+
+pub layer VoiceProvider.Live: VoiceProvider needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    fn list_providers() -> Vec<sakuei.model.TtsProviderInfo> {
+        [
+            sakuei.model.TtsProviderInfo {
+                id: "espeak-ng"
+                name: "eSpeak NG (Offline)"
+                kind: "local-tts"
+                configured: detect_espeak()
+                env_var: ""
+                est_cents_per_shot: 0
+                default_voice: "en-us"
+                voices: ["en-us", "en-gb", "en-us+f3", "en-gb+f2", "en-us+m3", "ja", "es", "fr"]
+                notes: "Instant free offline speech synthesis with zero API keys."
+            },
+            sakuei.model.TtsProviderInfo {
+                id: "piper"
+                name: "Piper Neural TTS (Local)"
+                kind: "local-neural"
+                configured: detect_piper()
+                env_var: "PIPER_MODEL"
+                est_cents_per_shot: 0
+                default_voice: "default"
+                voices: ["default"]
+                notes: "Optional local neural TTS when piper binary and PIPER_MODEL (.onnx) are configured."
+            },
+            sakuei.model.TtsProviderInfo {
+                id: "openai"
+                name: "OpenAI Speech (tts-1)"
+                kind: "cloud-tts"
+                configured: env_configured("OPENAI_API_KEY")
+                env_var: "OPENAI_API_KEY"
+                est_cents_per_shot: 1
+                default_voice: "alloy"
+                voices: ["alloy", "ash", "coral", "echo", "nova", "onyx", "sage", "shimmer"]
+                notes: "Studio-grade neural voices via system curl TLS using OPENAI_API_KEY."
+            },
+            sakuei.model.TtsProviderInfo {
+                id: "gemini"
+                name: "Google Gemini TTS"
+                kind: "cloud-tts"
+                configured: env_configured("GEMINI_API_KEY")
+                env_var: "GEMINI_API_KEY"
+                est_cents_per_shot: 1
+                default_voice: "Kore"
+                voices: ["Kore", "Puck", "Charon", "Fenrir", "Aoede"]
+                notes: "Expressive Gemini speech synthesis via system curl TLS using GEMINI_API_KEY."
+            },
+        ]
+    }
+
+    fn synthesize_shot_voiceover(
+        project_id: i64,
+        shot: sakuei.model.Shot,
+        data_dir: str,
+        provider_id: str,
+        voice: str,
+    ) -> VoiceOutcome fails { sakuei.model.SakueiError } {
+        let spoken = if !shot.narration.trim().is_empty() {
+            shot.narration.trim()
+        } else if !shot.caption_text.trim().is_empty() {
+            shot.caption_text.trim()
+        } else {
+            shot.title.trim()
+        }
+        if spoken.is_empty() {
+            fail sakuei.model.SakueiError.InvalidInput { message: "Shot has no narration or caption text to synthesize" }
+        }
+
+        let audio_dir = std.path.join(std.path.join(std.path.join(data_dir, "projects"), "$project_id"), "audio")
+        std.sys.Fs.make_dir_all(audio_dir) catch {
+            _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to create project audio directory" }
+        }
+        let stamp = std.time.wall_ns() / 1_000_000
+        let fname = "vo_${shot.id}_${stamp}.wav"
+        let out_path = std.path.join(audio_dir, fname)
+        let vo_url = "/media/projects/${project_id}/audio/${fname}"
+
+        let chosen_provider = if provider_id.trim().is_empty() { "espeak-ng" } else { provider_id.trim() }
+
+        if chosen_provider == "espeak-ng" {
+            let v = sanitize_voice_name(voice, "en-us")
+            synth_espeak(spoken, v, out_path)?
+            let dur_ms = probe_duration_ms(out_path)
+            let final_dur = if dur_ms >= 500 { dur_ms + 300 } else { shot.duration_ms }
+            return VoiceOutcome {
+                voiceover_path: move out_path
+                voiceover_url: move vo_url
+                provider_used: "espeak-ng"
+                voice_used: v.clone()
+                duration_ms: final_dur
+                cost_cents: 0
+                detail: "Synthesized offline voiceover ($v, ${dur_ms}ms)"
+            }
+        }
+
+        if chosen_provider == "piper" {
+            let .Some(model) = std.sys.Env.var("PIPER_MODEL") else {
+                fail sakuei.model.SakueiError.ProviderFailed { message: "PIPER_MODEL is not set. Point PIPER_MODEL to a .onnx voice file or use espeak-ng." }
+            }
+            if model.trim().is_empty() {
+                fail sakuei.model.SakueiError.ProviderFailed { message: "PIPER_MODEL is empty." }
+            }
+            synth_piper(spoken, model.trim(), out_path)?
+            let dur_ms = probe_duration_ms(out_path)
+            let final_dur = if dur_ms >= 500 { dur_ms + 300 } else { shot.duration_ms }
+            return VoiceOutcome {
+                voiceover_path: move out_path
+                voiceover_url: move vo_url
+                provider_used: "piper"
+                voice_used: "piper"
+                duration_ms: final_dur
+                cost_cents: 0
+                detail: "Synthesized Piper neural voiceover (${dur_ms}ms)"
+            }
+        }
+
+        if chosen_provider == "openai" {
+            let .Some(key) = std.sys.Env.var("OPENAI_API_KEY") else {
+                fail sakuei.model.SakueiError.ProviderFailed { message: "OPENAI_API_KEY is not set. Export OPENAI_API_KEY or use espeak-ng." }
+            }
+            if key.trim().is_empty() {
+                fail sakuei.model.SakueiError.ProviderFailed { message: "OPENAI_API_KEY is empty." }
+            }
+            let v = sanitize_voice_name(voice, "alloy")
+            synth_openai_tts(spoken, v, key.trim(), out_path)?
+            let dur_ms = probe_duration_ms(out_path)
+            let final_dur = if dur_ms >= 500 { dur_ms + 300 } else { shot.duration_ms }
+            return VoiceOutcome {
+                voiceover_path: move out_path
+                voiceover_url: move vo_url
+                provider_used: "openai"
+                voice_used: v.clone()
+                duration_ms: final_dur
+                cost_cents: 1
+                detail: "Synthesized OpenAI tts-1 voiceover ($v, ${dur_ms}ms)"
+            }
+        }
+
+        if chosen_provider == "gemini" {
+            let .Some(key) = std.sys.Env.var("GEMINI_API_KEY") else {
+                fail sakuei.model.SakueiError.ProviderFailed { message: "GEMINI_API_KEY is not set. Export GEMINI_API_KEY or use espeak-ng." }
+            }
+            if key.trim().is_empty() {
+                fail sakuei.model.SakueiError.ProviderFailed { message: "GEMINI_API_KEY is empty." }
+            }
+            let v = sanitize_voice_name(voice, "Kore")
+            synth_gemini_tts(spoken, v, key.trim(), out_path)?
+            let dur_ms = probe_duration_ms(out_path)
+            let final_dur = if dur_ms >= 500 { dur_ms + 300 } else { shot.duration_ms }
+            return VoiceOutcome {
+                voiceover_path: move out_path
+                voiceover_url: move vo_url
+                provider_used: "gemini"
+                voice_used: v.clone()
+                duration_ms: final_dur
+                cost_cents: 1
+                detail: "Synthesized Gemini TTS voiceover ($v, ${dur_ms}ms)"
+            }
+        }
+
+        fail sakuei.model.SakueiError.InvalidInput { message: "Unknown TTS provider '$chosen_provider'" }
+    }
+}
+
+pub layer VoiceProvider.Mock: VoiceProvider {
+    fn list_providers() -> Vec<sakuei.model.TtsProviderInfo> {
+        [
+            sakuei.model.TtsProviderInfo {
+                id: "espeak-ng"
+                name: "Mock Offline TTS"
+                kind: "local-tts"
+                configured: true
+                env_var: ""
+                est_cents_per_shot: 0
+                default_voice: "en-us"
+                voices: ["en-us", "en-gb"]
+                notes: "Deterministic mock voice provider for tests."
+            },
+        ]
+    }
+
+    fn synthesize_shot_voiceover(
+        project_id: i64,
+        shot: sakuei.model.Shot,
+        data_dir: str,
+        provider_id: str,
+        voice: str,
+    ) -> VoiceOutcome fails { sakuei.model.SakueiError } {
+        let v = sanitize_voice_name(voice, "en-us")
+        let fname = "mock_vo_${shot.id}.wav"
+        VoiceOutcome {
+            voiceover_path: "$data_dir/projects/$project_id/audio/$fname"
+            voiceover_url: "/media/projects/$project_id/audio/$fname"
+            provider_used: provider_id.clone()
+            voice_used: v.clone()
+            duration_ms: 2800
+            cost_cents: if provider_id == "espeak-ng" { 0 } else { 1 }
+            detail: "Mock voiceover ($v) for '${shot.title}'"
+        }
+    }
+}

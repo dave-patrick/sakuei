@@ -1,0 +1,480 @@
+namespace sakuei.model
+
+@derive(std.Json, Eq)
+pub struct PipelineStageSpec {
+    pub key: str
+    pub title: str
+    pub gate_required: bool
+    pub description: str
+}
+
+@derive(std.Json, Eq)
+pub struct ShotTemplate {
+    pub title: str
+    pub narration: str
+    pub visual_prompt: str
+    pub media_kind: str
+    pub bg_color: str
+    pub accent_color: str
+    pub motion: str
+    pub transition: str
+    pub duration_ms: i64
+    pub caption_text: str
+}
+
+@derive(std.Json, Eq)
+pub struct PipelineTemplate {
+    pub id: str
+    pub name: str
+    pub description: str
+    pub default_width: i64
+    pub default_height: i64
+    pub default_fps: i64
+    pub stages: Vec<PipelineStageSpec>
+    pub default_shots: Vec<ShotTemplate>
+    pub yaml_source: str
+}
+
+@derive(sql.Row, std.Json, Eq)
+pub struct Project {
+    pub id: i64
+    pub title: str
+    pub brief: str
+    pub pipeline_id: str
+    pub status: str
+    pub width: i64
+    pub height: i64
+    pub fps: i64
+    pub bg_music_path: str
+    pub bg_music_volume: i64
+    pub created_at: i64
+    pub updated_at: i64
+}
+
+@derive(sql.Row, std.Json, Eq)
+pub struct BrandKit {
+    pub project_id: i64
+    pub name: str
+    pub primary_color: str
+    pub secondary_color: str
+    pub bg_color: str
+    pub text_color: str
+    pub font_name: str
+    pub font_path: str
+    pub font_url: str
+    pub logo_path: str
+    pub logo_url: str
+    pub logo_position: str
+    pub logo_scale_pct: i64
+    pub logo_opacity_pct: i64
+    pub wordmark_text: str
+    pub wordmark_path: str
+    pub wordmark_url: str
+    pub wordmark_position: str
+    pub show_lower_third: i64
+    pub updated_at: i64
+}
+
+@derive(sql.Row, std.Json, Eq)
+pub struct StageGate {
+    pub id: i64
+    pub project_id: i64
+    pub stage_key: str
+    pub title: str
+    pub description: str
+    pub order_index: i64
+    pub gate_required: i64
+    pub status: str
+    pub notes: str
+    pub updated_at: i64
+}
+
+@derive(sql.Row, std.Json, Eq)
+pub struct Shot {
+    pub id: i64
+    pub project_id: i64
+    pub order_index: i64
+    pub title: str
+    pub narration: str
+    pub visual_prompt: str
+    pub media_kind: str
+    pub media_path: str
+    pub bg_color: str
+    pub accent_color: str
+    pub motion: str
+    pub transition: str
+    pub duration_ms: i64
+    pub caption_text: str
+    pub provider_used: str
+    pub cost_cents: i64
+    pub voiceover_path: str
+    pub voiceover_url: str
+    pub voiceover_provider: str
+    pub voiceover_voice: str
+    pub voiceover_volume: i64
+    pub overlay_path: str
+    pub overlay_url: str
+    pub overlay_style: str
+    pub lower_third_title: str
+    pub lower_third_subtitle: str
+}
+
+@derive(sql.Row, std.Json, Eq)
+pub struct CostEntry {
+    pub id: i64
+    pub project_id: i64
+    pub provider: str
+    pub operation: str
+    pub units: str
+    pub cost_cents: i64
+    pub detail: str
+    pub created_at: i64
+}
+
+@derive(sql.Row, std.Json, Eq)
+pub struct RenderJob {
+    pub id: i64
+    pub project_id: i64
+    pub output_path: str
+    pub media_url: str
+    pub srt_path: str
+    pub srt_url: str
+    pub status: str
+    pub duration_ms: i64
+    pub size_bytes: i64
+    pub log: str
+    pub created_at: i64
+}
+
+@derive(sql.Row, std.Json, Eq)
+pub struct McpConfig {
+    pub id: i64
+    pub policy_mode: str
+    pub allow_cloud_providers: i64
+    pub allow_destructive: i64
+    pub default_tts_provider: str
+    pub default_tts_voice: str
+    pub default_media_provider: str
+    pub default_stock_provider: str
+    pub updated_at: i64
+}
+
+@derive(std.Json, Eq)
+pub struct ProjectBundle {
+    pub project: Project
+    pub brand_kit: BrandKit
+    pub stages: Vec<StageGate>
+    pub shots: Vec<Shot>
+    pub costs: Vec<CostEntry>
+    pub renders: Vec<RenderJob>
+    pub total_cost_cents: i64
+    pub total_duration_ms: i64
+    pub all_gates_approved: bool
+}
+
+@derive(std.Json, Eq)
+pub struct ProviderInfo {
+    pub id: str
+    pub name: str
+    pub kind: str
+    pub configured: bool
+    pub env_var: str
+    pub est_cents_per_shot: i64
+    pub notes: str
+}
+
+@derive(std.Json, Eq)
+pub struct TtsProviderInfo {
+    pub id: str
+    pub name: str
+    pub kind: str
+    pub configured: bool
+    pub env_var: str
+    pub est_cents_per_shot: i64
+    pub default_voice: str
+    pub voices: Vec<str>
+    pub notes: str
+}
+
+@derive(std.Json, Eq)
+pub struct StockProviderInfo {
+    pub id: str
+    pub name: str
+    pub configured: bool
+    pub env_var: str
+    pub license: str
+    pub notes: str
+}
+
+@derive(std.Json, Eq)
+pub struct StockItem {
+    pub id: str
+    pub provider: str
+    pub title: str
+    pub media_kind: str
+    pub thumb_url: str
+    pub download_url: str
+    pub attribution: str
+    pub license: str
+}
+
+@derive(std.Json, Eq)
+pub struct FontInfo {
+    pub name: str
+    pub path: str
+    pub source: str
+}
+
+@derive(std.Json, Eq)
+pub struct HealthResp {
+    pub ok: bool
+    pub app: str
+    pub version: str
+    pub ffmpeg_available: bool
+    pub ffmpeg_version: str
+    pub espeak_available: bool
+    pub data_dir: str
+    pub providers_configured: i64
+    pub tts_providers_configured: i64
+    pub stock_providers_configured: i64
+    pub mcp_policy_mode: str
+}
+
+@derive(std.Json, Eq)
+pub struct ErrorResp {
+    pub error: str
+}
+
+@derive(std.Json, Eq)
+pub struct OkResp {
+    pub ok: bool
+    pub message: str
+}
+
+@derive(std.Json, Eq)
+pub struct CreateProjectReq {
+    pub title: str
+    pub brief: str
+    pub pipeline_id: str = "explainer"
+    pub width: i64 = 0
+    pub height: i64 = 0
+    pub fps: i64 = 0
+    pub auto_plan: bool = true
+}
+
+@derive(std.Json, Eq)
+pub struct UpdateProjectReq {
+    pub title: str
+    pub brief: str
+    pub status: str = "draft"
+    pub width: i64 = 1280
+    pub height: i64 = 720
+    pub fps: i64 = 30
+    pub bg_music_path: str = ""
+    pub bg_music_volume: i64 = 25
+}
+
+@derive(std.Json, Eq)
+pub struct UpdateBrandKitReq {
+    pub name: str = "Quantos Brand"
+    pub primary_color: str = "#78b6ff"
+    pub secondary_color: str = "#edf2fa"
+    pub bg_color: str = "#0c131d"
+    pub text_color: str = "#edf2fa"
+    pub font_name: str = "System Sans Bold"
+    pub font_path: str = ""
+    pub font_url: str = ""
+    pub logo_path: str = ""
+    pub logo_url: str = ""
+    pub logo_position: str = "top-right"
+    pub logo_scale_pct: i64 = 10
+    pub logo_opacity_pct: i64 = 90
+    pub wordmark_text: str = "SAKUEI"
+    pub wordmark_path: str = ""
+    pub wordmark_url: str = ""
+    pub wordmark_position: str = "top-left"
+    pub show_lower_third: bool = true
+}
+
+@derive(std.Json, Eq)
+pub struct UpdateMcpConfigReq {
+    pub policy_mode: str = "auto"
+    pub allow_cloud_providers: bool = true
+    pub allow_destructive: bool = true
+    pub default_tts_provider: str = "espeak-ng"
+    pub default_tts_voice: str = "en-us"
+    pub default_media_provider: str = "local-procedural"
+    pub default_stock_provider: str = "nasa"
+}
+
+@derive(std.Json, Eq)
+pub struct GateDecisionReq {
+    pub status: str
+    pub notes: str = ""
+}
+
+@derive(std.Json, Eq)
+pub struct CreateShotReq {
+    pub title: str
+    pub narration: str = ""
+    pub visual_prompt: str = ""
+    pub media_kind: str = "gradient_card"
+    pub media_path: str = ""
+    pub bg_color: str = "#0c131d"
+    pub accent_color: str = "#78b6ff"
+    pub motion: str = "zoom_in"
+    pub transition: str = "fade"
+    pub duration_ms: i64 = 3000
+    pub caption_text: str = ""
+    pub voiceover_path: str = ""
+    pub voiceover_url: str = ""
+    pub voiceover_volume: i64 = 100
+    pub overlay_path: str = ""
+    pub overlay_url: str = ""
+    pub overlay_style: str = "none"
+    pub lower_third_title: str = ""
+    pub lower_third_subtitle: str = ""
+}
+
+@derive(std.Json, Eq)
+pub struct UpdateShotReq {
+    pub order_index: i64 = 0
+    pub title: str
+    pub narration: str = ""
+    pub visual_prompt: str = ""
+    pub media_kind: str = "gradient_card"
+    pub media_path: str = ""
+    pub bg_color: str = "#0c131d"
+    pub accent_color: str = "#78b6ff"
+    pub motion: str = "zoom_in"
+    pub transition: str = "fade"
+    pub duration_ms: i64 = 3000
+    pub caption_text: str = ""
+    pub voiceover_path: str = ""
+    pub voiceover_url: str = ""
+    pub voiceover_volume: i64 = 100
+    pub overlay_path: str = ""
+    pub overlay_url: str = ""
+    pub overlay_style: str = "none"
+    pub lower_third_title: str = ""
+    pub lower_third_subtitle: str = ""
+}
+
+@derive(std.Json, Eq)
+pub struct ScriptSceneSpec {
+    pub title: str
+    pub voiceover: str = ""
+    pub caption: str = ""
+    pub visual_prompt: str = ""
+    pub media_kind: str = "gradient_card"
+    pub media_path: str = ""
+    pub overlay_path: str = ""
+    pub overlay_url: str = ""
+    pub overlay_style: str = "none"
+    pub lower_third_title: str = ""
+    pub lower_third_subtitle: str = ""
+    pub bg_color: str = ""
+    pub accent_color: str = ""
+    pub motion: str = "zoom_in"
+    pub transition: str = "fade"
+    pub duration_ms: i64 = 3500
+}
+
+@derive(std.Json, Eq)
+pub struct ApplyScriptReq {
+    pub script_text: str = ""
+    pub scenes: Vec<ScriptSceneSpec> = []
+    pub voice_provider: str = "espeak-ng"
+    pub voice: str = ""
+    pub auto_voice: bool = false
+    pub replace_existing: bool = true
+}
+
+@derive(std.Json, Eq)
+pub struct ReorderShotsReq {
+    pub shot_ids: Vec<i64>
+}
+
+@derive(std.Json, Eq)
+pub struct GeneratePlanReq {
+    pub provider: str = "local-procedural"
+    pub replace_existing: bool = true
+}
+
+@derive(std.Json, Eq)
+pub struct GenerateAssetReq {
+    pub provider: str = "local-procedural"
+}
+
+@derive(std.Json, Eq)
+pub struct GenerateTtsReq {
+    pub provider: str = "espeak-ng"
+    pub voice: str = ""
+    pub auto_fit_duration: bool = true
+}
+
+@derive(std.Json, Eq)
+pub struct StockSearchReq {
+    pub provider: str = "nasa"
+    pub query: str
+    pub media_type: str = "image"
+    pub limit: i64 = 12
+}
+
+@derive(std.Json, Eq)
+pub struct ImportStockReq {
+    pub provider: str
+    pub title: str = ""
+    pub media_kind: str = "image"
+    pub download_url: str
+    pub attribution: str = ""
+}
+
+@derive(std.Json, Eq)
+pub struct UploadMediaResp {
+    pub path: str
+    pub url: str
+    pub kind: str
+    pub media_kind: str
+    pub filename: str
+    pub size_bytes: i64
+    pub duration_ms: i64
+}
+
+@derive(std.Json, Eq, Copy)
+pub struct RenderReq {
+    pub force_draft: bool = true
+    pub burn_captions: bool = true
+}
+
+@derive(std.Json, Eq)
+pub struct ValidateYamlReq {
+    pub yaml: str
+}
+
+@derive(std.Json, Eq)
+pub struct ValidateYamlResp {
+    pub valid: bool
+    pub error: str
+    pub pipeline: Option<PipelineTemplate>
+}
+
+pub enum SakueiError {
+    NotFound { message: str }
+    InvalidInput { message: str }
+    GateBlocked { message: str }
+    RenderFailed { message: str }
+    ProviderFailed { message: str }
+    StorageFailed { message: str }
+}
+
+pub fn describe_error(err: SakueiError) -> str {
+    match err {
+        .NotFound { message } => message.clone()
+        .InvalidInput { message } => message.clone()
+        .GateBlocked { message } => message.clone()
+        .RenderFailed { message } => message.clone()
+        .ProviderFailed { message } => message.clone()
+        .StorageFailed { message } => message.clone()
+    }
+}
