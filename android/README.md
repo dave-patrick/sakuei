@@ -28,3 +28,10 @@ Features:
 - Default URL `http://10.0.2.2:7842` for Android Studio Emulator
 - Native file chooser (`WebChromeClient.onShowFileChooser`) for uploading logos, wordmarks, screenshots, `.ttf`/`.otf` brand fonts, and voiceover audio directly from Android storage
 - Hardware back-button history navigation
+
+## Building the APK
+
+```bash
+cd android && gradle assembleDebug   # needs JDK 17+ and Android SDK 34 (set sdk.dir in local.properties)
+```
+CI builds it on every push (`.github/workflows/release.yml`, artifact `sakuei-android`).

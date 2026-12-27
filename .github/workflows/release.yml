@@ -1,0 +1,42 @@
+name: build
+on:
+  push: { branches: [main], tags: ["v*"] }
+  workflow_dispatch:
+permissions: { contents: write }
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.9" }
+      - run: gradle -p android assembleDebug --no-daemon
+      - run: cp android/app/build/outputs/apk/debug/app-debug.apk sakuei-android.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: sakuei-android, path: sakuei-android.apk }
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood
+        shell: pwsh
+        run: |
+          # Blood toolchain install: see windows/README.md; set BLOOD_INSTALL_URL repo variable.
+          if (-not $env:BLOOD_INSTALL_URL) { Write-Error "Set repo variable BLOOD_INSTALL_URL to the Blood Windows installer/zip"; exit 1 }
+          Invoke-WebRequest $env:BLOOD_INSTALL_URL -OutFile blood.zip
+          Expand-Archive blood.zip -DestinationPath "$HOME\.blood" -Force
+          "$HOME\.blood\bin" | Out-File -Append $env:GITHUB_PATH
+        env: { BLOOD_INSTALL_URL: "${{ vars.BLOOD_INSTALL_URL }}" }
+      - run: blood test
+      - run: blood build --release -o sakuei.exe
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item dist -ItemType Directory
+          Copy-Item sakuei.exe, windows\launch-sakuei.ps1, README.md, LICENSE dist\
+          Compress-Archive dist\* sakuei-windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with: { name: sakuei-windows, path: sakuei-windows-x64.zip }

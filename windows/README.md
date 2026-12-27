@@ -55,3 +55,8 @@ Point Claude Desktop, Cursor, or Antigravity to the native binary:
   }
 }
 ```
+
+## CI build
+
+`.github/workflows/release.yml` builds `sakuei.exe` on `windows-latest` and uploads `sakuei-windows-x64.zip`.
+Set the repo variable `BLOOD_INSTALL_URL` to a Blood Windows zip first. Linux cross-linking is not supported (needs the MSVC SDK libs).
