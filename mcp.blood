@@ -254,7 +254,7 @@ priv const TOOLS_CATALOG_JSON: str = r####"[
   },
   {
     "name": "sakuei_render_project",
-    "description": "Render the branded, voiced, captioned H.264/AAC MP4 master and aligned SRT subtitle file via FFmpeg.",
+    "description": "Render the branded, voiced, captioned H.264/AAC MP4 master and aligned SRT subtitle file via FFmpeg with xfade transitions and animated lower-thirds.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -263,6 +263,54 @@ priv const TOOLS_CATALOG_JSON: str = r####"[
         "burn_captions": { "type": "boolean", "default": true }
       },
       "required": ["project_id"]
+    }
+  },
+  {
+    "name": "sakuei_list_brand_presets",
+    "description": "List reusable saved Brand Kit presets across all projects (including Quantos Charcoal, Teal Editorial, and Daylight Slate).",
+    "inputSchema": { "type": "object", "properties": {} }
+  },
+  {
+    "name": "sakuei_save_brand_preset",
+    "description": "Save or update a reusable Brand Kit preset by name (colors, font, logo, wordmark, lower-third settings).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "primary_color": { "type": "string" },
+        "secondary_color": { "type": "string" },
+        "bg_color": { "type": "string" },
+        "text_color": { "type": "string" },
+        "font_name": { "type": "string" },
+        "font_path": { "type": "string" },
+        "wordmark_text": { "type": "string" },
+        "wordmark_position": { "type": "string" },
+        "logo_position": { "type": "string" },
+        "show_lower_third": { "type": "boolean" }
+      },
+      "required": ["name"]
+    }
+  },
+  {
+    "name": "sakuei_apply_brand_preset",
+    "description": "Apply a saved Brand Kit preset to a specific project.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project_id": { "type": "integer" },
+        "preset_id": { "type": "integer" }
+      },
+      "required": ["project_id", "preset_id"]
+    }
+  },
+  {
+    "name": "sakuei_install_piper_voice",
+    "description": "Download a curated offline Piper neural ONNX voice model (en_US-lessac-medium, en_US-amy-medium, en_US-ryan-medium, or en_GB-alba-medium).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "voice_id": { "type": "string", "default": "en_US-lessac-medium" }
+      }
     }
   }
 ]"####
@@ -289,6 +337,11 @@ priv const PROMPTS_CATALOG_JSON: str = r####"[
     "arguments": []
   }
 ]"####
+
+/// Returns the full JSON summary of all MCP tools, resources, and prompts for Studio inspection.
+pub fn catalog_summary_json() -> str {
+    "{\"tools\":${TOOLS_CATALOG_JSON},\"resources\":${RESOURCES_CATALOG_JSON},\"prompts\":${PROMPTS_CATALOG_JSON}}"
+}
 
 priv fn json_escape_str(s: str) -> str {
     std.json.encode(s)
@@ -380,7 +433,7 @@ priv fn dispatch_tool(
         return std.json.encode(sakuei.model.HealthResp {
             ok: true
             app: "Sakuei Studio"
-            version: "0.2.0"
+            version: "0.3.0"
             ffmpeg_available: ff_ok
             ffmpeg_version: move ff_ver
             espeak_available: espeak_ok
@@ -686,6 +739,41 @@ priv fn dispatch_tool(
         return std.json.encode(job)
     }
 
+    if name == "sakuei_list_brand_presets" {
+        return std.json.encode(sakuei.store.list_brand_presets()?)
+    }
+
+    if name == "sakuei_save_brand_preset" {
+        require_writable(cfg, name)?
+        let req = sakuei.model.SaveBrandPresetReq {
+            name: cursor_opt_str(args, "name", "")
+            primary_color: cursor_opt_str(args, "primary_color", "#78b6ff")
+            secondary_color: cursor_opt_str(args, "secondary_color", "#edf2fa")
+            bg_color: cursor_opt_str(args, "bg_color", "#0c131d")
+            text_color: cursor_opt_str(args, "text_color", "#edf2fa")
+            font_name: cursor_opt_str(args, "font_name", "System Sans Bold")
+            font_path: cursor_opt_str(args, "font_path", "")
+            wordmark_text: cursor_opt_str(args, "wordmark_text", "SAKUEI")
+            wordmark_position: cursor_opt_str(args, "wordmark_position", "top-left")
+            logo_position: cursor_opt_str(args, "logo_position", "top-right")
+            show_lower_third: cursor_opt_bool(args, "show_lower_third", true)
+        }
+        return std.json.encode(sakuei.store.save_brand_preset(req)?)
+    }
+
+    if name == "sakuei_apply_brand_preset" {
+        require_writable(cfg, name)?
+        let pid = cursor_opt_i64(args, "project_id", 0)
+        let preset_id = cursor_opt_i64(args, "preset_id", 0)
+        return std.json.encode(sakuei.store.apply_brand_preset(pid, preset_id)?)
+    }
+
+    if name == "sakuei_install_piper_voice" {
+        require_writable(cfg, name)?
+        let vid = cursor_opt_str(args, "voice_id", "en_US-lessac-medium")
+        return std.json.encode(sakuei.tts.install_piper_voice(vid, data_dir)?)
+    }
+
     fail sakuei.model.SakueiError.NotFound { message: "Unknown MCP tool '$name'" }
 }
 
@@ -696,9 +784,6 @@ priv fn read_resource(
     sql.Db,
     std.sys.Fs,
     std.sys.Process,
-    sakuei.providers.MediaProvider,
-    sakuei.tts.VoiceProvider,
-    sakuei.stock.StockProvider,
 } fails { sakuei.model.SakueiError } {
     if uri == "sakuei://pipelines" {
         return std.json.encode(sakuei.pipelines.load_pipelines(data_dir))
@@ -716,7 +801,7 @@ priv fn read_resource(
         return std.json.encode(sakuei.model.HealthResp {
             ok: true
             app: "Sakuei Studio"
-            version: "0.2.0"
+            version: "0.3.0"
             ffmpeg_available: ff_ok
             ffmpeg_version: move ff_ver
             espeak_available: espeak_ok
@@ -777,7 +862,7 @@ pub fn handle_jsonrpc_message(
     }
 
     if method == "initialize" {
-        let init_res = "{\"protocolVersion\":\"${PROTOCOL_VERSION}\",\"capabilities\":{\"tools\":{\"listChanged\":false},\"resources\":{\"subscribe\":false,\"listChanged\":false},\"prompts\":{\"listChanged\":false}},\"serverInfo\":{\"name\":\"sakuei\",\"version\":\"0.2.0\"}}"
+        let init_res = "{\"protocolVersion\":\"${PROTOCOL_VERSION}\",\"capabilities\":{\"tools\":{\"listChanged\":false},\"resources\":{\"subscribe\":false,\"listChanged\":false},\"prompts\":{\"listChanged\":false}},\"serverInfo\":{\"name\":\"sakuei\",\"version\":\"0.3.0\"}}"
         return .Some(ok_envelope(id_raw, init_res))
     }
 

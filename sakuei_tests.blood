@@ -339,6 +339,7 @@ test "HTTP API end-to-end over loopback without sockets (PWA, MCP, Brand Kit, Sc
         std.sys.Clock.Fixed,
         std.sys.MemFs,
         std.sys.Process.Test,
+        std.sys.Env.Empty,
         sql.sqlite.Memory,
         sakuei.providers.MediaProvider.Mock,
         sakuei.tts.VoiceProvider.Mock,
@@ -450,5 +451,71 @@ test "HTTP API end-to-end over loopback without sockets (PWA, MCP, Brand Kit, Sc
         let strict_body = std.json.encode(sakuei.model.RenderReq { force_draft: false, burn_captions: true })
         let blocked_res = http.call(.Post, "/api/projects/$pid/render", "Content-Type: application/json\r\n", strict_body)
         assert blocked_res.status == 409u16
+
+        // MCP tool catalog endpoint & Brand Kit presets API
+        let tools_res = http.call(.Get, "/api/mcp/tools")
+        assert tools_res.status == 200u16
+        let presets_res = http.call(.Get, "/api/brand-presets")
+        assert presets_res.status == 200u16
+        let piper_res = http.call(.Get, "/api/tts/piper/voices")
+        assert piper_res.status == 200u16
+    }
+}
+
+test "xfade transition mapping, overlap-synced SRT, Brand Kit presets, and Piper catalog" {
+    assert sakuei.renderer.map_xfade_transition("slide") == "slideleft"
+    assert sakuei.renderer.map_xfade_transition("dissolve") == "dissolve"
+    assert sakuei.renderer.map_xfade_transition("cut") == "cut"
+    assert sakuei.renderer.map_xfade_transition("unknown") == "fade"
+
+    let shots: Vec<sakuei.model.Shot> = [
+        sakuei.model.Shot {
+            id: 1, project_id: 1, order_index: 0, title: "A", narration: "A", visual_prompt: "",
+            media_kind: "title_card", media_path: "", bg_color: "#0c131d", accent_color: "#78b6ff",
+            motion: "zoom_in", transition: "fade", duration_ms: 3000, caption_text: "Shot A",
+            provider_used: "local-procedural", cost_cents: 0, voiceover_path: "", voiceover_url: "",
+            voiceover_provider: "", voiceover_voice: "", voiceover_volume: 100,
+            overlay_path: "", overlay_url: "", overlay_style: "none", lower_third_title: "", lower_third_subtitle: "",
+        },
+        sakuei.model.Shot {
+            id: 2, project_id: 1, order_index: 1, title: "B", narration: "B", visual_prompt: "",
+            media_kind: "gradient_card", media_path: "", bg_color: "#0c131d", accent_color: "#5fd3c4",
+            motion: "pan_right", transition: "slideleft", duration_ms: 3000, caption_text: "Shot B",
+            provider_used: "local-procedural", cost_cents: 0, voiceover_path: "", voiceover_url: "",
+            voiceover_provider: "", voiceover_voice: "", voiceover_volume: 100,
+            overlay_path: "", overlay_url: "", overlay_style: "none", lower_third_title: "", lower_third_subtitle: "",
+        },
+    ]
+    let srt_xf = sakuei.renderer.build_srt_with_transitions(shots, 500)
+    assert srt_xf.contains("00:00:00,000 --> 00:00:03,000\nShot A")
+    assert srt_xf.contains("00:00:02,500 --> 00:00:05,500\nShot B")
+    assert sakuei.renderer.compute_effective_duration_ms(shots, 500) == 5500
+
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Empty, sql.sqlite.Memory } {
+        sakuei.store.init_schema()?
+        let seeded = sakuei.store.list_brand_presets()?
+        assert seeded.len() == 3u64
+
+        let saved = sakuei.store.save_brand_preset(sakuei.model.SaveBrandPresetReq {
+            name: "Neon Violet Studio"
+            primary_color: "#b6a2ff"
+            wordmark_text: "ATOMIC 22"
+            show_lower_third: true
+        })?
+        assert saved.name == "Neon Violet Studio"
+
+        let pl = sakuei.pipelines.parse_pipeline_yaml(sakuei.pipelines.PRODUCT_DEMO_YAML)?
+        let proj = sakuei.store.create_project(sakuei.model.CreateProjectReq { title: "Preset Test", brief: "Beat one." }, pl, [])?
+        let applied = sakuei.store.apply_brand_preset(proj.project.id, saved.id)?
+        assert applied.primary_color == "#b6a2ff"
+        assert applied.wordmark_text == "ATOMIC 22"
+
+        sakuei.store.delete_brand_preset(saved.id)?
+        let after_del = sakuei.store.list_brand_presets()?
+        assert after_del.len() == 3u64
+
+        let pstatus = sakuei.tts.list_piper_voices("/memdata")
+        assert pstatus.voices.len() == 4u64
+        assert sakuei.mcp.catalog_summary_json().contains("sakuei_install_piper_voice")
     }
 }

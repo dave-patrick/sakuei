@@ -50,16 +50,59 @@ pub fn format_volume_factor(percent: i64) -> str {
     "$whole.${pad2(frac)}"
 }
 
-/// Builds a full SubRip (.srt) subtitle file aligned sequentially to shot durations.
-pub fn build_srt(shots: Vec<sakuei.model.Shot>) -> str {
+/// Maps user/script transition strings to valid FFmpeg xfade transition names (or "cut").
+pub fn map_xfade_transition(raw: str) -> str {
+    let t = std.text.ascii_lower_str(raw.trim())
+    if t == "cut" || t == "none" {
+        "cut"
+    } else if t == "fadeblack" {
+        "fadeblack"
+    } else if t == "slide" || t == "slideleft" {
+        "slideleft"
+    } else if t == "slideright" {
+        "slideright"
+    } else if t == "wipeleft" {
+        "wipeleft"
+    } else if t == "wiperight" {
+        "wiperight"
+    } else if t == "dissolve" {
+        "dissolve"
+    } else if t == "smoothleft" {
+        "smoothleft"
+    } else {
+        "fade"
+    }
+}
+
+priv fn transition_overlap_ms(prev_dur: i64, cur_dur: i64, transition: str, base_overlap_ms: i64) -> i64 {
+    if base_overlap_ms <= 0 || map_xfade_transition(transition) == "cut" {
+        return 0
+    }
+    let shorter = if prev_dur < cur_dur { prev_dur } else { cur_dur }
+    let cap = shorter / 3
+    if cap < 100 {
+        0
+    } else if base_overlap_ms < cap {
+        base_overlap_ms
+    } else {
+        cap
+    }
+}
+
+/// Builds a full SubRip (.srt) subtitle file aligned to shot durations and xfade overlaps.
+pub fn build_srt_with_transitions(shots: Vec<sakuei.model.Shot>, overlap_ms: i64) -> str {
     let out = ""
     let cursor_ms: i64 = 0
+    let prev_dur: i64 = 0
     let cue_idx: i64 = 1
+    let idx: u64 = 0u64
     for sh in shots {
         let dur = if sh.duration_ms >= 500 { sh.duration_ms } else { 3000 }
-        let start_ms = cursor_ms
-        let end_ms = cursor_ms + dur
+        let ov = if idx > 0u64 { transition_overlap_ms(prev_dur, dur, sh.transition, overlap_ms) } else { 0 }
+        let start_ms = if cursor_ms > ov { cursor_ms - ov } else { 0 }
+        let end_ms = start_ms + dur
         cursor_ms = end_ms
+        prev_dur = dur
 
         let text = sh.caption_text.trim()
         if !text.is_empty() {
@@ -68,16 +111,32 @@ pub fn build_srt(shots: Vec<sakuei.model.Shot>) -> str {
             out.push("$text\n\n")
             cue_idx += 1
         }
+        idx += 1u64
     }
     move out
 }
 
-pub fn compute_total_duration_ms(shots: Vec<sakuei.model.Shot>) -> i64 {
+/// Builds a full SubRip (.srt) subtitle file aligned sequentially to shot durations.
+pub fn build_srt(shots: Vec<sakuei.model.Shot>) -> str {
+    build_srt_with_transitions(shots, 0)
+}
+
+pub fn compute_effective_duration_ms(shots: Vec<sakuei.model.Shot>, overlap_ms: i64) -> i64 {
     let total: i64 = 0
+    let prev_dur: i64 = 0
+    let idx: u64 = 0u64
     for sh in shots {
-        total += if sh.duration_ms >= 500 { sh.duration_ms } else { 3000 }
+        let dur = if sh.duration_ms >= 500 { sh.duration_ms } else { 3000 }
+        let ov = if idx > 0u64 { transition_overlap_ms(prev_dur, dur, sh.transition, overlap_ms) } else { 0 }
+        total = total + dur - ov
+        prev_dur = dur
+        idx += 1u64
     }
-    total
+    if total < 0 { 0 } else { total }
+}
+
+pub fn compute_total_duration_ms(shots: Vec<sakuei.model.Shot>) -> i64 {
+    compute_effective_duration_ms(shots, 0)
 }
 
 priv fn is_hex_byte(b: u8) -> bool {
@@ -339,6 +398,7 @@ priv fn build_lower_third_overlay(
     brand: sakuei.model.BrandKit,
     font_path: str,
     height: i64,
+    dur_ms: i64,
 ) -> str {
     if brand.show_lower_third == 0 || shot.lower_third_title.trim().is_empty() || font_path.is_empty() {
         return ""
@@ -349,6 +409,19 @@ priv fn build_lower_third_overlay(
     let txt_col = sanitize_hex_color(brand.text_color, "0xedf2fa")
     let box_y = height - 164
     let box_h: i64 = if lt_s.is_empty() { 46 } else { 68 }
+    if dur_ms >= 1200 {
+        let out_start_s = format_seconds(dur_ms - 550)
+        let end_s = format_seconds(dur_ms - 200)
+        let alpha_expr = "if(lt(t,0.200),0,if(lt(t,0.550),(t-0.200)/0.350,if(gt(t,${out_start_s}),max(0,(${end_s}-t)/0.350),1)))"
+        let x_expr = "76-max(0,(1-(t-0.200)/0.350)*40)"
+        let out = ",drawbox=x=56:y=${box_y}:w=440:h=${box_h}:color=0x202123@0.88:t=fill:enable='between(t,0.200,${end_s})'"
+        out.push(",drawbox=x=56:y=${box_y}:w=6:h=${box_h}:color=${accent}:t=fill:enable='between(t,0.200,${end_s})'")
+        out.push(",drawtext=fontfile=${font_path}:text='${lt_t}':fontcolor=${txt_col}:fontsize=22:x='${x_expr}':y=${box_y + 10}:alpha='${alpha_expr}'")
+        if !lt_s.is_empty() {
+            out.push(",drawtext=fontfile=${font_path}:text='${lt_s}':fontcolor=0x9fb0c6:fontsize=15:x='${x_expr}':y=${box_y + 38}:alpha='${alpha_expr}'")
+        }
+        return move out
+    }
     let out = ",drawbox=x=56:y=${box_y}:w=440:h=${box_h}:color=0x202123@0.88:t=fill"
     out.push(",drawbox=x=56:y=${box_y}:w=6:h=${box_h}:color=${accent}:t=fill")
     out.push(",drawtext=fontfile=${font_path}:text='${lt_t}':fontcolor=${txt_col}:fontsize=22:x=76:y=${box_y + 10}")
@@ -377,8 +450,28 @@ priv fn build_wordmark_text_overlay(
     ",drawtext=fontfile=${font_path}:text='${wm}':fontcolor=${col}@0.88:fontsize=19:${coords}"
 }
 
-priv fn build_fade_suffix(transition: str, dur_ms: i64) -> str {
-    if transition != "fade" || dur_ms < 900 {
+priv fn build_fade_suffix(
+    transition: str,
+    dur_ms: i64,
+    use_xfade_mode: bool,
+    shot_idx: u64,
+    total_shots: u64,
+) -> str {
+    if dur_ms < 900 {
+        return ""
+    }
+    if use_xfade_mode {
+        let out = ""
+        if shot_idx == 0u64 {
+            out.push(",fade=t=in:st=0:d=0.35")
+        }
+        if shot_idx + 1u64 == total_shots {
+            let fade_out_s = format_seconds(dur_ms - 350)
+            out.push(",fade=t=out:st=${fade_out_s}:d=0.35")
+        }
+        return move out
+    }
+    if map_xfade_transition(transition) == "cut" {
         return ""
     }
     let fade_out_ms = dur_ms - 350
@@ -386,8 +479,8 @@ priv fn build_fade_suffix(transition: str, dur_ms: i64) -> str {
     ",fade=t=in:st=0:d=0.35,fade=t=out:st=${fade_out_s}:d=0.35"
 }
 
-/// Renders one shot segment with normalized H.264 video, Brand Kit font/logo/wordmark/lower-third,
-/// optional screenshot/graphic overlay, and stereo 44.1kHz AAC audio (voiceover or silence).
+/// Renders one shot segment with normalized H.264 video, Brand Kit font/logo/wordmark/animated lower-third,
+/// optional animated screenshot/graphic overlay, and stereo 44.1kHz AAC audio (voiceover or silence).
 priv fn render_shot_segment(
     shot: sakuei.model.Shot,
     brand: sakuei.model.BrandKit,
@@ -398,6 +491,7 @@ priv fn render_shot_segment(
     fps: i64,
     font_path: str,
     burn_captions: bool,
+    use_xfade_mode: bool,
     seg_path: str,
 ) -> str needs { std.sys.Fs, std.sys.Process } fails { sakuei.model.SakueiError } {
     let dur_ms = if shot.duration_ms >= 500 { shot.duration_ms } else { 3000 }
@@ -456,7 +550,7 @@ priv fn render_shot_segment(
             let title_y = if shot.media_kind == "title_card" { "(h-text_h)/2-26" } else { "(h-text_h)/2-48" }
             base_vf.push(",drawtext=fontfile=${font_path}:text='${safe_title}':fontcolor=${txt_col}:fontsize=${title_size}:x=(w-text_w)/2:y=${title_y}")
             if !safe_sub.is_empty() && safe_sub != escape_drawtext(shot.caption_text) {
-                base_vf.push(",drawtext=fontfile=${font_path}:text='${safe_sub}':fontcolor=0x9fb0c6:fontsize=${sub_size}:x=(w-text_w)/2:y=(h-text_h)/2+32")
+                base_vf.push(",drawtext=fontfile=${font_path}:text='${safe_sub}':fontcolor=0x9fb0c6:fontsize=${sub_size}:x=(w-text_w)/2:y=(h-text_h)/2+32:alpha='min(1,max(0,(t-0.25)/0.35))'")
             }
         } else if !font_path.is_empty() && !safe_title.is_empty() && has_overlay && shot.overlay_style == "screenshot_frame" {
             base_vf.push(",drawtext=fontfile=${font_path}:text='${safe_title}':fontcolor=${txt_col}:fontsize=28:x=(w-text_w)/2:y=56")
@@ -515,17 +609,17 @@ priv fn render_shot_segment(
             let by = (height - sh_h) / 2 + 8 - 8
             fc.push(";[${cur_v}]drawbox=x=${bx}:y=${by}:w=${sw + 16}:h=${sh_h + 16}:color=0x252628@0.96:t=fill,drawbox=x=${bx}:y=${by}:w=${sw + 16}:h=4:color=${accent}:t=fill[v0f]")
             fc.push(";[${ov_in}:v]scale=${sw}:${sh_h}:force_original_aspect_ratio=decrease,pad=${sw}:${sh_h}:(ow-iw)/2:(oh-ih)/2:color=0x1b1c1e[ov]")
-            fc.push(";[v0f][ov]overlay=x=(W-w)/2:y=(H-h)/2+8[v1]")
+            fc.push(";[v0f][ov]overlay=x=(W-w)/2:y='(H-h)/2+8+max(0,(1-t/0.40)*28)'[v1]")
         } else if shot.overlay_style == "pip_right" {
             let sw = (width * 40) / 100
             let sh_h = (height * 56) / 100
             fc.push(";[${ov_in}:v]scale=${sw}:${sh_h}:force_original_aspect_ratio=decrease,pad=iw+8:ih+8:4:4:color=${accent}[ov]")
-            fc.push(";[${cur_v}][ov]overlay=x=W-w-44:y=(H-h)/2[v1]")
+            fc.push(";[${cur_v}][ov]overlay=x=W-w-44:y='(H-h)/2+max(0,(1-t/0.40)*24)'[v1]")
         } else if shot.overlay_style == "pip_left" {
             let sw = (width * 40) / 100
             let sh_h = (height * 56) / 100
             fc.push(";[${ov_in}:v]scale=${sw}:${sh_h}:force_original_aspect_ratio=decrease,pad=iw+8:ih+8:4:4:color=${accent}[ov]")
-            fc.push(";[${cur_v}][ov]overlay=x=44:y=(H-h)/2[v1]")
+            fc.push(";[${cur_v}][ov]overlay=x=44:y='(H-h)/2+max(0,(1-t/0.40)*24)'[v1]")
         } else {
             fc.push(";[${ov_in}:v]scale=${width}:${height}:force_original_aspect_ratio=decrease[ov]")
             fc.push(";[${cur_v}][ov]overlay=x=(W-w)/2:y=(H-h)/2[v1]")
@@ -554,9 +648,9 @@ priv fn render_shot_segment(
     }
 
     let wm_text_vf = if wm_in < 0 { build_wordmark_text_overlay(brand, font_path, shot_idx, total_shots) } else { "" }
-    let lt_vf = build_lower_third_overlay(shot, brand, font_path, height)
+    let lt_vf = build_lower_third_overlay(shot, brand, font_path, height, dur_ms)
     let cap_vf = build_caption_overlay(shot.caption_text, font_path, txt_col, height, burn_captions)
-    let fade_vf = build_fade_suffix(shot.transition, dur_ms)
+    let fade_vf = build_fade_suffix(shot.transition, dur_ms, use_xfade_mode, shot_idx, total_shots)
 
     fc.push(";[${cur_v}]null${wm_text_vf}${lt_vf}${cap_vf}${fade_vf},format=yuv420p[vout]")
 
@@ -593,7 +687,8 @@ priv fn render_shot_segment(
     run_ffmpeg(args, label)?
 }
 
-/// Renders an entire project storyboard with Brand Kit, synced voiceovers, overlays, and captions.
+/// Renders an entire project storyboard with Brand Kit, synced voiceovers, animated lower-thirds,
+/// smooth FFmpeg xfade/acrossfade transitions, and aligned SRT captions.
 pub fn render_project(
     project: sakuei.model.Project,
     brand: sakuei.model.BrandKit,
@@ -628,16 +723,32 @@ pub fn render_project(
     let media_url = "/media/projects/${project.id}/renders/${mp4_name}"
     let srt_url = "/media/projects/${project.id}/renders/${srt_name}"
 
-    let srt_content = build_srt(shots)
+    let total_shots = shots.len()
+    let has_xfade_boundary = false
+    if total_shots >= 2u64 {
+        for i in 1..total_shots {
+            if map_xfade_transition(shots[i].transition) != "cut" {
+                has_xfade_boundary = true
+            }
+        }
+    }
+    let overlap_base_ms: i64 = if has_xfade_boundary { 500 } else { 0 }
+
+    let srt_content = if has_xfade_boundary {
+        build_srt_with_transitions(shots, overlap_base_ms)
+    } else {
+        build_srt(shots)
+    }
     std.sys.write_text(srt_path, srt_content) catch {
         _ => fail sakuei.model.SakueiError.RenderFailed { message: "Failed to write SRT caption file" }
     }
 
     let font_path = resolve_brand_font(brand)
     let concat_manifest = ""
-    let log_buf = "Sakuei FFmpeg render started (${project.width}x${project.height} @ ${project.fps}fps, ${shots.len()} shots, brand='${brand.name}')\n"
+    let seg_paths: Vec<str> = []
+    let seg_durs: Vec<i64> = []
+    let log_buf = "Sakuei FFmpeg render started (${project.width}x${project.height} @ ${project.fps}fps, ${total_shots} shots, xfade=${has_xfade_boundary}, brand='${brand.name}')\n"
     let voiced_count: i64 = 0
-    let total_shots = shots.len()
 
     let idx: u64 = 0u64
     for sh in shots {
@@ -652,103 +763,196 @@ pub fn render_project(
             project.fps,
             font_path,
             burn_captions,
+            has_xfade_boundary,
             seg_path,
         )?
+        let probed_dur = sakuei.tts.probe_duration_ms(seg_path)
+        let actual_dur = if probed_dur >= 500 {
+            probed_dur
+        } else if sh.duration_ms >= 500 {
+            sh.duration_ms
+        } else {
+            3000
+        }
         let resolved_seg = match (try std.sys.Fs.resolve(seg_path)) {
             .Ok(r) => move r
             .Err(_) => seg_path.clone()
         }
         concat_manifest.push("file '${resolved_seg}'\n")
+        seg_paths.push(seg_path)
+        seg_durs.push(actual_dur)
         let vo_tag = if !sh.voiceover_path.trim().is_empty() && (std.sys.Fs.exists(sh.voiceover_path) ?? false) {
             voiced_count += 1
             " + VO(${sh.voiceover_volume}%)"
         } else {
             ""
         }
-        log_buf.push("  - shot ${idx + 1u64} '${sh.title}' (${sh.media_kind}, ${sh.duration_ms}ms${vo_tag}) rendered\n")
+        log_buf.push("  - shot ${idx + 1u64} '${sh.title}' (${sh.media_kind}, ${actual_dur}ms, tr=${map_xfade_transition(sh.transition)}${vo_tag}) rendered\n")
         idx += 1u64
     }
 
-    let concat_list_path = std.path.join(tmp_dir, "concat.txt")
-    std.sys.write_text(concat_list_path, concat_manifest) catch {
-        _ => fail sakuei.model.SakueiError.RenderFailed { message: "Failed to write concat manifest" }
-    }
-
-    let total_ms = compute_total_duration_ms(shots)
-    let total_s = format_seconds(total_ms)
     let has_music = !project.bg_music_path.trim().is_empty() && (std.sys.Fs.exists(project.bg_music_path) ?? false)
+    let total_ms: i64 = compute_effective_duration_ms(shots, overlap_base_ms)
 
-    if has_music {
-        let mix_filter = build_music_mix_filter(project.bg_music_volume)
-        let args = [
-            "-y",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-f",
-            "concat",
-            "-safe",
-            "0",
-            "-i",
-            concat_list_path.clone(),
-            "-stream_loop",
-            "-1",
-            "-i",
-            project.bg_music_path.clone(),
-            "-filter_complex",
-            mix_filter,
-            "-map",
-            "0:v:0",
-            "-map",
-            "[aout]",
-            "-t",
-            total_s,
-            "-c:v",
-            "copy",
-            "-c:a",
-            "aac",
-            "-ar",
-            "44100",
-            "-ac",
-            "2",
-            "-b:a",
-            "160k",
-            "-movflags",
-            "+faststart",
-            output_path.clone(),
-        ]
-        let _ = run_ffmpeg(args, "concat + ducked music mix")?
-        log_buf.push("Mixed ${voiced_count} voiceover track(s) with looped music bed (${project.bg_music_volume}%)\n")
+    if has_xfade_boundary && total_shots >= 2u64 {
+        let args: Vec<str> = ["-y", "-hide_banner", "-loglevel", "error"]
+        for sp in seg_paths {
+            args.push("-i")
+            args.push(sp.clone())
+        }
+        if has_music {
+            args.push("-stream_loop")
+            args.push("-1")
+            args.push("-i")
+            args.push(project.bg_music_path.clone())
+        }
+
+        let fc = ""
+        for i in 0..total_shots {
+            if i > 0u64 { fc.push(";") }
+            fc.push("[${i}:v]fps=${project.fps},settb=1/${project.fps},format=yuv420p[v${i}];[${i}:a]aresample=44100,aformat=channel_layouts=stereo[a${i}]")
+        }
+
+        let prev_v = "v0"
+        let prev_a = "a0"
+        let accum_ms: i64 = seg_durs[0]
+        for i in 1..total_shots {
+            let tr = map_xfade_transition(shots[i].transition)
+            let ov = transition_overlap_ms(accum_ms, seg_durs[i], tr, 500)
+            let next_v = "vx${i}"
+            let next_a = "ax${i}"
+            if ov >= 100 && tr != "cut" {
+                let offset_ms = if accum_ms > ov { accum_ms - ov } else { 0 }
+                let ov_s = format_seconds(ov)
+                let off_s = format_seconds(offset_ms)
+                fc.push(";[${prev_v}][v${i}]xfade=transition=${tr}:duration=${ov_s}:offset=${off_s}[${next_v}]")
+                fc.push(";[${prev_a}][a${i}]acrossfade=d=${ov_s}:c1=tri:c2=tri[${next_a}]")
+                accum_ms = accum_ms + seg_durs[i] - ov
+            } else {
+                fc.push(";[${prev_v}][v${i}]concat=n=2:v=1:a=0[${next_v}]")
+                fc.push(";[${prev_a}][a${i}]concat=n=2:v=0:a=1[${next_a}]")
+                accum_ms = accum_ms + seg_durs[i]
+            }
+            prev_v = next_v
+            prev_a = next_a
+        }
+        total_ms = accum_ms
+        let final_a = prev_a
+        if has_music {
+            let bg_vol = format_volume_factor(project.bg_music_volume)
+            fc.push(";[${total_shots}:a]aresample=44100,aformat=channel_layouts=stereo,volume=${bg_vol}[bg];[${prev_a}][bg]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]")
+            final_a = "aout"
+        }
+
+        let total_s = format_seconds(total_ms)
+        args.push("-filter_complex")
+        args.push(fc)
+        args.push("-map")
+        args.push("[${prev_v}]")
+        args.push("-map")
+        args.push("[${final_a}]")
+        args.push("-t")
+        args.push(total_s)
+        args.push("-c:v")
+        args.push("libx264")
+        args.push("-preset")
+        args.push("veryfast")
+        args.push("-pix_fmt")
+        args.push("yuv420p")
+        args.push("-r")
+        args.push("${project.fps}")
+        args.push("-c:a")
+        args.push("aac")
+        args.push("-ar")
+        args.push("44100")
+        args.push("-ac")
+        args.push("2")
+        args.push("-b:a")
+        args.push(if has_music { "160k" } else { "128k" })
+        args.push("-movflags")
+        args.push("+faststart")
+        args.push(output_path.clone())
+
+        let _ = run_ffmpeg(args, "xfade + acrossfade master")?
+        log_buf.push("Composited ${total_shots} shots with FFmpeg xfade/acrossfade transitions (${total_ms}ms)\n")
     } else {
-        let args = [
-            "-y",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-f",
-            "concat",
-            "-safe",
-            "0",
-            "-i",
-            concat_list_path.clone(),
-            "-t",
-            total_s,
-            "-c:v",
-            "copy",
-            "-c:a",
-            "aac",
-            "-ar",
-            "44100",
-            "-ac",
-            "2",
-            "-b:a",
-            "128k",
-            "-movflags",
-            "+faststart",
-            output_path.clone(),
-        ]
-        let _ = run_ffmpeg(args, "concat voiced master")?
-        log_buf.push("Muxed master MP4 with ${voiced_count} synced voiceover track(s) + faststart\n")
+        let concat_list_path = std.path.join(tmp_dir, "concat.txt")
+        std.sys.write_text(concat_list_path, concat_manifest) catch {
+            _ => fail sakuei.model.SakueiError.RenderFailed { message: "Failed to write concat manifest" }
+        }
+        let total_s = format_seconds(total_ms)
+        if has_music {
+            let mix_filter = build_music_mix_filter(project.bg_music_volume)
+            let args = [
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "concat",
+                "-safe",
+                "0",
+                "-i",
+                concat_list_path.clone(),
+                "-stream_loop",
+                "-1",
+                "-i",
+                project.bg_music_path.clone(),
+                "-filter_complex",
+                mix_filter,
+                "-map",
+                "0:v:0",
+                "-map",
+                "[aout]",
+                "-t",
+                total_s,
+                "-c:v",
+                "copy",
+                "-c:a",
+                "aac",
+                "-ar",
+                "44100",
+                "-ac",
+                "2",
+                "-b:a",
+                "160k",
+                "-movflags",
+                "+faststart",
+                output_path.clone(),
+            ]
+            let _ = run_ffmpeg(args, "concat + ducked music mix")?
+            log_buf.push("Mixed ${voiced_count} voiceover track(s) with looped music bed (${project.bg_music_volume}%)\n")
+        } else {
+            let args = [
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "concat",
+                "-safe",
+                "0",
+                "-i",
+                concat_list_path.clone(),
+                "-t",
+                total_s,
+                "-c:v",
+                "copy",
+                "-c:a",
+                "aac",
+                "-ar",
+                "44100",
+                "-ac",
+                "2",
+                "-b:a",
+                "128k",
+                "-movflags",
+                "+faststart",
+                output_path.clone(),
+            ]
+            let _ = run_ffmpeg(args, "concat voiced master")?
+            log_buf.push("Muxed master MP4 with ${voiced_count} synced voiceover track(s) + faststart\n")
+        }
     }
 
     match (try std.sys.Fs.remove_tree(tmp_dir)) {

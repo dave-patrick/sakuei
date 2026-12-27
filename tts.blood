@@ -41,20 +41,185 @@ pub fn detect_espeak() -> bool needs { std.sys.Process } {
     }
 }
 
-pub fn detect_piper() -> bool needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
-    let .Some(model) = std.sys.Env.var("PIPER_MODEL") else { return false }
-    if model.trim().is_empty() || !(std.sys.Fs.exists(model.trim()) ?? false) {
-        return false
-    }
+pub fn detect_piper_binary() -> bool needs { std.sys.Process } {
     let cmd = std.sys.command("piper")
     std.sys.arg(mut cmd, "--help")
-    match (try std.sys.Process.run_status(cmd)) {
+    if (try std.sys.Process.run_status(cmd)) is .Ok(out) {
+        if (match out.status { .Code { code } => code == 0u8, _ => false }) {
+            return true
+        }
+    }
+    let py = std.sys.command("python3")
+    std.sys.arg(mut py, "-m")
+    std.sys.arg(mut py, "piper")
+    std.sys.arg(mut py, "--help")
+    match (try std.sys.Process.run_status(py)) {
         .Ok(out) => match out.status {
             .Code { code } => code == 0u8
             _ => false
         }
         .Err(_) => false
     }
+}
+
+priv fn piper_catalog_url_base(voice_id: str) -> str {
+    if voice_id == "en_US-lessac-medium" {
+        "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium"
+    } else if voice_id == "en_US-amy-medium" {
+        "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium"
+    } else if voice_id == "en_US-ryan-medium" {
+        "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ryan/medium/en_US-ryan-medium"
+    } else if voice_id == "en_GB-alba-medium" {
+        "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/alba/medium/en_GB-alba-medium"
+    } else {
+        ""
+    }
+}
+
+priv fn build_piper_voice_info(
+    id: str,
+    name: str,
+    lang: str,
+    quality: str,
+    size_mb: i64,
+    voices_dir: str,
+) -> sakuei.model.PiperVoiceInfo needs { std.sys.Fs } {
+    let model_path = std.path.join(voices_dir, "${id}.onnx")
+    let installed = (std.sys.Fs.exists(model_path) ?? false) && (std.sys.Fs.exists("${model_path}.json") ?? false)
+    sakuei.model.PiperVoiceInfo {
+        id: id.clone()
+        name: name.clone()
+        language: lang.clone()
+        quality: quality.clone()
+        size_mb: size_mb
+        installed: installed
+        model_path: if installed { move model_path } else { "" }
+    }
+}
+
+/// Lists curated offline Piper neural voices and whether each is installed in `<data_dir>/voices`.
+pub fn list_piper_voices(data_dir: str) -> sakuei.model.PiperStatusResp needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let voices_dir = std.path.join(data_dir, "voices")
+    let voices: Vec<sakuei.model.PiperVoiceInfo> = [
+        build_piper_voice_info("en_US-lessac-medium", "Lessac — US Studio Narrator", "en_US", "medium", 63, voices_dir),
+        build_piper_voice_info("en_US-amy-medium", "Amy — US Warm Explainer", "en_US", "medium", 63, voices_dir),
+        build_piper_voice_info("en_US-ryan-medium", "Ryan — US Documentary", "en_US", "medium", 63, voices_dir),
+        build_piper_voice_info("en_GB-alba-medium", "Alba — UK Clear Presenter", "en_GB", "medium", 63, voices_dir),
+    ]
+    let bin_ok = detect_piper_binary()
+    let _ = std.sys.Env.var("PIPER_MODEL")
+    sakuei.model.PiperStatusResp {
+        binary_available: bin_ok
+        voices_dir: move voices_dir
+        voices: move voices
+    }
+}
+
+/// Resolves a local Piper `.onnx` model path from `<data_dir>/voices/` or `PIPER_MODEL`.
+pub fn resolve_piper_model(voice: str, data_dir: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    let voices_dir = std.path.join(data_dir, "voices")
+    let safe = sanitize_voice_name(voice, "")
+    if !safe.is_empty() && safe != "default" {
+        let candidate = std.path.join(voices_dir, "${safe}.onnx")
+        if (std.sys.Fs.exists(candidate) ?? false) {
+            return move candidate
+        }
+    }
+    let curated = ["en_US-lessac-medium", "en_US-amy-medium", "en_US-ryan-medium", "en_GB-alba-medium"]
+    for vid in curated {
+        let p = std.path.join(voices_dir, "${vid}.onnx")
+        if (std.sys.Fs.exists(p) ?? false) {
+            return move p
+        }
+    }
+    if std.sys.Env.var("PIPER_MODEL") is .Some(env_m) {
+        let clean = env_m.trim()
+        if !clean.is_empty() && (std.sys.Fs.exists(clean) ?? false) {
+            return move clean
+        }
+    }
+    ""
+}
+
+/// Downloads a curated Piper neural voice ONNX model + config JSON into `<data_dir>/voices/` via system curl.
+pub fn install_piper_voice(
+    voice_id: str,
+    data_dir: str,
+) -> sakuei.model.PiperVoiceInfo needs { std.sys.Process, std.sys.Fs } fails { sakuei.model.SakueiError } {
+    let clean_id = voice_id.trim()
+    let base_url = piper_catalog_url_base(clean_id)
+    if base_url.is_empty() {
+        fail sakuei.model.SakueiError.InvalidInput {
+            message: "Unknown Piper voice '$clean_id' (supported: en_US-lessac-medium, en_US-amy-medium, en_US-ryan-medium, en_GB-alba-medium)"
+        }
+    }
+    let voices_dir = std.path.join(data_dir, "voices")
+    std.sys.Fs.make_dir_all(voices_dir) catch {
+        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Could not create voices directory '$voices_dir'" }
+    }
+    let onnx_path = std.path.join(voices_dir, "${clean_id}.onnx")
+    let json_path = "${onnx_path}.json"
+
+    let cmd1 = std.sys.command("curl")
+    std.sys.arg(mut cmd1, "-fsSL")
+    std.sys.arg(mut cmd1, "-o")
+    std.sys.arg(mut cmd1, onnx_path)
+    std.sys.arg(mut cmd1, "${base_url}.onnx")
+    let r1 = std.sys.Process.run_status(cmd1) catch {
+        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to run curl to download Piper ONNX model" }
+    }
+    let ok1 = match r1.status { .Code { code } => code == 0u8, _ => false }
+    if !ok1 || !(std.sys.Fs.exists(onnx_path) ?? false) {
+        fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to download Piper model ${clean_id}.onnx: ${r1.stderr}" }
+    }
+
+    let cmd2 = std.sys.command("curl")
+    std.sys.arg(mut cmd2, "-fsSL")
+    std.sys.arg(mut cmd2, "-o")
+    std.sys.arg(mut cmd2, json_path)
+    std.sys.arg(mut cmd2, "${base_url}.onnx.json")
+    let r2 = std.sys.Process.run_status(cmd2) catch {
+        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to run curl to download Piper voice config" }
+    }
+    let ok2 = match r2.status { .Code { code } => code == 0u8, _ => false }
+    if !ok2 || !(std.sys.Fs.exists(json_path) ?? false) {
+        fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to download Piper config ${clean_id}.onnx.json: ${r2.stderr}" }
+    }
+
+    let size_ok = match (try std.sys.Fs.stat(onnx_path)) {
+        .Ok(st) => st.len > 1_000_000u64
+        .Err(_) => false
+    }
+    if !size_ok {
+        fail sakuei.model.SakueiError.ProviderFailed { message: "Downloaded Piper model '$clean_id' appears incomplete" }
+    }
+
+    let display_name = if clean_id == "en_US-lessac-medium" {
+        "Lessac — US Studio Narrator"
+    } else if clean_id == "en_US-amy-medium" {
+        "Amy — US Warm Explainer"
+    } else if clean_id == "en_US-ryan-medium" {
+        "Ryan — US Documentary"
+    } else {
+        "Alba — UK Clear Presenter"
+    }
+    let lang = if clean_id.starts_with("en_GB") { "en_GB" } else { "en_US" }
+    sakuei.model.PiperVoiceInfo {
+        id: clean_id
+        name: display_name
+        language: lang
+        quality: "medium"
+        size_mb: 63
+        installed: true
+        model_path: move onnx_path
+    }
+}
+
+pub fn detect_piper() -> bool needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    if !detect_piper_binary() {
+        return false
+    }
+    !resolve_piper_model("", "./sakuei-data").is_empty()
 }
 
 /// Parses a decimal seconds string like "3.428500" into milliseconds (3428).
@@ -165,11 +330,11 @@ priv fn synth_piper(
 ) needs { std.sys.Process } fails { sakuei.model.SakueiError } {
     let cmd = std.sys.command("sh")
     std.sys.arg(mut cmd, "-c")
-    std.sys.arg(mut cmd, "printf '%s' \"$1\" | piper --model \"$2\" --output_file \"$3\"")
+    std.sys.arg(mut cmd, "if command -v piper >/dev/null 2>&1; then printf '%s' \"$1\" | piper --model \"$2\" --output_file \"$3\"; else printf '%s' \"$1\" | python3 -m piper --model \"$2\" --output_file \"$3\"; fi")
     std.sys.arg(mut cmd, "_")
-    std.sys.arg(mut cmd, text.clone())
-    std.sys.arg(mut cmd, model_path.clone())
-    std.sys.arg(mut cmd, out_path.clone())
+    std.sys.arg(mut cmd, text)
+    std.sys.arg(mut cmd, model_path)
+    std.sys.arg(mut cmd, out_path)
     let res = std.sys.Process.run_status(cmd) catch {
         _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to invoke piper neural TTS" }
     }
@@ -435,23 +600,25 @@ pub layer VoiceProvider.Live: VoiceProvider needs { std.sys.Env, std.sys.Fs, std
         }
 
         if chosen_provider == "piper" {
-            let .Some(model) = std.sys.Env.var("PIPER_MODEL") else {
-                fail sakuei.model.SakueiError.ProviderFailed { message: "PIPER_MODEL is not set. Point PIPER_MODEL to a .onnx voice file or use espeak-ng." }
+            if !detect_piper_binary() {
+                fail sakuei.model.SakueiError.ProviderFailed { message: "Piper TTS is not installed (run: pip install piper-tts) or use espeak-ng." }
             }
-            if model.trim().is_empty() {
-                fail sakuei.model.SakueiError.ProviderFailed { message: "PIPER_MODEL is empty." }
+            let model = resolve_piper_model(voice, data_dir)
+            if model.is_empty() {
+                fail sakuei.model.SakueiError.ProviderFailed { message: "No Piper neural voice model installed yet. Click 'Install Piper Voice' in Studio or run: sakuei piper install en_US-lessac-medium" }
             }
-            synth_piper(spoken, model.trim(), out_path)?
+            synth_piper(spoken, model, out_path)?
             let dur_ms = probe_duration_ms(out_path)
             let final_dur = if dur_ms >= 500 { dur_ms + 300 } else { shot.duration_ms }
+            let used_voice = sanitize_voice_name(voice, "en_US-lessac-medium")
             return VoiceOutcome {
                 voiceover_path: move out_path
                 voiceover_url: move vo_url
                 provider_used: "piper"
-                voice_used: "piper"
+                voice_used: used_voice.clone()
                 duration_ms: final_dur
                 cost_cents: 0
-                detail: "Synthesized Piper neural voiceover (${dur_ms}ms)"
+                detail: "Synthesized Piper neural voiceover ($used_voice, ${dur_ms}ms)"
             }
         }
 

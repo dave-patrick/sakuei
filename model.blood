@@ -296,6 +296,75 @@ pub struct UpdateBrandKitReq {
     pub show_lower_third: bool = true
 }
 
+@derive(sql.Row, std.Json, Eq)
+pub struct BrandPreset {
+    pub id: i64
+    pub name: str
+    pub primary_color: str
+    pub secondary_color: str
+    pub bg_color: str
+    pub text_color: str
+    pub font_name: str
+    pub font_path: str
+    pub font_url: str
+    pub logo_path: str
+    pub logo_url: str
+    pub logo_position: str
+    pub logo_scale_pct: i64
+    pub logo_opacity_pct: i64
+    pub wordmark_text: str
+    pub wordmark_path: str
+    pub wordmark_url: str
+    pub wordmark_position: str
+    pub show_lower_third: i64
+    pub updated_at: i64
+}
+
+@derive(std.Json, Eq)
+pub struct SaveBrandPresetReq {
+    pub name: str = "Quantos Brand"
+    pub primary_color: str = "#78b6ff"
+    pub secondary_color: str = "#edf2fa"
+    pub bg_color: str = "#0c131d"
+    pub text_color: str = "#edf2fa"
+    pub font_name: str = "System Sans Bold"
+    pub font_path: str = ""
+    pub font_url: str = ""
+    pub logo_path: str = ""
+    pub logo_url: str = ""
+    pub logo_position: str = "top-right"
+    pub logo_scale_pct: i64 = 10
+    pub logo_opacity_pct: i64 = 90
+    pub wordmark_text: str = "SAKUEI"
+    pub wordmark_path: str = ""
+    pub wordmark_url: str = ""
+    pub wordmark_position: str = "top-left"
+    pub show_lower_third: bool = true
+}
+
+@derive(std.Json, Eq)
+pub struct PiperVoiceInfo {
+    pub id: str
+    pub name: str
+    pub language: str
+    pub quality: str
+    pub size_mb: i64
+    pub installed: bool
+    pub model_path: str
+}
+
+@derive(std.Json, Eq)
+pub struct PiperStatusResp {
+    pub binary_available: bool
+    pub voices_dir: str
+    pub voices: Vec<PiperVoiceInfo>
+}
+
+@derive(std.Json, Eq)
+pub struct InstallPiperReq {
+    pub voice_id: str = "en_US-lessac-medium"
+}
+
 @derive(std.Json, Eq)
 pub struct UpdateMcpConfigReq {
     pub policy_mode: str = "auto"

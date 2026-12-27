@@ -117,6 +117,29 @@ CREATE TABLE IF NOT EXISTS mcp_config (
     default_stock_provider TEXT NOT NULL DEFAULT 'nasa',
     updated_at INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS brand_presets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    primary_color TEXT NOT NULL DEFAULT '#78b6ff',
+    secondary_color TEXT NOT NULL DEFAULT '#edf2fa',
+    bg_color TEXT NOT NULL DEFAULT '#0c131d',
+    text_color TEXT NOT NULL DEFAULT '#edf2fa',
+    font_name TEXT NOT NULL DEFAULT 'System Sans Bold',
+    font_path TEXT NOT NULL DEFAULT '',
+    font_url TEXT NOT NULL DEFAULT '',
+    logo_path TEXT NOT NULL DEFAULT '',
+    logo_url TEXT NOT NULL DEFAULT '',
+    logo_position TEXT NOT NULL DEFAULT 'top-right',
+    logo_scale_pct INTEGER NOT NULL DEFAULT 10,
+    logo_opacity_pct INTEGER NOT NULL DEFAULT 90,
+    wordmark_text TEXT NOT NULL DEFAULT 'SAKUEI',
+    wordmark_path TEXT NOT NULL DEFAULT '',
+    wordmark_url TEXT NOT NULL DEFAULT '',
+    wordmark_position TEXT NOT NULL DEFAULT 'top-left',
+    show_lower_third INTEGER NOT NULL DEFAULT 1,
+    updated_at INTEGER NOT NULL DEFAULT 0
+);
 "##
 
 priv fn now_epoch_s() -> i64 needs { std.sys.Clock } {
@@ -168,6 +191,18 @@ pub fn init_schema() needs { sql.Db } fails { sakuei.model.SakueiError } {
         "INSERT OR IGNORE INTO mcp_config(id, policy_mode, allow_cloud_providers, allow_destructive, default_tts_provider, default_tts_voice, default_media_provider, default_stock_provider, updated_at) VALUES(1, 'auto', 1, 1, 'espeak-ng', 'en-us', 'local-procedural', 'nasa', 0)",
         [],
     ) catch { _ => fail db_err("seed mcp_config") }
+    let _ = sql.exec(
+        "INSERT OR IGNORE INTO brand_presets(name, primary_color, secondary_color, bg_color, text_color, font_name, wordmark_text, logo_position, logo_scale_pct, logo_opacity_pct, wordmark_position, show_lower_third, updated_at) VALUES('Quantos Charcoal', '#78b6ff', '#edf2fa', '#0c131d', '#edf2fa', 'System Sans Bold', 'SAKUEI', 'top-right', 10, 90, 'top-left', 1, 0)",
+        [],
+    ) catch { _ => fail db_err("seed preset charcoal") }
+    let _ = sql.exec(
+        "INSERT OR IGNORE INTO brand_presets(name, primary_color, secondary_color, bg_color, text_color, font_name, wordmark_text, logo_position, logo_scale_pct, logo_opacity_pct, wordmark_position, show_lower_third, updated_at) VALUES('Quantos Teal Editorial', '#5fd3c4', '#edf2fa', '#10191c', '#edf2fa', 'System Sans Bold', 'ATOMIC 22', 'top-right', 10, 90, 'top-left', 1, 0)",
+        [],
+    ) catch { _ => fail db_err("seed preset teal") }
+    let _ = sql.exec(
+        "INSERT OR IGNORE INTO brand_presets(name, primary_color, secondary_color, bg_color, text_color, font_name, wordmark_text, logo_position, logo_scale_pct, logo_opacity_pct, wordmark_position, show_lower_third, updated_at) VALUES('Quantos Daylight Slate', '#1a66c4', '#0c131d', '#eef2f8', '#0c131d', 'System Sans Bold', 'SAKUEI', 'top-right', 10, 90, 'top-left', 1, 0)",
+        [],
+    ) catch { _ => fail db_err("seed preset daylight") }
 }
 
 pub fn get_mcp_config() -> sakuei.model.McpConfig needs { sql.Db } fails { sakuei.model.SakueiError } {
@@ -262,6 +297,99 @@ pub fn upsert_brand_kit(
     ) catch { _ => fail db_err("upsert_brand_kit") }
     let _ = sql.exec("UPDATE projects SET updated_at = ? WHERE id = ?", [sql.int(now), sql.int(project_id)]) catch { _ => fail db_err("touch project") }
     get_brand_kit(project_id)?
+}
+
+pub fn list_brand_presets() -> Vec<sakuei.model.BrandPreset> needs { sql.Db } fails { sakuei.model.SakueiError } {
+    sql.query_as<sakuei.model.BrandPreset>(
+        "SELECT id, name, primary_color, secondary_color, bg_color, text_color, font_name, font_path, font_url, logo_path, logo_url, logo_position, logo_scale_pct, logo_opacity_pct, wordmark_text, wordmark_path, wordmark_url, wordmark_position, show_lower_third, updated_at FROM brand_presets ORDER BY id ASC",
+        [],
+    ) catch { _ => fail db_err("list_brand_presets") }
+}
+
+pub fn get_brand_preset(preset_id: i64) -> sakuei.model.BrandPreset needs { sql.Db } fails { sakuei.model.SakueiError } {
+    let opt = sql.query_opt<sakuei.model.BrandPreset>(
+        "SELECT id, name, primary_color, secondary_color, bg_color, text_color, font_name, font_path, font_url, logo_path, logo_url, logo_position, logo_scale_pct, logo_opacity_pct, wordmark_text, wordmark_path, wordmark_url, wordmark_position, show_lower_third, updated_at FROM brand_presets WHERE id = ?",
+        [sql.int(preset_id)],
+    ) catch { _ => fail db_err("get_brand_preset") }
+    match opt {
+        .Some(bp) => move bp
+        .None => fail sakuei.model.SakueiError.NotFound { message: "Brand preset $preset_id not found" }
+    }
+}
+
+pub fn save_brand_preset(req: sakuei.model.SaveBrandPresetReq) -> sakuei.model.BrandPreset needs { sql.Db, std.sys.Clock } fails { sakuei.model.SakueiError } {
+    let pname = req.name.trim()
+    if pname.is_empty() {
+        fail sakuei.model.SakueiError.InvalidInput { message: "Brand preset name cannot be empty" }
+    }
+    let now = now_epoch_s()
+    let scale = clamp_range(req.logo_scale_pct, 4, 35, 10)
+    let opac = clamp_range(req.logo_opacity_pct, 10, 100, 90)
+    let lt_flag: i64 = if req.show_lower_third { 1 } else { 0 }
+    let _ = sql.exec(
+        "INSERT OR REPLACE INTO brand_presets(name, primary_color, secondary_color, bg_color, text_color, font_name, font_path, font_url, logo_path, logo_url, logo_position, logo_scale_pct, logo_opacity_pct, wordmark_text, wordmark_path, wordmark_url, wordmark_position, show_lower_third, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            sql.text(pname),
+            sql.text(req.primary_color.trim()),
+            sql.text(req.secondary_color.trim()),
+            sql.text(req.bg_color.trim()),
+            sql.text(req.text_color.trim()),
+            sql.text(req.font_name.trim()),
+            sql.text(req.font_path.trim()),
+            sql.text(req.font_url.trim()),
+            sql.text(req.logo_path.trim()),
+            sql.text(req.logo_url.trim()),
+            sql.text(req.logo_position.trim()),
+            sql.int(scale),
+            sql.int(opac),
+            sql.text(req.wordmark_text.trim()),
+            sql.text(req.wordmark_path.trim()),
+            sql.text(req.wordmark_url.trim()),
+            sql.text(req.wordmark_position.trim()),
+            sql.int(lt_flag),
+            sql.int(now),
+        ],
+    ) catch { _ => fail db_err("save_brand_preset") }
+    let opt = sql.query_opt<sakuei.model.BrandPreset>(
+        "SELECT id, name, primary_color, secondary_color, bg_color, text_color, font_name, font_path, font_url, logo_path, logo_url, logo_position, logo_scale_pct, logo_opacity_pct, wordmark_text, wordmark_path, wordmark_url, wordmark_position, show_lower_third, updated_at FROM brand_presets WHERE name = ?",
+        [sql.text(pname)],
+    ) catch { _ => fail db_err("fetch saved brand_preset") }
+    match opt {
+        .Some(bp) => move bp
+        .None => fail db_err("saved brand_preset missing")
+    }
+}
+
+pub fn delete_brand_preset(preset_id: i64) needs { sql.Db } fails { sakuei.model.SakueiError } {
+    let _ = get_brand_preset(preset_id)?
+    let _ = sql.exec("DELETE FROM brand_presets WHERE id = ?", [sql.int(preset_id)]) catch { _ => fail db_err("delete_brand_preset") }
+}
+
+pub fn apply_brand_preset(
+    project_id: i64,
+    preset_id: i64,
+) -> sakuei.model.BrandKit needs { sql.Db, std.sys.Clock } fails { sakuei.model.SakueiError } {
+    let preset = get_brand_preset(preset_id)?
+    upsert_brand_kit(project_id, sakuei.model.UpdateBrandKitReq {
+        name: preset.name
+        primary_color: preset.primary_color
+        secondary_color: preset.secondary_color
+        bg_color: preset.bg_color
+        text_color: preset.text_color
+        font_name: preset.font_name
+        font_path: preset.font_path
+        font_url: preset.font_url
+        logo_path: preset.logo_path
+        logo_url: preset.logo_url
+        logo_position: preset.logo_position
+        logo_scale_pct: preset.logo_scale_pct
+        logo_opacity_pct: preset.logo_opacity_pct
+        wordmark_text: preset.wordmark_text
+        wordmark_path: preset.wordmark_path
+        wordmark_url: preset.wordmark_url
+        wordmark_position: preset.wordmark_position
+        show_lower_third: preset.show_lower_third != 0
+    })?
 }
 
 pub fn list_projects() -> Vec<sakuei.model.Project> needs { sql.Db } fails { sakuei.model.SakueiError } {

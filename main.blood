@@ -53,11 +53,14 @@ USAGE:
   sakuei voice <project_id> [--provider espeak-ng|piper|openai|gemini] [--voice en-us] [--data ./sakuei-data]
       Synthesize voiceover narration for every shot in a project and auto-fit timing.
 
+  sakuei piper [list|install <voice_id>] [--data ./sakuei-data]
+      List or install curated offline Piper neural TTS voices into <data_dir>/voices.
+
   sakuei render <project_id> [--strict] [--no-captions] [--data ./sakuei-data]
-      Render a branded, voiced H.264/AAC MP4 master + SRT via FFmpeg.
+      Render a branded, voiced H.264/AAC MP4 master + SRT via FFmpeg (with xfade transitions & animated lower-thirds).
 
   sakuei demo [--data ./sakuei-data]
-      Create a branded showcase project, synthesize voiceovers, approve all gates, and render a voiced MP4.
+      Create a branded showcase project, synthesize neural/offline voiceovers, approve all gates, and render an xfade MP4.
 "##
     out_line(help)
 }
@@ -582,6 +585,32 @@ priv fn cmd_render(args: Vec<str>, data_dir: str) -> u8 needs { std.sys.Fs, std.
     }
 }
 
+priv fn cmd_piper(args: Vec<str>, data_dir: str) -> u8 needs { std.sys.Host } {
+    let action = if args.len() > 1u64 { args[1].clone() } else { "list" }
+    if action == "install" {
+        let vid = if args.len() > 2u64 { args[2].clone() } else { "en_US-lessac-medium" }
+        out_line("Installing Piper neural voice '${vid}' into ${data_dir}/voices...")
+        match (try sakuei.tts.install_piper_voice(vid, data_dir)) {
+            .Ok(info) => {
+                out_line("Installed ${info.id} (${info.name}) -> ${info.model_path}")
+                return 0u8
+            }
+            .Err(e) => {
+                std.sys.Stdio.eprintln("error: ${sakuei.model.describe_error(e)}")
+                return 1u8
+            }
+        }
+    }
+    let st = sakuei.tts.list_piper_voices(data_dir)
+    out_line("Piper binary available: ${st.binary_available}")
+    out_line("Voices dir: ${st.voices_dir}")
+    for v in st.voices {
+        let flag = if v.installed { "installed" } else { "available" }
+        out_line("  - ${v.id} [${flag}] (${v.size_mb} MB) — ${v.name}")
+    }
+    0u8
+}
+
 priv fn cmd_demo(data_dir: str) -> u8 needs { std.sys.Host } {
     let db_path = ensure_db_path(data_dir) catch {
         e => {
@@ -637,6 +666,38 @@ priv fn cmd_demo(data_dir: str) -> u8 needs { std.sys.Host } {
                     return 1u8
                 }
             }
+            // Assign distinct xfade transitions so the demo showcases smooth transitions
+            let trs = ["fade", "slideleft", "dissolve"]
+            for i in 0..shots.len() {
+                if i < trs.len() {
+                    let sh = shots[i]
+                    match (try sakuei.store.update_shot(pid, sh.id, sakuei.model.UpdateShotReq {
+                        order_index: sh.order_index
+                        title: sh.title.clone()
+                        narration: sh.narration.clone()
+                        visual_prompt: sh.visual_prompt.clone()
+                        media_kind: sh.media_kind.clone()
+                        media_path: sh.media_path.clone()
+                        bg_color: sh.bg_color.clone()
+                        accent_color: sh.accent_color.clone()
+                        motion: sh.motion.clone()
+                        transition: trs[i].clone()
+                        duration_ms: sh.duration_ms
+                        caption_text: sh.caption_text.clone()
+                        voiceover_path: sh.voiceover_path.clone()
+                        voiceover_url: sh.voiceover_url.clone()
+                        voiceover_volume: sh.voiceover_volume
+                        overlay_path: sh.overlay_path.clone()
+                        overlay_url: sh.overlay_url.clone()
+                        overlay_style: sh.overlay_style.clone()
+                        lower_third_title: sh.lower_third_title.clone()
+                        lower_third_subtitle: sh.lower_third_subtitle.clone()
+                    })) {
+                        .Ok(_) => ()
+                        .Err(_) => ()
+                    }
+                }
+            }
             // Generate a procedural PNG frame for shot 1 (Ken Burns)
             if shots.len() > 0u64 {
                 if (try sakuei.providers.MediaProvider.generate_shot_asset(
@@ -653,11 +714,14 @@ priv fn cmd_demo(data_dir: str) -> u8 needs { std.sys.Host } {
                     }
                 }
             }
-            // Synthesize real offline espeak-ng voiceovers for every shot
+            // Prefer Piper neural offline voice when installed; otherwise fall back to eSpeak NG
+            let piper_ready = sakuei.tts.detect_piper_binary() && !sakuei.tts.resolve_piper_model("en_US-lessac-medium", data_dir).is_empty()
+            let tts_prov = if piper_ready { "piper" } else { "espeak-ng" }
+            let tts_voice = if piper_ready { "en_US-lessac-medium" } else { "en-us" }
             let vo_count: i64 = 0
-            if sakuei.tts.detect_espeak() {
+            if piper_ready || sakuei.tts.detect_espeak() {
                 for sh in shots {
-                    if (try sakuei.tts.VoiceProvider.synthesize_shot_voiceover(pid, sh, data_dir, "espeak-ng", "en-us")) is .Ok(vo) {
+                    if (try sakuei.tts.VoiceProvider.synthesize_shot_voiceover(pid, sh, data_dir, tts_prov, tts_voice)) is .Ok(vo) {
                         match (try sakuei.store.update_shot_voiceover(pid, sh.id, vo.voiceover_path, vo.voiceover_url, vo.provider_used, vo.voice_used, vo.duration_ms, vo.cost_cents)) {
                             .Ok(_) => { vo_count += 1 }
                             .Err(_) => ()
@@ -702,7 +766,7 @@ priv fn cmd_demo(data_dir: str) -> u8 needs { std.sys.Host } {
                     return 1u8
                 }
             }
-            out_line("Sakuei branded demo complete! Project #${pid} (${vo_count} voiced shots)")
+            out_line("Sakuei branded demo complete! Project #${pid} (${vo_count} voiced shots via ${tts_prov})")
             out_line("  MP4: ${job.output_path} (${job.size_bytes} bytes, ${job.duration_ms}ms)")
             out_line("  SRT: ${job.srt_path}")
         }
@@ -738,6 +802,8 @@ pub fn main() -> u8 needs { std.sys.Host } {
         cmd_approve(args, data_dir)
     } else if sub == "voice" {
         cmd_voice(args, data_dir)
+    } else if sub == "piper" {
+        cmd_piper(args, data_dir)
     } else if sub == "render" {
         cmd_render(args, data_dir)
     } else if sub == "demo" {

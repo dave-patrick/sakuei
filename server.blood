@@ -35,6 +35,13 @@ priv const R_PROJECT_UPLOAD: u32 = 32u32
 priv const R_PROJECT_RENDER: u32 = 33u32
 priv const R_MEDIA_GET: u32 = 34u32
 priv const R_MEDIA_HEAD: u32 = 35u32
+priv const R_MCP_TOOLS: u32 = 36u32
+priv const R_PIPER_VOICES: u32 = 37u32
+priv const R_PIPER_INSTALL: u32 = 38u32
+priv const R_BRAND_PRESETS_LIST: u32 = 39u32
+priv const R_BRAND_PRESETS_SAVE: u32 = 40u32
+priv const R_BRAND_PRESET_DELETE: u32 = 41u32
+priv const R_PROJECT_BRAND_APPLY_PRESET: u32 = 42u32
 
 priv const MAX_UPLOAD_BYTES: u64 = 52_428_800u64
 
@@ -176,7 +183,7 @@ priv fn handle_health(data_dir: str) -> http.Response needs {
     http.Response.json(200u16, sakuei.model.HealthResp {
         ok: true
         app: "Sakuei Studio"
-        version: "0.2.0"
+        version: "0.3.0"
         ffmpeg_available: ff_ok
         ffmpeg_version: move ff_ver
         espeak_available: espeak_ok
@@ -559,14 +566,58 @@ priv fn handle_media(req: http.Request, data_dir: str) -> http.Response needs { 
     http.serve_file(root, rel, req)
 }
 
+priv fn handle_tts_providers(
+    data_dir: str,
+) -> http.Response needs { std.sys.Fs, std.sys.Process, std.sys.Env, sakuei.tts.VoiceProvider } {
+    let base = sakuei.tts.VoiceProvider.list_providers()
+    let piper_stat = sakuei.tts.list_piper_voices(data_dir)
+    let installed_ids: Vec<str> = []
+    for pv in piper_stat.voices {
+        if pv.installed {
+            installed_ids.push(pv.id.clone())
+        }
+    }
+    let has_piper_ready = piper_stat.binary_available && !installed_ids.is_empty()
+    let out: Vec<sakuei.model.TtsProviderInfo> = []
+    for tp in base {
+        if tp.id == "piper" {
+            let voices_list: Vec<str> = if !installed_ids.is_empty() {
+                installed_ids.clone()
+            } else {
+                ["en_US-lessac-medium", "en_US-amy-medium", "en_US-ryan-medium", "en_GB-alba-medium"]
+            }
+            let def_v = if !installed_ids.is_empty() { installed_ids[0].clone() } else { "en_US-lessac-medium" }
+            out.push(sakuei.model.TtsProviderInfo {
+                id: tp.id.clone()
+                name: tp.name.clone()
+                kind: tp.kind.clone()
+                configured: has_piper_ready
+                env_var: if piper_stat.binary_available { "" } else { "piper-tts" }
+                est_cents_per_shot: 0
+                default_voice: def_v
+                voices: voices_list
+                notes: if has_piper_ready {
+                    "Offline neural TTS ready (${installed_ids.len()} voice(s) installed)."
+                } else {
+                    "Install a local Piper voice model with 1 click in Studio or `sakuei piper install en_US-lessac-medium`."
+                }
+            })
+        } else {
+            out.push(tp.clone())
+        }
+    }
+    http.Response.json(200u16, out)
+}
+
 /// Main HTTP application layer serving Quantos-styled Sakuei Studio (Desktop, Android PWA, Web),
-/// JSON REST API, MCP HTTP endpoint (`/mcp`), binary uploads, Brand Kits, and local media files.
+/// JSON REST API, MCP HTTP endpoint (`/mcp`), binary uploads, Brand Kits/Presets, Piper voices, and media files.
 pub layer SakueiApp(data_dir: str): http.App needs {
     sql.Db,
     sql.sqlite.Sqlite,
     std.sys.Fs,
     std.sys.Process,
     std.sys.Clock,
+    std.sys.Env,
     sakuei.providers.MediaProvider,
     sakuei.tts.VoiceProvider,
     sakuei.stock.StockProvider,
@@ -580,11 +631,17 @@ pub layer SakueiApp(data_dir: str): http.App needs {
         b.add(.Post, "/api/pipelines/validate", R_VALIDATE_YAML)?
         b.add(.Get, "/api/providers", R_PROVIDERS)?
         b.add(.Get, "/api/tts/providers", R_TTS_PROVIDERS)?
+        b.add(.Get, "/api/tts/piper/voices", R_PIPER_VOICES)?
+        b.add(.Post, "/api/tts/piper/install", R_PIPER_INSTALL)?
         b.add(.Get, "/api/stock/providers", R_STOCK_PROVIDERS)?
         b.add(.Post, "/api/stock/search", R_STOCK_SEARCH)?
         b.add(.Get, "/api/fonts", R_FONTS)?
+        b.add(.Get, "/api/brand-presets", R_BRAND_PRESETS_LIST)?
+        b.add(.Post, "/api/brand-presets", R_BRAND_PRESETS_SAVE)?
+        b.add(.Delete, "/api/brand-presets/{id}", R_BRAND_PRESET_DELETE)?
         b.add(.Get, "/api/mcp/config", R_MCP_CONFIG_GET)?
         b.add(.Put, "/api/mcp/config", R_MCP_CONFIG_PUT)?
+        b.add(.Get, "/api/mcp/tools", R_MCP_TOOLS)?
         b.add(.Post, "/mcp", R_MCP_RPC)?
         b.add(.Get, "/api/projects", R_PROJECTS_LIST)?
         b.add(.Post, "/api/projects", R_PROJECTS_CREATE)?
@@ -595,6 +652,7 @@ pub layer SakueiApp(data_dir: str): http.App needs {
         b.add(.Post, "/api/projects/{id}/script", R_PROJECT_SCRIPT)?
         b.add(.Get, "/api/projects/{id}/brand", R_PROJECT_BRAND_GET)?
         b.add(.Put, "/api/projects/{id}/brand", R_PROJECT_BRAND_PUT)?
+        b.add(.Post, "/api/projects/{id}/brand/apply-preset/{preset_id}", R_PROJECT_BRAND_APPLY_PRESET)?
         b.add(.Post, "/api/projects/{id}/gates/{stage}", R_GATE_DECISION)?
         b.add(.Post, "/api/projects/{id}/shots", R_SHOT_CREATE)?
         b.add(.Post, "/api/projects/{id}/reorder-shots", R_SHOT_REORDER)?
@@ -618,7 +676,7 @@ pub layer SakueiApp(data_dir: str): http.App needs {
             5u32 => http.Response.json(200u16, sakuei.pipelines.load_pipelines(data_dir))
             6u32 => handle_validate_yaml(req)
             7u32 => http.Response.json(200u16, sakuei.providers.MediaProvider.list_providers())
-            8u32 => http.Response.json(200u16, sakuei.tts.VoiceProvider.list_providers())
+            8u32 => handle_tts_providers(data_dir)
             9u32 => http.Response.json(200u16, sakuei.stock.StockProvider.list_providers())
             10u32 => handle_stock_search(req)
             11u32 => http.Response.json(200u16, sakuei.renderer.list_system_fonts())
@@ -694,6 +752,33 @@ pub layer SakueiApp(data_dir: str): http.App needs {
             33u32 => handle_render_project(req, data_dir)
             34u32 => handle_media(req, data_dir)
             35u32 => handle_media(req, data_dir)
+            36u32 => http.Response.text(200u16, sakuei.mcp.catalog_summary_json()).with_content_type("application/json; charset=utf-8")
+            37u32 => http.Response.json(200u16, sakuei.tts.list_piper_voices(data_dir))
+            38u32 => {
+                let body = decode_json_body<sakuei.model.InstallPiperReq>(req) catch { e => return err_response(e) }
+                let info = sakuei.tts.install_piper_voice(body.voice_id, data_dir) catch { e => return err_response(e) }
+                http.Response.json(200u16, info)
+            }
+            39u32 => {
+                let presets = sakuei.store.list_brand_presets() catch { e => return err_response(e) }
+                http.Response.json(200u16, presets)
+            }
+            40u32 => {
+                let body = decode_json_body<sakuei.model.SaveBrandPresetReq>(req) catch { e => return err_response(e) }
+                let saved = sakuei.store.save_brand_preset(body) catch { e => return err_response(e) }
+                http.Response.json(201u16, saved)
+            }
+            41u32 => {
+                let preset_id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+                sakuei.store.delete_brand_preset(preset_id) catch { e => return err_response(e) }
+                http.Response.json(200u16, sakuei.model.OkResp { ok: true, message: "Deleted brand preset $preset_id" })
+            }
+            42u32 => {
+                let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+                let preset_id = parse_id_param(req, 1u64) catch { e => return err_response(e) }
+                let bk = sakuei.store.apply_brand_preset(id, preset_id) catch { e => return err_response(e) }
+                http.Response.json(200u16, bk)
+            }
             _ => http.Response.json(404u16, sakuei.model.ErrorResp { error: "Not found" })
         }
     }
