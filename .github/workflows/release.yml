@@ -9,11 +9,74 @@ permissions:
   contents: write
 
 jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Blood v0.0.25
+        run: |
+          mkdir -p "$RUNNER_TEMP/blood"
+          curl -fsSL "https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz" \
+            | tar -xzf - -C "$RUNNER_TEMP/blood"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - name: Check Blood version
+        run: blood --version
+      - name: Fetch Blood packages
+        run: blood pkg fetch
+      - name: Blood check
+        run: blood check
+      - name: Blood test
+        run: blood test
+      - name: Blood lint (zero findings)
+        run: |
+          LINT_OUT=$(blood lint 2>&1)
+          echo "$LINT_OUT"
+          echo "$LINT_OUT" | grep -q "ok: 0 lint findings"
+      - name: Build sakuei (release)
+        run: blood build --release -o sakuei
+      - name: Smoke test Linux binary (CLI, MCP stdio, HTTP API)
+        run: |
+          set -euo pipefail
+          ./sakuei --help | grep -q "sakuei mcp"
+          ./sakuei pipelines --data ./smoke-linux | grep -q "explainer"
+          ./sakuei new "Linux Smoke" --brief "Beat one. Beat two." --data ./smoke-linux
+          MCP_OUT=$(printf '%s\n%s\n%s\n%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' \
+            '{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"sakuei://mcp-limits"}}' \
+            '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"sakuei_delete_project","arguments":{"project_id":1}}}' \
+            | ./sakuei mcp --deny-tools sakuei_delete_project --budget-cents 25 --data ./smoke-linux)
+          echo "$MCP_OUT" | grep -q '"version":"0.3.1"'
+          echo "$MCP_OUT" | grep -q 'sakuei_install_piper_voice'
+          echo "$MCP_OUT" | grep -q 'project_budget_cents'
+          echo "$MCP_OUT" | grep -q 'deny list'
+          ./sakuei serve --port 7898 --data ./smoke-linux &
+          SRV_PID=$!
+          trap 'kill $SRV_PID 2>/dev/null || true' EXIT
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:7898/api/health > /tmp/health.json; then break; fi
+            sleep 0.5
+          done
+          grep -q '"version":"0.3.1"' /tmp/health.json
+          curl -fsS http://127.0.0.1:7898/api/mcp/limits | grep -q '"project_budget_cents":25'
+          curl -fsS http://127.0.0.1:7898/api/mcp/tools | grep -q 'sakuei_apply_brand_preset'
+          curl -fsS http://127.0.0.1:7898/api/brand-presets | grep -q 'Quantos Charcoal'
+          rm -rf ./smoke-linux
+      - name: Package Linux archive
+        run: |
+          mkdir -p dist-linux
+          cp sakuei README.md LICENSE dist-linux/
+          tar -czf sakuei-linux-x64.tar.gz -C dist-linux .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sakuei-linux
+          path: sakuei-linux-x64.tar.gz
+
   android:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 17
@@ -21,20 +84,44 @@ jobs:
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0"
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "8.9"
-      - run: gradle -p android assembleDebug --no-daemon
-      - run: cp android/app/build/outputs/apk/debug/app-debug.apk sakuei-android.apk
-      - uses: actions/upload-artifact@v4
+      - name: Decode optional release keystore
+        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+      - name: Run unit tests and build debug + release APKs
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: gradle -p android testDebugUnitTest assembleDebug assembleRelease --no-daemon
+      - name: Verify APK manifest & launcher icon with aapt2
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk sakuei-android-debug.apk
+          if [ -f android/app/build/outputs/apk/release/app-release.apk ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk sakuei-android-release.apk
+          else
+            cp android/app/build/outputs/apk/release/app-release-unsigned.apk sakuei-android-release.apk
+          fi
+          "$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging sakuei-android-debug.apk | head -n 10
+          "$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging sakuei-android-debug.apk | grep -q "com.atomic22.sakuei"
+          "$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging sakuei-android-debug.apk | grep -q "versionName='0.3.1'"
+      - uses: actions/upload-artifact@v7
         with:
           name: sakuei-android
-          path: sakuei-android.apk
+          path: |
+            sakuei-android-debug.apk
+            sakuei-android-release.apk
 
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Install Blood
         shell: pwsh
         env:
@@ -77,7 +164,6 @@ jobs:
               exit 0
             }
           }
-          Write-Host "Checking any VS LLVM bin directories..."
           $found = Get-ChildItem -Path "C:\Program Files\Microsoft Visual Studio" -Filter "lld-link.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($found) {
             $dir = $found.DirectoryName
@@ -101,6 +187,66 @@ jobs:
       - name: Build sakuei.exe
         shell: pwsh
         run: blood build --release -o sakuei.exe
+      - name: Smoke test sakuei.exe (CLI, MCP stdio, HTTP server)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $smokeDir = Join-Path $env:RUNNER_TEMP "sakuei-smoke"
+          New-Item -ItemType Directory -Path $smokeDir -Force | Out-Null
+
+          $help = & .\sakuei.exe --help
+          if (-not ($help -match "sakuei mcp")) { throw "Missing mcp usage in --help" }
+
+          $pipes = & .\sakuei.exe pipelines --data $smokeDir
+          if (-not ($pipes -match "explainer")) { throw "Missing explainer pipeline" }
+
+          & .\sakuei.exe new "Windows Smoke" --brief "First beat. Second beat." --data $smokeDir
+          if ($LASTEXITCODE -ne 0) { throw "sakuei new failed with $LASTEXITCODE" }
+
+          $mcpInput = @(
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}',
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}',
+            '{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"sakuei://mcp-limits"}}',
+            '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"sakuei_delete_project","arguments":{"project_id":1}}}'
+          ) -join "`n"
+          $mcpOut = ($mcpInput | & .\sakuei.exe mcp --deny-tools sakuei_delete_project --budget-cents 25 --data $smokeDir) -join "`n"
+          if (-not ($mcpOut -match '"version":"0.3.1"')) { throw "MCP initialize version mismatch: $mcpOut" }
+          if (-not ($mcpOut -match 'sakuei_install_piper_voice')) { throw "MCP tools/list missing expected tool" }
+          if (-not ($mcpOut -match 'project_budget_cents')) { throw "MCP limits resource missing" }
+          if (-not ($mcpOut -match 'deny list')) { throw "MCP deny list did not block sakuei_delete_project" }
+
+          $proc = Start-Process -FilePath ".\sakuei.exe" -ArgumentList @("serve", "--port", "7899", "--data", $smokeDir) -PassThru -NoNewWindow
+          try {
+            $health = $null
+            for ($i = 0; $i -lt 30; $i++) {
+              try {
+                $health = Invoke-RestMethod -Uri "http://127.0.0.1:7899/api/health" -TimeoutSec 2
+                break
+              } catch {
+                Start-Sleep -Milliseconds 500
+              }
+            }
+            if (-not $health -or $health.version -ne "0.3.1") {
+              throw "Windows HTTP health check failed: $($health | ConvertTo-Json -Compress)"
+            }
+            $limits = Invoke-RestMethod -Uri "http://127.0.0.1:7899/api/mcp/limits" -TimeoutSec 5
+            if ($limits.project_budget_cents -ne 25 -or $limits.denied_tools -ne "sakuei_delete_project") {
+              throw "Windows /api/mcp/limits mismatch: $($limits | ConvertTo-Json -Compress)"
+            }
+            $tools = Invoke-RestMethod -Uri "http://127.0.0.1:7899/api/mcp/tools" -TimeoutSec 5
+            if ($tools.tools.Count -ne 24) {
+              throw "Expected 24 MCP tools, got $($tools.tools.Count)"
+            }
+            $presets = Invoke-RestMethod -Uri "http://127.0.0.1:7899/api/brand-presets" -TimeoutSec 5
+            if ($presets.Count -lt 3) {
+              throw "Expected >= 3 seeded brand presets, got $($presets.Count)"
+            }
+            Write-Host "Windows sakuei.exe smoke test PASSED (HTTP + MCP stdio + CLI + SQLite)!"
+          } finally {
+            if ($proc -and -not $proc.HasExited) {
+              Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            }
+          }
       - name: Package
         shell: pwsh
         run: |
@@ -108,7 +254,43 @@ jobs:
           Copy-Item sakuei.exe, windows\launch-sakuei.ps1, README.md, LICENSE dist\
           Copy-Item windows\README.md dist\README.windows.md
           Compress-Archive -Path dist\* -DestinationPath sakuei-windows-x64.zip -Force
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: sakuei-windows
           path: sakuei-windows-x64.zip
+
+  release:
+    needs: [linux, windows, android]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          path: release-artifacts
+          merge-multiple: true
+      - name: Generate checksums and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd release-artifacts
+          sha256sum sakuei-windows-x64.zip sakuei-linux-x64.tar.gz sakuei-android-debug.apk sakuei-android-release.apk > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" \
+              sakuei-windows-x64.zip \
+              sakuei-linux-x64.tar.gz \
+              sakuei-android-debug.apk \
+              sakuei-android-release.apk \
+              SHA256SUMS.txt \
+              --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" \
+              sakuei-windows-x64.zip \
+              sakuei-linux-x64.tar.gz \
+              sakuei-android-debug.apk \
+              sakuei-android-release.apk \
+              SHA256SUMS.txt \
+              --title "Sakuei ${GITHUB_REF_NAME}" \
+              --generate-notes
+          fi

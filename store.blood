@@ -813,24 +813,19 @@ pub fn update_shot_asset(
 pub fn update_shot_voiceover(
     project_id: i64,
     shot_id: i64,
-    voiceover_path: str,
-    voiceover_url: str,
-    voiceover_provider: str,
-    voiceover_voice: str,
-    new_duration_ms: i64,
-    cost_cents: i64,
+    upd: sakuei.model.ShotVoiceoverUpdate,
 ) -> sakuei.model.Shot needs { sql.Db, std.sys.Clock } fails { sakuei.model.SakueiError } {
     let cur = get_shot(project_id, shot_id)?
-    let final_dur = if new_duration_ms >= 500 { new_duration_ms } else { cur.duration_ms }
+    let final_dur = if upd.new_duration_ms >= 500 { upd.new_duration_ms } else { cur.duration_ms }
     let _ = sql.exec(
         "UPDATE shots SET voiceover_path = ?, voiceover_url = ?, voiceover_provider = ?, voiceover_voice = ?, duration_ms = ?, cost_cents = cost_cents + ? WHERE project_id = ? AND id = ?",
         [
-            sql.text(voiceover_path),
-            sql.text(voiceover_url),
-            sql.text(voiceover_provider),
-            sql.text(voiceover_voice),
+            sql.text(upd.voiceover_path),
+            sql.text(upd.voiceover_url),
+            sql.text(upd.voiceover_provider),
+            sql.text(upd.voiceover_voice),
             sql.int(final_dur),
-            sql.int(cost_cents),
+            sql.int(upd.cost_cents),
             sql.int(project_id),
             sql.int(shot_id),
         ],
@@ -1016,45 +1011,38 @@ pub fn add_cost(
 
 pub fn record_render_job(
     project_id: i64,
-    output_path: str,
-    media_url: str,
-    srt_path: str,
-    srt_url: str,
-    status: str,
-    duration_ms: i64,
-    size_bytes: i64,
-    log: str,
+    req: sakuei.model.RecordRenderJobReq,
 ) -> sakuei.model.RenderJob needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock } fails { sakuei.model.SakueiError } {
     let now = now_epoch_s()
     let _ = sql.exec(
         "INSERT INTO render_jobs(project_id, output_path, media_url, srt_path, srt_url, status, duration_ms, size_bytes, log, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
             sql.int(project_id),
-            sql.text(output_path),
-            sql.text(media_url),
-            sql.text(srt_path),
-            sql.text(srt_url),
-            sql.text(status),
-            sql.int(duration_ms),
-            sql.int(size_bytes),
-            sql.text(log),
+            sql.text(req.output_path),
+            sql.text(req.media_url),
+            sql.text(req.srt_path),
+            sql.text(req.srt_url),
+            sql.text(req.status),
+            sql.int(req.duration_ms),
+            sql.int(req.size_bytes),
+            sql.text(req.log),
             sql.int(now),
         ],
     ) catch { _ => fail db_err("record_render_job") }
     let id = sql.sqlite.Sqlite.last_insert_rowid() catch { _ => fail db_err("last_insert_rowid") }
-    let next_status = if status == "completed" { "rendered" } else { "draft" }
+    let next_status = if req.status == "completed" { "rendered" } else { "draft" }
     let _ = sql.exec("UPDATE projects SET status = ?, updated_at = ? WHERE id = ?", [sql.text(next_status), sql.int(now), sql.int(project_id)]) catch { _ => fail db_err("update project status") }
     sakuei.model.RenderJob {
         id: id
         project_id: project_id
-        output_path: output_path.clone()
-        media_url: media_url.clone()
-        srt_path: srt_path.clone()
-        srt_url: srt_url.clone()
-        status: status.clone()
-        duration_ms: duration_ms
-        size_bytes: size_bytes
-        log: log.clone()
+        output_path: req.output_path.clone()
+        media_url: req.media_url.clone()
+        srt_path: req.srt_path.clone()
+        srt_url: req.srt_url.clone()
+        status: req.status.clone()
+        duration_ms: req.duration_ms
+        size_bytes: req.size_bytes
+        log: req.log.clone()
         created_at: now
     }
 }

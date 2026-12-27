@@ -165,7 +165,7 @@ sakuei demo [--data ./sakuei-data]
 
 - **Windows:** See [`windows/README.md`](windows/README.md) (`build-windows.ps1`, `launch-sakuei.ps1`)
 - **Android:** See [`android/README.md`](android/README.md) (PWA + Kotlin WebView companion with Quantos launcher icon)
-- **GitHub Actions CI:** [`.github/workflows/release.yml`](.github/workflows/release.yml) builds and uploads `sakuei-windows` (`sakuei-windows-x64.zip`) and `sakuei-android` (`sakuei-android.apk`) on every push to `main` and `v*` tag.
+- **GitHub Actions CI & Releases:** [`.github/workflows/release.yml`](.github/workflows/release.yml) builds, smoke-tests, and uploads `sakuei-linux`, `sakuei-windows`, and `sakuei-android` (unit tests + debug & release APKs) on every push to `main`, and publishes a GitHub Release with `SHA256SUMS.txt` on every `v*` tag.
 
 ## License
 

@@ -232,12 +232,14 @@ test "SQLite store manages project lifecycle, Brand Kit, MCP policy, gates, voic
         let voiced = sakuei.store.update_shot_voiceover(
             bundle.project.id,
             s2,
-            "/mem/vo.wav",
-            "/media/projects/1/audio/vo.wav",
-            "espeak-ng",
-            "en-us",
-            4100,
-            0,
+            sakuei.model.ShotVoiceoverUpdate {
+                voiceover_path: "/mem/vo.wav"
+                voiceover_url: "/media/projects/1/audio/vo.wav"
+                voiceover_provider: "espeak-ng"
+                voiceover_voice: "en-us"
+                new_duration_ms: 4100
+                cost_cents: 0
+            },
         )?
         assert voiced.voiceover_provider == "espeak-ng"
         assert voiced.duration_ms == 4100

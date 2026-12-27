@@ -463,7 +463,7 @@ priv fn dispatch_tool(
         return std.json.encode(sakuei.model.HealthResp {
             ok: true
             app: "Sakuei Studio"
-            version: "0.3.0"
+            version: "0.3.1"
             ffmpeg_available: ff_ok
             ffmpeg_version: move ff_ver
             espeak_available: espeak_ok
@@ -589,12 +589,14 @@ priv fn dispatch_tool(
                 let _ = sakuei.store.update_shot_voiceover(
                     pid,
                     sh.id,
-                    vo.voiceover_path,
-                    vo.voiceover_url,
-                    vo.provider_used,
-                    vo.voice_used,
-                    vo.duration_ms,
-                    vo.cost_cents,
+                    sakuei.model.ShotVoiceoverUpdate {
+                        voiceover_path: vo.voiceover_path
+                        voiceover_url: vo.voiceover_url
+                        voiceover_provider: vo.provider_used.clone()
+                        voiceover_voice: vo.voice_used
+                        new_duration_ms: vo.duration_ms
+                        cost_cents: vo.cost_cents
+                    },
                 )?
                 match (try sakuei.store.add_cost(pid, vo.provider_used, "mcp_tts", "1 voiceover", vo.cost_cents, vo.detail)) {
                     .Ok(_) => ()
@@ -715,7 +717,18 @@ priv fn dispatch_tool(
             let shot = sakuei.store.get_shot(pid, sid)?
             let vo = sakuei.tts.VoiceProvider.synthesize_shot_voiceover(pid, shot, data_dir, prov, voice)?
             let dur: i64 = if fit { vo.duration_ms } else { 0 }
-            let updated = sakuei.store.update_shot_voiceover(pid, sid, vo.voiceover_path, vo.voiceover_url, vo.provider_used, vo.voice_used, dur, vo.cost_cents)?
+            let updated = sakuei.store.update_shot_voiceover(
+                pid,
+                sid,
+                sakuei.model.ShotVoiceoverUpdate {
+                    voiceover_path: vo.voiceover_path
+                    voiceover_url: vo.voiceover_url
+                    voiceover_provider: vo.provider_used.clone()
+                    voiceover_voice: vo.voice_used
+                    new_duration_ms: dur
+                    cost_cents: vo.cost_cents
+                },
+            )?
             match (try sakuei.store.add_cost(pid, vo.provider_used, "mcp_tts", "1 voiceover", vo.cost_cents, vo.detail)) {
                 .Ok(_) => ()
                 .Err(_) => ()
@@ -727,7 +740,18 @@ priv fn dispatch_tool(
             require_budget(limits, pid)?
             let vo = sakuei.tts.VoiceProvider.synthesize_shot_voiceover(pid, sh, data_dir, prov, voice)?
             let dur: i64 = if fit { vo.duration_ms } else { 0 }
-            let _ = sakuei.store.update_shot_voiceover(pid, sh.id, vo.voiceover_path, vo.voiceover_url, vo.provider_used, vo.voice_used, dur, vo.cost_cents)?
+            let _ = sakuei.store.update_shot_voiceover(
+                pid,
+                sh.id,
+                sakuei.model.ShotVoiceoverUpdate {
+                    voiceover_path: vo.voiceover_path
+                    voiceover_url: vo.voiceover_url
+                    voiceover_provider: vo.provider_used.clone()
+                    voiceover_voice: vo.voice_used
+                    new_duration_ms: dur
+                    cost_cents: vo.cost_cents
+                },
+            )?
             match (try sakuei.store.add_cost(pid, vo.provider_used, "mcp_tts", "1 voiceover", vo.cost_cents, vo.detail)) {
                 .Ok(_) => ()
                 .Err(_) => ()
@@ -777,7 +801,19 @@ priv fn dispatch_tool(
             }
         }
         let out = sakuei.renderer.render_project(bundle.project, bundle.brand_kit, bundle.shots, data_dir, burn)?
-        let job = sakuei.store.record_render_job(pid, out.output_path, out.media_url, out.srt_path, out.srt_url, "completed", out.duration_ms, out.size_bytes, out.log)?
+        let job = sakuei.store.record_render_job(
+            pid,
+            sakuei.model.RecordRenderJobReq {
+                output_path: out.output_path
+                media_url: out.media_url
+                srt_path: out.srt_path
+                srt_url: out.srt_url
+                status: "completed"
+                duration_ms: out.duration_ms
+                size_bytes: out.size_bytes
+                log: out.log
+            },
+        )?
         return std.json.encode(job)
     }
 
@@ -846,7 +882,7 @@ priv fn read_resource(
         return std.json.encode(sakuei.model.HealthResp {
             ok: true
             app: "Sakuei Studio"
-            version: "0.3.0"
+            version: "0.3.1"
             ffmpeg_available: ff_ok
             ffmpeg_version: move ff_ver
             espeak_available: espeak_ok
@@ -907,7 +943,7 @@ pub fn handle_jsonrpc_message(
     }
 
     if method == "initialize" {
-        let init_res = "{\"protocolVersion\":\"${PROTOCOL_VERSION}\",\"capabilities\":{\"tools\":{\"listChanged\":false},\"resources\":{\"subscribe\":false,\"listChanged\":false},\"prompts\":{\"listChanged\":false}},\"serverInfo\":{\"name\":\"sakuei\",\"version\":\"0.3.0\"}}"
+        let init_res = "{\"protocolVersion\":\"${PROTOCOL_VERSION}\",\"capabilities\":{\"tools\":{\"listChanged\":false},\"resources\":{\"subscribe\":false,\"listChanged\":false},\"prompts\":{\"listChanged\":false}},\"serverInfo\":{\"name\":\"sakuei\",\"version\":\"0.3.1\"}}"
         return .Some(ok_envelope(id_raw, init_res))
     }
 

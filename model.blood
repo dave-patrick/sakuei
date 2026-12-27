@@ -445,6 +445,28 @@ pub struct UpdateShotReq {
     pub lower_third_subtitle: str = ""
 }
 
+@derive(Eq)
+pub struct ShotVoiceoverUpdate {
+    pub voiceover_path: str
+    pub voiceover_url: str
+    pub voiceover_provider: str
+    pub voiceover_voice: str
+    pub new_duration_ms: i64
+    pub cost_cents: i64
+}
+
+@derive(Eq)
+pub struct RecordRenderJobReq {
+    pub output_path: str
+    pub media_url: str
+    pub srt_path: str
+    pub srt_url: str
+    pub status: str
+    pub duration_ms: i64
+    pub size_bytes: i64
+    pub log: str
+}
+
 @derive(std.Json, Eq)
 pub struct ScriptSceneSpec {
     pub title: str

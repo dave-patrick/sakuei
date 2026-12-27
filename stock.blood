@@ -87,13 +87,17 @@ pub fn infer_extension(url: str, media_kind: str) -> str {
     }
 }
 
+priv struct CurlJqQuery {
+    url: str
+    auth_header: str
+    jq_filter: str
+    provider_label: str
+}
+
 priv fn run_curl_jq_items(
-    url: str,
-    auth_header: str,
-    jq_filter: str,
-    provider_label: str,
+    q: CurlJqQuery,
 ) -> Vec<sakuei.model.StockItem> needs { std.sys.Process } fails { sakuei.model.SakueiError } {
-    let script = if auth_header.is_empty() {
+    let script = if q.auth_header.is_empty() {
         "curl -fsSL --max-time 15 -A 'SakueiStudio/0.2 (https://github.com/dave-patrick/sakuei)' \"$1\" | jq -c \"$2\""
     } else {
         "curl -fsSL --max-time 15 -A 'SakueiStudio/0.2 (https://github.com/dave-patrick/sakuei)' -H \"$3\" \"$1\" | jq -c \"$2\""
@@ -102,28 +106,28 @@ priv fn run_curl_jq_items(
     std.sys.arg(mut cmd, "-c")
     std.sys.arg(mut cmd, script)
     std.sys.arg(mut cmd, "_")
-    std.sys.arg(mut cmd, url.clone())
-    std.sys.arg(mut cmd, jq_filter.clone())
-    if !auth_header.is_empty() {
-        std.sys.arg(mut cmd, auth_header.clone())
+    std.sys.arg(mut cmd, q.url)
+    std.sys.arg(mut cmd, q.jq_filter)
+    if !q.auth_header.is_empty() {
+        std.sys.arg(mut cmd, q.auth_header)
     }
 
     let res = std.sys.Process.run_status(cmd) catch {
-        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to query $provider_label stock API" }
+        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to query ${q.provider_label} stock API" }
     }
     let ok = match res.status {
         .Code { code } => code == 0u8
         _ => false
     }
     if !ok {
-        fail sakuei.model.SakueiError.ProviderFailed { message: "$provider_label search failed: ${res.stderr}" }
+        fail sakuei.model.SakueiError.ProviderFailed { message: "${q.provider_label} search failed: ${res.stderr}" }
     }
     let json_text = res.stdout.trim()
     if json_text.is_empty() {
         return []
     }
     std.json.decode<Vec<sakuei.model.StockItem>>(json_text) catch {
-        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Could not parse $provider_label search results" }
+        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Could not parse ${q.provider_label} search results" }
     }
 }
 
@@ -140,7 +144,7 @@ priv fn search_nasa(query: str, limit: i64) -> Vec<sakuei.model.StockItem> needs
         attribution: ((.data[0].center // "NASA") + " / NASA Image Library"),
         license: "Public Domain (NASA)"
     }]"##
-    run_curl_jq_items(url, "", jq, "NASA")?
+    run_curl_jq_items(CurlJqQuery { url: url, auth_header: "", jq_filter: jq, provider_label: "NASA" })?
 }
 
 priv fn search_wikimedia(query: str, limit: i64) -> Vec<sakuei.model.StockItem> needs { std.sys.Process } fails { sakuei.model.SakueiError } {
@@ -156,7 +160,7 @@ priv fn search_wikimedia(query: str, limit: i64) -> Vec<sakuei.model.StockItem> 
         attribution: ((.imageinfo[0].extmetadata.Artist.value // "Wikimedia Commons") | gsub("<[^>]*>"; "") | .[0:80]),
         license: (.imageinfo[0].extmetadata.LicenseShortName.value // "Wikimedia Commons")
     }]"##
-    run_curl_jq_items(url, "", jq, "Wikimedia Commons")?
+    run_curl_jq_items(CurlJqQuery { url: url, auth_header: "", jq_filter: jq, provider_label: "Wikimedia Commons" })?
 }
 
 priv fn search_pexels(
@@ -178,7 +182,7 @@ priv fn search_pexels(
             attribution: ("Photo/Video by " + (.user.name // "Pexels")),
             license: "Pexels License"
         } | select(.download_url != "")]"##
-        return run_curl_jq_items(url, "Authorization: $api_key", jq, "Pexels Video")?
+        return run_curl_jq_items(CurlJqQuery { url: url, auth_header: "Authorization: $api_key", jq_filter: jq, provider_label: "Pexels Video" })?
     }
     let url = "https://api.pexels.com/v1/search?query=${encoded}&per_page=${limit}"
     let jq = r##"[.photos[]? | {
@@ -191,7 +195,7 @@ priv fn search_pexels(
         attribution: ("Photo by " + (.photographer // "Pexels")),
         license: "Pexels License"
     } | select(.download_url != "")]"##
-    run_curl_jq_items(url, "Authorization: $api_key", jq, "Pexels")?
+    run_curl_jq_items(CurlJqQuery { url: url, auth_header: "Authorization: $api_key", jq_filter: jq, provider_label: "Pexels" })?
 }
 
 pub layer StockProvider.Live: StockProvider needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
@@ -288,7 +292,7 @@ pub layer StockProvider.Live: StockProvider needs { std.sys.Env, std.sys.Fs, std
         std.sys.arg(mut cmd, "-A")
         std.sys.arg(mut cmd, "SakueiStudio/0.2 (https://github.com/dave-patrick/sakuei)")
         std.sys.arg(mut cmd, "-o")
-        std.sys.arg(mut cmd, out_path.clone())
+        std.sys.arg(mut cmd, out_path)
         std.sys.arg(mut cmd, dl_url)
 
         let res = std.sys.Process.run_status(cmd) catch {

@@ -1,6 +1,6 @@
 namespace sakuei.ui
 
-/// Complete self-contained Quantos-styled Sakuei Studio web/desktop/Android-PWA interface (v0.3.0).
+/// Complete self-contained Quantos-styled Sakuei Studio web/desktop/Android-PWA interface (v0.3.1).
 pub const STUDIO_HTML: str = r####"<!doctype html>
 <html lang="en" data-theme="dark">
 <head>
@@ -1424,7 +1424,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
       <span id="sbResolution">1280×720 @ 30fps</span>
       <span id="sbDuration">0.0s</span>
       <span id="sbCost">$0.00</span>
-      <span>Sakuei v0.3.0 · Atomic 22</span>
+      <span>Sakuei v0.3.1 · Atomic 22</span>
     </div>
   </footer>
 

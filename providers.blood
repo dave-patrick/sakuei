@@ -70,7 +70,7 @@ priv fn render_procedural_png(
     std.sys.arg(mut cmd, "1")
     std.sys.arg(mut cmd, "-vf")
     std.sys.arg(mut cmd, vf)
-    std.sys.arg(mut cmd, out_path.clone())
+    std.sys.arg(mut cmd, out_path)
 
     let out = std.sys.Process.run_status(cmd) catch {
         _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to run ffmpeg for local procedural frame" }
@@ -133,7 +133,7 @@ priv fn call_openai_image(
     std.sys.arg(mut cmd, "-d")
     std.sys.arg(mut cmd, payload)
     std.sys.arg(mut cmd, "-o")
-    std.sys.arg(mut cmd, json_out.clone())
+    std.sys.arg(mut cmd, json_out)
 
     let res = std.sys.Process.run_status(cmd) catch {
         _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to invoke curl for OpenAI adapter" }
@@ -150,8 +150,8 @@ priv fn call_openai_image(
     std.sys.arg(mut decode_cmd, "-c")
     std.sys.arg(mut decode_cmd, "jq -r '.data[0].b64_json // empty' \"$1\" | base64 -d > \"$2\"")
     std.sys.arg(mut decode_cmd, "_")
-    std.sys.arg(mut decode_cmd, json_out.clone())
-    std.sys.arg(mut decode_cmd, out_path.clone())
+    std.sys.arg(mut decode_cmd, json_out)
+    std.sys.arg(mut decode_cmd, out_path)
     let dec = std.sys.Process.run_status(decode_cmd) catch {
         _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to decode OpenAI image response" }
     }
@@ -190,7 +190,7 @@ priv fn call_gemini_image(
     std.sys.arg(mut cmd, "-d")
     std.sys.arg(mut cmd, payload)
     std.sys.arg(mut cmd, "-o")
-    std.sys.arg(mut cmd, json_out.clone())
+    std.sys.arg(mut cmd, json_out)
 
     let res = std.sys.Process.run_status(cmd) catch {
         _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to invoke curl for Gemini adapter" }
@@ -207,8 +207,8 @@ priv fn call_gemini_image(
     std.sys.arg(mut decode_cmd, "-c")
     std.sys.arg(mut decode_cmd, "jq -r '.predictions[0].bytesBase64Encoded // empty' \"$1\" | base64 -d > \"$2\"")
     std.sys.arg(mut decode_cmd, "_")
-    std.sys.arg(mut decode_cmd, json_out.clone())
-    std.sys.arg(mut decode_cmd, out_path.clone())
+    std.sys.arg(mut decode_cmd, json_out)
+    std.sys.arg(mut decode_cmd, out_path)
     let dec = std.sys.Process.run_status(decode_cmd) catch {
         _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to decode Gemini Imagen response" }
     }

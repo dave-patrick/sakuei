@@ -29,9 +29,27 @@ Features:
 - Native file chooser (`WebChromeClient.onShowFileChooser`) for uploading logos, wordmarks, screenshots, `.ttf`/`.otf` brand fonts, and voiceover audio directly from Android storage
 - Hardware back-button history navigation
 
-## Building the APK
+## Building & Testing the APK
 
 ```bash
-cd android && gradle assembleDebug   # needs JDK 17+ and Android SDK 34 (set sdk.dir in local.properties)
+cd android
+gradle testDebugUnitTest assembleDebug assembleRelease
 ```
-CI builds it on every push (`.github/workflows/release.yml`, artifact `sakuei-android`).
+
+Requires JDK 17+ and Android SDK 34 (set `sdk.dir` in `local.properties` or `ANDROID_HOME`).
+
+### Signed Release Builds
+
+Provide a keystore via environment variables (locally or as GitHub Actions Secrets) to produce a signed `app-release.apk` instead of `app-release-unsigned.apk`:
+
+```bash
+keytool -genkeypair -v -keystore sakuei-release.jks -alias sakuei -keyalg RSA -keysize 2048 -validity 10000
+
+export ANDROID_KEYSTORE_PATH="$PWD/sakuei-release.jks"
+export ANDROID_KEYSTORE_PASSWORD="your-store-password"
+export ANDROID_KEY_ALIAS="sakuei"
+export ANDROID_KEY_PASSWORD="your-key-password"
+gradle -p android assembleRelease
+```
+
+In GitHub Actions (`.github/workflows/release.yml`), set secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` to automatically sign release APKs published to GitHub Releases on `v*` tags.

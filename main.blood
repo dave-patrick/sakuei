@@ -298,7 +298,18 @@ priv fn cmd_script(args: Vec<str>, data_dir: str) -> u8 needs { std.sys.Host } {
                             return 1u8
                         }
                     }
-                    let _ = sakuei.store.update_shot_voiceover(id, sh.id, vo.voiceover_path, vo.voiceover_url, vo.provider_used, vo.voice_used, vo.duration_ms, vo.cost_cents) catch {
+                    let _ = sakuei.store.update_shot_voiceover(
+                        id,
+                        sh.id,
+                        sakuei.model.ShotVoiceoverUpdate {
+                            voiceover_path: vo.voiceover_path
+                            voiceover_url: vo.voiceover_url
+                            voiceover_provider: vo.provider_used
+                            voiceover_voice: vo.voice_used
+                            new_duration_ms: vo.duration_ms
+                            cost_cents: vo.cost_cents
+                        },
+                    ) catch {
                         e => {
                             std.sys.Stdio.eprintln("db error: ${sakuei.model.describe_error(e)}")
                             return 1u8
@@ -509,12 +520,14 @@ priv fn cmd_voice(args: Vec<str>, data_dir: str) -> u8 needs { std.sys.Host } {
                 let _ = sakuei.store.update_shot_voiceover(
                     id,
                     sh.id,
-                    vo.voiceover_path,
-                    vo.voiceover_url,
-                    vo.provider_used,
-                    vo.voice_used,
-                    vo.duration_ms,
-                    vo.cost_cents,
+                    sakuei.model.ShotVoiceoverUpdate {
+                        voiceover_path: vo.voiceover_path.clone()
+                        voiceover_url: vo.voiceover_url
+                        voiceover_provider: vo.provider_used.clone()
+                        voiceover_voice: vo.voice_used
+                        new_duration_ms: vo.duration_ms
+                        cost_cents: vo.cost_cents
+                    },
                 ) catch {
                     e => {
                         std.sys.Stdio.eprintln("db error: ${sakuei.model.describe_error(e)}")
@@ -583,14 +596,16 @@ priv fn cmd_render(args: Vec<str>, data_dir: str) -> u8 needs { std.sys.Fs, std.
             }
             let job = sakuei.store.record_render_job(
                 id,
-                outcome.output_path,
-                outcome.media_url,
-                outcome.srt_path,
-                outcome.srt_url,
-                "completed",
-                outcome.duration_ms,
-                outcome.size_bytes,
-                outcome.log,
+                sakuei.model.RecordRenderJobReq {
+                    output_path: outcome.output_path
+                    media_url: outcome.media_url
+                    srt_path: outcome.srt_path
+                    srt_url: outcome.srt_url
+                    status: "completed"
+                    duration_ms: outcome.duration_ms
+                    size_bytes: outcome.size_bytes
+                    log: outcome.log
+                },
             ) catch {
                 e => {
                     std.sys.Stdio.eprintln("db record error: ${sakuei.model.describe_error(e)}")
@@ -746,7 +761,18 @@ priv fn cmd_demo(data_dir: str) -> u8 needs { std.sys.Host } {
             if piper_ready || sakuei.tts.detect_espeak() {
                 for sh in shots {
                     if (try sakuei.tts.VoiceProvider.synthesize_shot_voiceover(pid, sh, data_dir, tts_prov, tts_voice)) is .Ok(vo) {
-                        match (try sakuei.store.update_shot_voiceover(pid, sh.id, vo.voiceover_path, vo.voiceover_url, vo.provider_used, vo.voice_used, vo.duration_ms, vo.cost_cents)) {
+                        match (try sakuei.store.update_shot_voiceover(
+                            pid,
+                            sh.id,
+                            sakuei.model.ShotVoiceoverUpdate {
+                                voiceover_path: vo.voiceover_path
+                                voiceover_url: vo.voiceover_url
+                                voiceover_provider: vo.provider_used
+                                voiceover_voice: vo.voice_used
+                                new_duration_ms: vo.duration_ms
+                                cost_cents: vo.cost_cents
+                            },
+                        )) {
                             .Ok(_) => { vo_count += 1 }
                             .Err(_) => ()
                         }
@@ -776,14 +802,16 @@ priv fn cmd_demo(data_dir: str) -> u8 needs { std.sys.Host } {
             }
             let job = sakuei.store.record_render_job(
                 pid,
-                outcome.output_path,
-                outcome.media_url,
-                outcome.srt_path,
-                outcome.srt_url,
-                "completed",
-                outcome.duration_ms,
-                outcome.size_bytes,
-                outcome.log,
+                sakuei.model.RecordRenderJobReq {
+                    output_path: outcome.output_path
+                    media_url: outcome.media_url
+                    srt_path: outcome.srt_path
+                    srt_url: outcome.srt_url
+                    status: "completed"
+                    duration_ms: outcome.duration_ms
+                    size_bytes: outcome.size_bytes
+                    log: outcome.log
+                },
             ) catch {
                 e => {
                     std.sys.Stdio.eprintln("record render error: ${sakuei.model.describe_error(e)}")

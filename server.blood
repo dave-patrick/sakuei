@@ -185,7 +185,7 @@ priv fn handle_health(data_dir: str) -> http.Response needs {
     http.Response.json(200u16, sakuei.model.HealthResp {
         ok: true
         app: "Sakuei Studio"
-        version: "0.3.0"
+        version: "0.3.1"
         ffmpeg_available: ff_ok
         ffmpeg_version: move ff_ver
         espeak_available: espeak_ok
@@ -299,12 +299,14 @@ priv fn handle_apply_script(
             let _ = sakuei.store.update_shot_voiceover(
                 id,
                 sh.id,
-                vo.voiceover_path,
-                vo.voiceover_url,
-                vo.provider_used,
-                vo.voice_used,
-                vo.duration_ms,
-                vo.cost_cents,
+                sakuei.model.ShotVoiceoverUpdate {
+                    voiceover_path: vo.voiceover_path
+                    voiceover_url: vo.voiceover_url
+                    voiceover_provider: vo.provider_used.clone()
+                    voiceover_voice: vo.voice_used
+                    new_duration_ms: vo.duration_ms
+                    cost_cents: vo.cost_cents
+                },
             ) catch { e => return err_response(e) }
             match (try sakuei.store.add_cost(id, vo.provider_used, "script_tts", "1 voiceover", vo.cost_cents, vo.detail)) {
                 .Ok(_) => ()
@@ -401,12 +403,14 @@ priv fn handle_generate_tts(
     let updated = sakuei.store.update_shot_voiceover(
         id,
         shot_id,
-        outcome.voiceover_path,
-        outcome.voiceover_url,
-        outcome.provider_used,
-        outcome.voice_used,
-        fit_dur,
-        outcome.cost_cents,
+        sakuei.model.ShotVoiceoverUpdate {
+            voiceover_path: outcome.voiceover_path
+            voiceover_url: outcome.voiceover_url
+            voiceover_provider: outcome.provider_used.clone()
+            voiceover_voice: outcome.voice_used
+            new_duration_ms: fit_dur
+            cost_cents: outcome.cost_cents
+        },
     ) catch { e => return err_response(e) }
 
     match (try sakuei.store.add_cost(
@@ -543,14 +547,16 @@ priv fn handle_render_project(
 
     let job = sakuei.store.record_render_job(
         id,
-        outcome.output_path,
-        outcome.media_url,
-        outcome.srt_path,
-        outcome.srt_url,
-        "completed",
-        outcome.duration_ms,
-        outcome.size_bytes,
-        outcome.log,
+        sakuei.model.RecordRenderJobReq {
+            output_path: outcome.output_path
+            media_url: outcome.media_url
+            srt_path: outcome.srt_path
+            srt_url: outcome.srt_url
+            status: "completed"
+            duration_ms: outcome.duration_ms
+            size_bytes: outcome.size_bytes
+            log: outcome.log
+        },
     ) catch { e => return err_response(e) }
 
     http.Response.json(200u16, job)

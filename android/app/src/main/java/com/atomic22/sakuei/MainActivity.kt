@@ -108,7 +108,7 @@ class MainActivity : AppCompatActivity() {
                 mediaPlaybackRequiresUserGesture = false
                 allowFileAccess = true
                 cacheMode = WebSettings.LOAD_DEFAULT
-                userAgentString = "$userAgentString SakueiAndroid/0.2.0"
+                userAgentString = "$userAgentString SakueiAndroid/0.3.1"
             }
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(
@@ -183,7 +183,7 @@ class MainActivity : AppCompatActivity() {
             .setMessage("Enter your desktop or Tailscale Sakuei URL (run: sakuei serve --host 0.0.0.0 --port 7842)")
             .setView(input)
             .setPositiveButton("Connect") { _, _ ->
-                val url = input.text.toString().trim().ifEmpty { DEFAULT_SERVER_URL }
+                val url = normalizeServerUrl(input.text.toString())
                 prefs().edit().putString("server_url", url).apply()
                 webView.loadUrl(url)
             }
@@ -194,5 +194,15 @@ class MainActivity : AppCompatActivity() {
     companion object {
         // Default points to Android Emulator host loopback; tap "CHANGE SERVER" for LAN/Tailscale IP.
         const val DEFAULT_SERVER_URL = "http://10.0.2.2:7842"
+
+        internal fun normalizeServerUrl(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return DEFAULT_SERVER_URL
+            return if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+                trimmed
+            } else {
+                "http://$trimmed"
+            }
+        }
     }
 }
