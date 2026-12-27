@@ -209,30 +209,256 @@ pub fn format_seconds(ms: i64) -> str {
     "$secs.${pad3(rem)}"
 }
 
+/// Maps an aspect-ratio preset identifier to (width, height) dimensions.
+pub fn aspect_preset_dims(preset: str) -> (i64, i64) {
+    let p = preset.trim()
+    if p == "9:16" || p == "portrait" || p == "shorts" || p == "reels" {
+        (720, 1280)
+    } else if p == "9:16-hd" {
+        (1080, 1920)
+    } else if p == "1:1" || p == "square" {
+        (1080, 1080)
+    } else if p == "1:1-sm" {
+        (720, 720)
+    } else if p == "16:9-hd" || p == "1080p" {
+        (1920, 1080)
+    } else {
+        (1280, 720)
+    }
+}
+
+/// Computes safe-area (margin_x, top_margin, bottom_margin) adapted to landscape, square, or portrait aspect ratios.
+pub fn safe_margins(width: i64, height: i64) -> (i64, i64, i64) {
+    if height > width {
+        // 9:16 Shorts / Reels safe zone (avoids top chrome and bottom interaction bar)
+        (28, 96, (height * 18) / 100)
+    } else if width == height {
+        // 1:1 Square safe zone
+        (28, 34, (height * 9) / 100)
+    } else {
+        // 16:9 Broadcast landscape safe zone
+        (24, 24, 42)
+    }
+}
+
+/// Formats milliseconds as ASS timestamp H:MM:SS.cc (centiseconds).
+pub fn format_ass_time(ms: i64) -> str {
+    let clamped = if ms < 0 { 0 } else { ms }
+    let hrs = clamped / 3_600_000
+    let rem1 = clamped % 3_600_000
+    let mins = rem1 / 60_000
+    let rem2 = rem1 % 60_000
+    let secs = rem2 / 1000
+    let cs = (rem2 % 1000) / 10
+    "${hrs}:${pad2(mins)}:${pad2(secs)}.${pad2(cs)}"
+}
+
+/// Converts a hex color (#RRGGBB) to ASS BGR hex format (&H00BBGGRR).
+pub fn hex_to_ass_color(raw: str, fallback_rrggbb: str) -> str {
+    let clean = sanitize_hex_color(raw, "0x${fallback_rrggbb}")
+    let bs = std.bytes.of_str(clean)
+    if bs.len() != 8u64 {
+        return "&H00FFB678"
+    }
+    let out: Vec<u8> = [38u8, 72u8, 48u8, 48u8] // "&H00"
+    // clean is "0xRRGGBB" -> BB (6,7), GG (4,5), RR (2,3)
+    out.push(bs[6u64])
+    out.push(bs[7u64])
+    out.push(bs[4u64])
+    out.push(bs[5u64])
+    out.push(bs[2u64])
+    out.push(bs[3u64])
+    match (try std.text.from_utf8_slice(out.view_of())) {
+        .Ok(s) => move s
+        .Err(_) => "&H00FFB678"
+    }
+}
+
+priv fn escape_ass_text(raw: str) -> str {
+    let out: Vec<u8> = []
+    for b in std.bytes.of_str(raw.trim()) {
+        if b == 10u8 || b == 13u8 {
+            out.push(32u8)
+        } else if b == 92u8 || b == 123u8 || b == 125u8 {
+            out.push(32u8)
+        } else {
+            out.push(b)
+        }
+    }
+    match (try std.text.from_utf8_slice(out.view_of())) {
+        .Ok(s) => move s
+        .Err(_) => ""
+    }
+}
+
+priv fn build_karaoke_text(caption: str, duration_ms: i64) -> str {
+    let clean = escape_ass_text(caption)
+    if clean.is_empty() {
+        return ""
+    }
+    let words: Vec<str> = []
+    for w in clean.split(" ") {
+        let tw = w.trim()
+        if !tw.is_empty() {
+            words.push(tw.clone())
+        }
+    }
+    if words.is_empty() {
+        return ""
+    }
+    let total_cs = if duration_ms > 300 { (duration_ms - 200) / 10 } else { 20 }
+    let count = words.len().to_i64()
+    let per_cs = if count > 0 { total_cs / count } else { total_cs }
+    let safe_cs = if per_cs < 8 { 8 } else { per_cs }
+    let out = ""
+    let idx: u64 = 0u64
+    for w in words {
+        if idx > 0u64 {
+            out.push(" ")
+        }
+        out.push("{\\kf${safe_cs}}${w}")
+        idx += 1u64
+    }
+    move out
+}
+
+priv fn ass_font_family(brand: sakuei.model.BrandKit) -> str {
+    let n = brand.font_name.trim()
+    if n.is_empty() || n == "System Sans Bold" || n.starts_with("DejaVu Sans") {
+        "DejaVu Sans"
+    } else if n.starts_with("Liberation Sans") {
+        "Liberation Sans"
+    } else if n.starts_with("Segoe UI") {
+        "Segoe UI"
+    } else {
+        n.clone()
+    }
+}
+
+/// Generates a Brand-Kit-styled ASS v4+ subtitle script with word-by-word accent highlight (`\kf`)
+/// and aspect-aware safe margins, synchronized to xfade transition overlaps.
+pub fn build_ass_subtitles(
+    shots: Vec<sakuei.model.Shot>,
+    brand: sakuei.model.BrandKit,
+    width: i64,
+    height: i64,
+    overlap_ms: i64,
+) -> str {
+    let (mx, _, mb) = safe_margins(width, height)
+    let font_family = ass_font_family(brand)
+    let font_size: i64 = if height > width {
+        if width >= 1000 { 46 } else { 32 }
+    } else if height >= 1000 {
+        44
+    } else {
+        28
+    }
+    let accent_ass = hex_to_ass_color(brand.primary_color, "78b6ff")
+    let text_ass = hex_to_ass_color(brand.text_color, "edf2fa")
+    let side_margin = mx + 24
+
+    let out = "[Script Info]\nScriptType: v4.00+\nPlayResX: ${width}\nPlayResY: ${height}\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n"
+    out.push("[V4+ Styles]\n")
+    out.push("Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n")
+    out.push("Style: SakueiBrand,${font_family},${font_size},${accent_ass},${text_ass},&H70181A1D,&H90181A1D,-1,0,0,0,100,100,0,0,3,8,0,2,${side_margin},${side_margin},${mb},1\n\n")
+    out.push("[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
+
+    let cursor_ms: i64 = 0
+    let prev_dur: i64 = 0
+    let idx: u64 = 0u64
+    for sh in shots {
+        let dur = if sh.duration_ms >= 500 { sh.duration_ms } else { 3000 }
+        let ov = if idx > 0u64 { transition_overlap_ms(prev_dur, dur, sh.transition, overlap_ms) } else { 0 }
+        let start_ms = if cursor_ms >= ov { cursor_ms - ov } else { 0 }
+        let end_ms = start_ms + dur
+        let cap = if sh.caption_text.trim().is_empty() { sh.narration.trim() } else { sh.caption_text.trim() }
+        if !cap.is_empty() {
+            let k_text = build_karaoke_text(cap, dur)
+            if !k_text.is_empty() {
+                out.push("Dialogue: 0,${format_ass_time(start_ms)},${format_ass_time(end_ms)},SakueiBrand,,0,0,0,,${k_text}\n")
+            }
+        }
+        cursor_ms = end_ms
+        prev_dur = dur
+        idx += 1u64
+    }
+    move out
+}
+
+priv fn escape_ffmpeg_filter_path(path: str) -> str {
+    let out: Vec<u8> = []
+    for b in std.bytes.of_str(path) {
+        if b == 92u8 {
+            out.push(47u8) // normalize Windows backslash to forward slash for libass
+        } else if b == 58u8 || b == 39u8 {
+            out.push(92u8)
+            out.push(b)
+        } else {
+            out.push(b)
+        }
+    }
+    match (try std.text.from_utf8_slice(out.view_of())) {
+        .Ok(s) => move s
+        .Err(_) => path.clone()
+    }
+}
+
+/// Reads the live render progress JSON for a project (returns idle state when no render has run yet).
+pub fn read_render_progress(project_id: i64, data_dir: str) -> sakuei.model.RenderProgress needs { std.sys.Fs } {
+    let p_path = std.path.join(std.path.join(std.path.join(std.path.join(data_dir, "projects"), "${project_id}"), "renders"), "progress.json")
+    let raw_opt: Option<str> = try std.sys.Fs.read_text(p_path)
+    match raw_opt {
+        .Some(raw) => match (try std.json.decode<sakuei.model.RenderProgress>(raw)) {
+            .Ok(prog) => move prog
+            .Err(_) => sakuei.model.RenderProgress { project_id: project_id, stage: "idle", percent: 0, current_shot: 0, total_shots: 0, message: "", updated_at: 0 }
+        }
+        .None => sakuei.model.RenderProgress { project_id: project_id, stage: "idle", percent: 0, current_shot: 0, total_shots: 0, message: "", updated_at: 0 }
+    }
+}
+
+priv fn write_render_progress(data_dir: str, progress: sakuei.model.RenderProgress) needs { std.sys.Fs } {
+    let p_path = std.path.join(std.path.join(std.path.join(std.path.join(data_dir, "projects"), "${progress.project_id}"), "renders"), "progress.json")
+    let payload = std.json.encode(progress)
+    match (try std.sys.write_text(p_path, payload)) {
+        .Ok(_) => ()
+        .Err(_) => ()
+    }
+}
+
+/// Computes FFmpeg overlay x:y expression for a corner placement string with independent x/y safe margins.
+pub fn corner_overlay_coords_xy(pos: str, margin_x: i64, top_y: i64, bottom_y: i64) -> str {
+    if pos == "top-left" {
+        "x=${margin_x}:y=${top_y}"
+    } else if pos == "bottom-left" {
+        "x=${margin_x}:y=H-h-${bottom_y}"
+    } else if pos == "bottom-right" {
+        "x=W-w-${margin_x}:y=H-h-${bottom_y}"
+    } else {
+        "x=W-w-${margin_x}:y=${top_y}"
+    }
+}
+
 /// Computes FFmpeg overlay x:y expression for a corner placement string.
 pub fn corner_overlay_coords(pos: str, margin: i64) -> str {
-    if pos == "top-left" {
-        "x=${margin}:y=${margin}"
+    corner_overlay_coords_xy(pos, margin, margin, margin)
+}
+
+/// Computes FFmpeg drawtext x:y expression for a typographic wordmark corner placement.
+pub fn corner_text_coords_xy(pos: str, margin_x: i64, top_y: i64, bottom_y: i64) -> str {
+    if pos == "top-right" {
+        "x=w-text_w-${margin_x}:y=${top_y}"
     } else if pos == "bottom-left" {
-        "x=${margin}:y=H-h-${margin}"
+        "x=${margin_x}:y=h-text_h-${bottom_y}"
     } else if pos == "bottom-right" {
-        "x=W-w-${margin}:y=H-h-${margin}"
+        "x=w-text_w-${margin_x}:y=h-text_h-${bottom_y}"
     } else {
-        "x=W-w-${margin}:y=${margin}"
+        "x=${margin_x}:y=${top_y}"
     }
 }
 
 /// Computes FFmpeg drawtext x:y expression for a typographic wordmark corner placement.
 pub fn corner_text_coords(pos: str, margin: i64) -> str {
-    if pos == "top-right" {
-        "x=w-text_w-${margin}:y=${margin}"
-    } else if pos == "bottom-left" {
-        "x=${margin}:y=h-text_h-${margin}"
-    } else if pos == "bottom-right" {
-        "x=w-text_w-${margin}:y=h-text_h-${margin}"
-    } else {
-        "x=${margin}:y=${margin}"
-    }
+    corner_text_coords_xy(pos, margin, margin, margin)
 }
 
 /// Builds an FFmpeg Ken Burns zoompan filter for still-image animation.
@@ -249,6 +475,10 @@ pub fn build_zoompan_filter(motion: str, width: i64, height: i64, fps: i64, fram
         "${pre},zoompan=z='1.15':x='(iw-iw/zoom)*on/${safe_frames}':y='ih/2-(ih/zoom/2)':d=${safe_frames}:s=${width}x${height}:fps=${fps}"
     } else if motion == "pan_left" {
         "${pre},zoompan=z='1.15':x='(iw-iw/zoom)*(1-on/${safe_frames})':y='ih/2-(ih/zoom/2)':d=${safe_frames}:s=${width}x${height}:fps=${fps}"
+    } else if motion == "ken_burns_tl" {
+        "${pre},zoompan=z='min(1.0+0.24*on/${safe_frames},1.24)':x='(iw-iw/zoom)*0.25*(1-on/${safe_frames})':y='(ih-ih/zoom)*0.25*(1-on/${safe_frames})':d=${safe_frames}:s=${width}x${height}:fps=${fps}"
+    } else if motion == "ken_burns_br" {
+        "${pre},zoompan=z='max(1.24-0.20*on/${safe_frames},1.04)':x='(iw-iw/zoom)*0.75':y='(ih-ih/zoom)*0.75':d=${safe_frames}:s=${width}x${height}:fps=${fps}"
     } else {
         "scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black,fps=${fps}"
     }
@@ -397,36 +627,41 @@ priv fn build_lower_third_overlay(
     shot: sakuei.model.Shot,
     brand: sakuei.model.BrandKit,
     font_path: str,
+    width: i64,
     height: i64,
     dur_ms: i64,
 ) -> str {
     if brand.show_lower_third == 0 || shot.lower_third_title.trim().is_empty() || font_path.is_empty() {
         return ""
     }
+    let (mx, _, mb) = safe_margins(width, height)
     let lt_t = escape_drawtext(shot.lower_third_title)
     let lt_s = escape_drawtext(shot.lower_third_subtitle)
     let accent = sanitize_hex_color(brand.primary_color, "0x78b6ff")
     let txt_col = sanitize_hex_color(brand.text_color, "0xedf2fa")
-    let box_y = height - 164
+    let box_x = mx + 24
+    let box_w: i64 = if width < 800 { width - box_x * 2 } else { 440 }
     let box_h: i64 = if lt_s.is_empty() { 46 } else { 68 }
+    let box_y = height - mb - box_h - 68
+    let tx_base = box_x + 20
     if dur_ms >= 1200 {
         let out_start_s = format_seconds(dur_ms - 550)
         let end_s = format_seconds(dur_ms - 200)
         let alpha_expr = "if(lt(t,0.200),0,if(lt(t,0.550),(t-0.200)/0.350,if(gt(t,${out_start_s}),max(0,(${end_s}-t)/0.350),1)))"
-        let x_expr = "76-max(0,(1-(t-0.200)/0.350)*40)"
-        let out = ",drawbox=x=56:y=${box_y}:w=440:h=${box_h}:color=0x202123@0.88:t=fill:enable='between(t,0.200,${end_s})'"
-        out.push(",drawbox=x=56:y=${box_y}:w=6:h=${box_h}:color=${accent}:t=fill:enable='between(t,0.200,${end_s})'")
+        let x_expr = "${tx_base}-max(0,(1-(t-0.200)/0.350)*40)"
+        let out = ",drawbox=x=${box_x}:y=${box_y}:w=${box_w}:h=${box_h}:color=0x202123@0.88:t=fill:enable='between(t,0.200,${end_s})'"
+        out.push(",drawbox=x=${box_x}:y=${box_y}:w=6:h=${box_h}:color=${accent}:t=fill:enable='between(t,0.200,${end_s})'")
         out.push(",drawtext=fontfile=${font_path}:text='${lt_t}':fontcolor=${txt_col}:fontsize=22:x='${x_expr}':y=${box_y + 10}:alpha='${alpha_expr}'")
         if !lt_s.is_empty() {
             out.push(",drawtext=fontfile=${font_path}:text='${lt_s}':fontcolor=0x9fb0c6:fontsize=15:x='${x_expr}':y=${box_y + 38}:alpha='${alpha_expr}'")
         }
         return move out
     }
-    let out = ",drawbox=x=56:y=${box_y}:w=440:h=${box_h}:color=0x202123@0.88:t=fill"
-    out.push(",drawbox=x=56:y=${box_y}:w=6:h=${box_h}:color=${accent}:t=fill")
-    out.push(",drawtext=fontfile=${font_path}:text='${lt_t}':fontcolor=${txt_col}:fontsize=22:x=76:y=${box_y + 10}")
+    let out = ",drawbox=x=${box_x}:y=${box_y}:w=${box_w}:h=${box_h}:color=0x202123@0.88:t=fill"
+    out.push(",drawbox=x=${box_x}:y=${box_y}:w=6:h=${box_h}:color=${accent}:t=fill")
+    out.push(",drawtext=fontfile=${font_path}:text='${lt_t}':fontcolor=${txt_col}:fontsize=22:x=${tx_base}:y=${box_y + 10}")
     if !lt_s.is_empty() {
-        out.push(",drawtext=fontfile=${font_path}:text='${lt_s}':fontcolor=0x9fb0c6:fontsize=15:x=76:y=${box_y + 38}")
+        out.push(",drawtext=fontfile=${font_path}:text='${lt_s}':fontcolor=0x9fb0c6:fontsize=15:x=${tx_base}:y=${box_y + 38}")
     }
     move out
 }
@@ -434,6 +669,8 @@ priv fn build_lower_third_overlay(
 priv fn build_wordmark_text_overlay(
     brand: sakuei.model.BrandKit,
     font_path: str,
+    width: i64,
+    height: i64,
     shot_idx: u64,
     total_shots: u64,
 ) -> str {
@@ -444,8 +681,9 @@ priv fn build_wordmark_text_overlay(
     if pos == "intro-outro" && shot_idx != 0u64 && shot_idx + 1u64 != total_shots {
         return ""
     }
+    let (mx, mt, mb) = safe_margins(width, height)
     let wm = escape_drawtext(brand.wordmark_text)
-    let coords = corner_text_coords(if pos == "intro-outro" { "top-left" } else { pos }, 26)
+    let coords = corner_text_coords_xy(if pos == "intro-outro" { "top-left" } else { pos }, mx, mt, mb)
     let col = sanitize_hex_color(brand.secondary_color, "0xedf2fa")
     ",drawtext=fontfile=${font_path}:text='${wm}':fontcolor=${col}@0.88:fontsize=19:${coords}"
 }
@@ -480,7 +718,7 @@ priv fn build_fade_suffix(
 }
 
 /// Renders one shot segment with normalized H.264 video, Brand Kit font/logo/wordmark/animated lower-third,
-/// optional animated screenshot/graphic overlay, and stereo 44.1kHz AAC audio (voiceover or silence).
+/// optional video clip trimming, animated screenshot/graphic overlay, and stereo 44.1kHz AAC audio (VO + SFX).
 priv fn render_shot_segment(
     shot: sakuei.model.Shot,
     brand: sakuei.model.BrandKit,
@@ -490,25 +728,33 @@ priv fn render_shot_segment(
     height: i64,
     fps: i64,
     font_path: str,
-    burn_captions: bool,
+    burn_classic_captions: bool,
     use_xfade_mode: bool,
     seg_path: str,
 ) -> str needs { std.sys.Fs, std.sys.Process } fails { sakuei.model.SakueiError } {
-    let dur_ms = if shot.duration_ms >= 500 { shot.duration_ms } else { 3000 }
+    let base_dur_ms = if shot.duration_ms >= 500 { shot.duration_ms } else { 3000 }
+    let dur_ms = if shot.media_kind == "video" && shot.trim_end_ms > shot.trim_start_ms && (shot.trim_end_ms - shot.trim_start_ms) >= 500 {
+        shot.trim_end_ms - shot.trim_start_ms
+    } else {
+        base_dur_ms
+    }
     let dur_s = format_seconds(dur_ms)
     let frames = (dur_ms * fps) / 1000
     let bg = sanitize_hex_color(shot.bg_color, sanitize_hex_color(brand.bg_color, "0x0c131d"))
     let accent = sanitize_hex_color(shot.accent_color, sanitize_hex_color(brand.primary_color, "0x78b6ff"))
     let txt_col = sanitize_hex_color(brand.text_color, "0xedf2fa")
+    let (mx, mt, mb) = safe_margins(width, height)
 
     let has_file = !shot.media_path.trim().is_empty() && (std.sys.Fs.exists(shot.media_path) ?? false)
     let has_vo = !shot.voiceover_path.trim().is_empty() && (std.sys.Fs.exists(shot.voiceover_path) ?? false)
+    let has_sfx = !shot.sfx_path.trim().is_empty() && (std.sys.Fs.exists(shot.sfx_path) ?? false)
     let has_overlay = shot.overlay_style != "none" && !shot.overlay_path.trim().is_empty() && (std.sys.Fs.exists(shot.overlay_path) ?? false)
     let has_logo = brand.logo_position != "hidden" && !brand.logo_path.trim().is_empty() && (std.sys.Fs.exists(brand.logo_path) ?? false)
     let has_wm_img = brand.wordmark_position != "hidden" && !brand.wordmark_path.trim().is_empty() && (std.sys.Fs.exists(brand.wordmark_path) ?? false)
     let show_wm_img = has_wm_img && (brand.wordmark_position != "intro-outro" || shot_idx == 0u64 || shot_idx + 1u64 == total_shots)
 
     let vo_vol = format_volume_factor(shot.voiceover_volume)
+    let sfx_vol = format_volume_factor(shot.sfx_volume)
     let af_vo = "aresample=44100,aformat=channel_layouts=stereo,volume=${vo_vol},apad=whole_dur=${dur_s}"
 
     let args: Vec<str> = [
@@ -529,22 +775,25 @@ priv fn render_shot_segment(
         args.push("-i")
         args.push(shot.media_path.clone())
     } else if shot.media_kind == "video" && has_file {
-        base_vf = "scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=${bg},fps=${fps}"
+        base_vf = "scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},fps=${fps}"
         label = "video shot ${shot.id}"
+        if shot.trim_start_ms > 0 {
+            args.push("-ss")
+            args.push(format_seconds(shot.trim_start_ms))
+        }
         args.push("-i")
         args.push(shot.media_path.clone())
     } else {
-        let title_size: i64 = if height >= 1000 { 56 } else { 42 }
-        let sub_size: i64 = if height >= 1000 { 24 } else { 19 }
+        let title_size: i64 = if width < 800 { 36 } else if height >= 1000 { 56 } else { 42 }
+        let sub_size: i64 = if width < 800 { 18 } else if height >= 1000 { 24 } else { 19 }
         let safe_title = escape_drawtext(shot.title)
         let safe_sub = escape_drawtext(shot.narration)
 
         base_vf = "drawbox=x=0:y=0:w=iw:h=8:color=${accent}:t=fill"
-        base_vf.push(",drawbox=x=40:y=40:w=iw-80:h=ih-80:color=${accent}@0.24:t=2")
+        base_vf.push(",drawbox=x=${mx + 12}:y=${mt + 12}:w=iw-${(mx + 12) * 2}:h=ih-${mt + mb + 24}:color=${accent}@0.24:t=2")
         if shot.media_kind == "gradient_card" {
-            base_vf.push(",drawbox=x=40:y=40:w=10:h=ih-80:color=${accent}:t=fill")
+            base_vf.push(",drawbox=x=${mx + 12}:y=${mt + 12}:w=10:h=ih-${mt + mb + 24}:color=${accent}:t=fill")
         }
-        // Only draw center title/sub when not covered by a centered screenshot frame
         let center_occupied = has_overlay && (shot.overlay_style == "screenshot_frame" || shot.overlay_style == "full_graphic")
         if !font_path.is_empty() && !safe_title.is_empty() && !center_occupied {
             let title_y = if shot.media_kind == "title_card" { "(h-text_h)/2-26" } else { "(h-text_h)/2-48" }
@@ -553,7 +802,7 @@ priv fn render_shot_segment(
                 base_vf.push(",drawtext=fontfile=${font_path}:text='${safe_sub}':fontcolor=0x9fb0c6:fontsize=${sub_size}:x=(w-text_w)/2:y=(h-text_h)/2+32:alpha='min(1,max(0,(t-0.25)/0.35))'")
             }
         } else if !font_path.is_empty() && !safe_title.is_empty() && has_overlay && shot.overlay_style == "screenshot_frame" {
-            base_vf.push(",drawtext=fontfile=${font_path}:text='${safe_title}':fontcolor=${txt_col}:fontsize=28:x=(w-text_w)/2:y=56")
+            base_vf.push(",drawtext=fontfile=${font_path}:text='${safe_title}':fontcolor=${txt_col}:fontsize=28:x=(w-text_w)/2:y=${mt + 32}")
         }
         label = "branded card shot ${shot.id}"
         args.push("-f")
@@ -573,7 +822,7 @@ priv fn render_shot_segment(
         args.push("anullsrc=channel_layout=stereo:sample_rate=44100")
     }
 
-    // Optional graphic / screenshot / logo / wordmark inputs
+    // Optional graphic / screenshot / logo / wordmark / SFX inputs
     let next_in: i64 = 2
     let ov_in: i64 = -1
     if has_overlay {
@@ -596,6 +845,13 @@ priv fn render_shot_segment(
         args.push("-i")
         args.push(brand.wordmark_path.clone())
     }
+    let sfx_in: i64 = -1
+    if has_sfx {
+        sfx_in = next_in
+        next_in += 1
+        args.push("-i")
+        args.push(shot.sfx_path.clone())
+    }
 
     // Build unified filter_complex for clean compositing
     let fc = "[0:v]${base_vf}[v0]"
@@ -604,22 +860,22 @@ priv fn render_shot_segment(
     if ov_in >= 0 {
         if shot.overlay_style == "screenshot_frame" {
             let sw = (width * 72) / 100
-            let sh_h = (height * 64) / 100
+            let sh_h = (height * 56) / 100
             let bx = (width - sw) / 2 - 8
-            let by = (height - sh_h) / 2 + 8 - 8
+            let by = (height - sh_h) / 2
             fc.push(";[${cur_v}]drawbox=x=${bx}:y=${by}:w=${sw + 16}:h=${sh_h + 16}:color=0x252628@0.96:t=fill,drawbox=x=${bx}:y=${by}:w=${sw + 16}:h=4:color=${accent}:t=fill[v0f]")
             fc.push(";[${ov_in}:v]scale=${sw}:${sh_h}:force_original_aspect_ratio=decrease,pad=${sw}:${sh_h}:(ow-iw)/2:(oh-ih)/2:color=0x1b1c1e[ov]")
             fc.push(";[v0f][ov]overlay=x=(W-w)/2:y='(H-h)/2+8+max(0,(1-t/0.40)*28)'[v1]")
         } else if shot.overlay_style == "pip_right" {
             let sw = (width * 40) / 100
-            let sh_h = (height * 56) / 100
+            let sh_h = (height * 48) / 100
             fc.push(";[${ov_in}:v]scale=${sw}:${sh_h}:force_original_aspect_ratio=decrease,pad=iw+8:ih+8:4:4:color=${accent}[ov]")
-            fc.push(";[${cur_v}][ov]overlay=x=W-w-44:y='(H-h)/2+max(0,(1-t/0.40)*24)'[v1]")
+            fc.push(";[${cur_v}][ov]overlay=x=W-w-${mx + 16}:y='(H-h)/2+max(0,(1-t/0.40)*24)'[v1]")
         } else if shot.overlay_style == "pip_left" {
             let sw = (width * 40) / 100
-            let sh_h = (height * 56) / 100
+            let sh_h = (height * 48) / 100
             fc.push(";[${ov_in}:v]scale=${sw}:${sh_h}:force_original_aspect_ratio=decrease,pad=iw+8:ih+8:4:4:color=${accent}[ov]")
-            fc.push(";[${cur_v}][ov]overlay=x=44:y='(H-h)/2+max(0,(1-t/0.40)*24)'[v1]")
+            fc.push(";[${cur_v}][ov]overlay=x=${mx + 16}:y='(H-h)/2+max(0,(1-t/0.40)*24)'[v1]")
         } else {
             fc.push(";[${ov_in}:v]scale=${width}:${height}:force_original_aspect_ratio=decrease[ov]")
             fc.push(";[${cur_v}][ov]overlay=x=(W-w)/2:y=(H-h)/2[v1]")
@@ -631,7 +887,7 @@ priv fn render_shot_segment(
         let lw = (width * brand.logo_scale_pct) / 100
         let safe_lw = if lw < 36 { 36 } else { lw }
         let alpha = format_volume_factor(brand.logo_opacity_pct)
-        let coords = corner_overlay_coords(brand.logo_position, 24)
+        let coords = corner_overlay_coords_xy(brand.logo_position, mx, mt, mb)
         fc.push(";[${logo_in}:v]scale=${safe_lw}:-1,format=rgba,colorchannelmixer=aa=${alpha}[lg]")
         fc.push(";[${cur_v}][lg]overlay=${coords}[v2]")
         cur_v = "v2"
@@ -641,28 +897,35 @@ priv fn render_shot_segment(
         let ww = (width * 18) / 100
         let safe_ww = if ww < 80 { 80 } else { ww }
         let pos = if brand.wordmark_position == "intro-outro" { "top-left" } else { brand.wordmark_position }
-        let coords = corner_overlay_coords(pos, 24)
+        let coords = corner_overlay_coords_xy(pos, mx, mt, mb)
         fc.push(";[${wm_in}:v]scale=${safe_ww}:-1,format=rgba[wm]")
         fc.push(";[${cur_v}][wm]overlay=${coords}[v3]")
         cur_v = "v3"
     }
 
-    let wm_text_vf = if wm_in < 0 { build_wordmark_text_overlay(brand, font_path, shot_idx, total_shots) } else { "" }
-    let lt_vf = build_lower_third_overlay(shot, brand, font_path, height, dur_ms)
-    let cap_vf = build_caption_overlay(shot.caption_text, font_path, txt_col, height, burn_captions)
+    let wm_text_vf = if wm_in < 0 { build_wordmark_text_overlay(brand, font_path, width, height, shot_idx, total_shots) } else { "" }
+    let lt_vf = build_lower_third_overlay(shot, brand, font_path, width, height, dur_ms)
+    let cap_vf = build_caption_overlay(shot.caption_text, font_path, txt_col, height, burn_classic_captions)
     let fade_vf = build_fade_suffix(shot.transition, dur_ms, use_xfade_mode, shot_idx, total_shots)
 
     fc.push(";[${cur_v}]null${wm_text_vf}${lt_vf}${cap_vf}${fade_vf},format=yuv420p[vout]")
+
+    let audio_map = "1:a:0"
+    if sfx_in >= 0 {
+        let vo_chain = if has_vo { af_vo.clone() } else { "aresample=44100,aformat=channel_layouts=stereo,apad=whole_dur=${dur_s}" }
+        fc.push(";[1:a]${vo_chain}[segvo];[${sfx_in}:a]aresample=44100,aformat=channel_layouts=stereo,volume=${sfx_vol},apad=whole_dur=${dur_s}[segsfx];[segvo][segsfx]amix=inputs=2:duration=first:dropout_transition=1:normalize=0[aout_seg]")
+        audio_map = "[aout_seg]"
+    }
 
     args.push("-filter_complex")
     args.push(fc)
     args.push("-map")
     args.push("[vout]")
     args.push("-map")
-    args.push("1:a:0")
+    args.push(audio_map)
     args.push("-t")
     args.push(dur_s)
-    if has_vo {
+    if has_vo && sfx_in < 0 {
         args.push("-af")
         args.push(af_vo)
     }
@@ -687,14 +950,15 @@ priv fn render_shot_segment(
     run_ffmpeg(args, label)?
 }
 
-/// Renders an entire project storyboard with Brand Kit, synced voiceovers, animated lower-thirds,
-/// smooth FFmpeg xfade/acrossfade transitions, and aligned SRT captions.
-pub fn render_project(
+/// Renders an entire project storyboard with Brand Kit, synced voiceovers, SFX, animated lower-thirds,
+/// smooth FFmpeg xfade/acrossfade transitions, styled ASS karaoke or classic captions, and live progress.
+pub fn render_project_styled(
     project: sakuei.model.Project,
     brand: sakuei.model.BrandKit,
     shots: Vec<sakuei.model.Shot>,
     data_dir: str,
     burn_captions: bool,
+    caption_style: str,
 ) -> RenderOutcome needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { sakuei.model.SakueiError } {
     if shots.is_empty() {
         fail sakuei.model.SakueiError.InvalidInput { message: "Cannot render a project with zero shots" }
@@ -715,15 +979,32 @@ pub fn render_project(
         _ => fail sakuei.model.SakueiError.RenderFailed { message: "Failed to create render temp directory" }
     }
 
-    let stamp = std.time.wall_ns() / 1_000_000_000
+    let total_shots = shots.len()
+    let total_shots_i = total_shots.to_i64()
+    let now_s = std.time.wall_ns() / 1_000_000_000
+    write_render_progress(data_dir, sakuei.model.RenderProgress {
+        project_id: project.id
+        stage: "preparing"
+        percent: 5
+        current_shot: 0
+        total_shots: total_shots_i
+        message: "Preparing ${total_shots_i} shots (${project.width}x${project.height} @ ${project.fps}fps)"
+        updated_at: now_s
+    })
+
+    let stamp = now_s
     let mp4_name = "cut_${stamp}.mp4"
     let srt_name = "cut_${stamp}.srt"
+    let ass_name = "cut_${stamp}.ass"
     let output_path = std.path.join(renders_dir, mp4_name)
     let srt_path = std.path.join(renders_dir, srt_name)
+    let ass_path = std.path.join(renders_dir, ass_name)
     let media_url = "/media/projects/${project.id}/renders/${mp4_name}"
     let srt_url = "/media/projects/${project.id}/renders/${srt_name}"
 
-    let total_shots = shots.len()
+    let use_ass = burn_captions && caption_style.trim() != "classic" && caption_style.trim() != "srt"
+    let burn_classic = burn_captions && !use_ass
+
     let has_xfade_boundary = false
     if total_shots >= 2u64 {
         for i in 1..total_shots {
@@ -743,15 +1024,36 @@ pub fn render_project(
         _ => fail sakuei.model.SakueiError.RenderFailed { message: "Failed to write SRT caption file" }
     }
 
+    let ass_content = build_ass_subtitles(shots, brand, project.width, project.height, overlap_base_ms)
+    std.sys.write_text(ass_path, ass_content) catch {
+        _ => fail sakuei.model.SakueiError.RenderFailed { message: "Failed to write ASS caption file" }
+    }
+    let resolved_ass = match (try std.sys.Fs.resolve(ass_path)) {
+        .Ok(r) => move r
+        .Err(_) => ass_path.clone()
+    }
+    let ass_filter_path = escape_ffmpeg_filter_path(resolved_ass)
+
     let font_path = resolve_brand_font(brand)
     let concat_manifest = ""
     let seg_paths: Vec<str> = []
     let seg_durs: Vec<i64> = []
-    let log_buf = "Sakuei FFmpeg render started (${project.width}x${project.height} @ ${project.fps}fps, ${total_shots} shots, xfade=${has_xfade_boundary}, brand='${brand.name}')\n"
+    let cap_mode_label = if use_ass { "ass-karaoke" } else if burn_classic { "classic" } else { "off" }
+    let log_buf = "Sakuei FFmpeg render started (${project.width}x${project.height} @ ${project.fps}fps, ${total_shots} shots, xfade=${has_xfade_boundary}, captions=${cap_mode_label}, brand='${brand.name}')\n"
     let voiced_count: i64 = 0
 
     let idx: u64 = 0u64
     for sh in shots {
+        let pct = 10 + (idx.to_i64() * 68) / (if total_shots_i > 0 { total_shots_i } else { 1 })
+        write_render_progress(data_dir, sakuei.model.RenderProgress {
+            project_id: project.id
+            stage: "rendering_shot"
+            percent: pct
+            current_shot: idx.to_i64() + 1
+            total_shots: total_shots_i
+            message: "Rendering shot ${idx + 1u64}/${total_shots}: ${sh.title}"
+            updated_at: std.time.wall_ns() / 1_000_000_000
+        })
         let seg_path = std.path.join(tmp_dir, "seg_${idx}.mp4")
         let _ = render_shot_segment(
             sh,
@@ -762,7 +1064,7 @@ pub fn render_project(
             project.height,
             project.fps,
             font_path,
-            burn_captions,
+            burn_classic,
             has_xfade_boundary,
             seg_path,
         )?
@@ -787,9 +1089,24 @@ pub fn render_project(
         } else {
             ""
         }
-        log_buf.push("  - shot ${idx + 1u64} '${sh.title}' (${sh.media_kind}, ${actual_dur}ms, tr=${map_xfade_transition(sh.transition)}${vo_tag}) rendered\n")
+        let sfx_tag = if !sh.sfx_path.trim().is_empty() && (std.sys.Fs.exists(sh.sfx_path) ?? false) {
+            " + SFX(${sh.sfx_volume}%)"
+        } else {
+            ""
+        }
+        log_buf.push("  - shot ${idx + 1u64} '${sh.title}' (${sh.media_kind}, ${actual_dur}ms, tr=${map_xfade_transition(sh.transition)}${vo_tag}${sfx_tag}) rendered\n")
         idx += 1u64
     }
+
+    write_render_progress(data_dir, sakuei.model.RenderProgress {
+        project_id: project.id
+        stage: "compositing"
+        percent: 84
+        current_shot: total_shots_i
+        total_shots: total_shots_i
+        message: "Compositing master MP4 (${cap_mode_label} captions & audio mix)"
+        updated_at: std.time.wall_ns() / 1_000_000_000
+    })
 
     let has_music = !project.bg_music_path.trim().is_empty() && (std.sys.Fs.exists(project.bg_music_path) ?? false)
     let total_ms: i64 = compute_effective_duration_ms(shots, overlap_base_ms)
@@ -837,6 +1154,11 @@ pub fn render_project(
             prev_a = next_a
         }
         total_ms = accum_ms
+        let final_v = prev_v
+        if use_ass {
+            fc.push(";[${prev_v}]ass='${ass_filter_path}'[vsub]")
+            final_v = "vsub"
+        }
         let final_a = prev_a
         if has_music {
             let bg_vol = format_volume_factor(project.bg_music_volume)
@@ -848,7 +1170,7 @@ pub fn render_project(
         args.push("-filter_complex")
         args.push(fc)
         args.push("-map")
-        args.push("[${prev_v}]")
+        args.push("[${final_v}]")
         args.push("-map")
         args.push("[${final_a}]")
         args.push("-t")
@@ -874,7 +1196,7 @@ pub fn render_project(
         args.push(output_path.clone())
 
         let _ = run_ffmpeg(args, "xfade + acrossfade master")?
-        log_buf.push("Composited ${total_shots} shots with FFmpeg xfade/acrossfade transitions (${total_ms}ms)\n")
+        log_buf.push("Composited ${total_shots} shots with FFmpeg xfade/acrossfade transitions (${total_ms}ms, captions=${cap_mode_label})\n")
     } else {
         let concat_list_path = std.path.join(tmp_dir, "concat.txt")
         std.sys.write_text(concat_list_path, concat_manifest) catch {
@@ -883,7 +1205,7 @@ pub fn render_project(
         let total_s = format_seconds(total_ms)
         if has_music {
             let mix_filter = build_music_mix_filter(project.bg_music_volume)
-            let args = [
+            let args: Vec<str> = [
                 "-y",
                 "-hide_banner",
                 "-loglevel",
@@ -898,32 +1220,47 @@ pub fn render_project(
                 "-1",
                 "-i",
                 project.bg_music_path.clone(),
-                "-filter_complex",
-                mix_filter,
-                "-map",
-                "0:v:0",
-                "-map",
-                "[aout]",
-                "-t",
-                total_s,
-                "-c:v",
-                "copy",
-                "-c:a",
-                "aac",
-                "-ar",
-                "44100",
-                "-ac",
-                "2",
-                "-b:a",
-                "160k",
-                "-movflags",
-                "+faststart",
-                output_path.clone(),
             ]
+            if use_ass {
+                args.push("-filter_complex")
+                args.push("[0:v]ass='${ass_filter_path}'[vsub];${mix_filter}")
+                args.push("-map")
+                args.push("[vsub]")
+                args.push("-map")
+                args.push("[aout]")
+                args.push("-c:v")
+                args.push("libx264")
+                args.push("-preset")
+                args.push("veryfast")
+                args.push("-pix_fmt")
+                args.push("yuv420p")
+            } else {
+                args.push("-filter_complex")
+                args.push(mix_filter)
+                args.push("-map")
+                args.push("0:v:0")
+                args.push("-map")
+                args.push("[aout]")
+                args.push("-c:v")
+                args.push("copy")
+            }
+            args.push("-t")
+            args.push(total_s)
+            args.push("-c:a")
+            args.push("aac")
+            args.push("-ar")
+            args.push("44100")
+            args.push("-ac")
+            args.push("2")
+            args.push("-b:a")
+            args.push("160k")
+            args.push("-movflags")
+            args.push("+faststart")
+            args.push(output_path.clone())
             let _ = run_ffmpeg(args, "concat + ducked music mix")?
             log_buf.push("Mixed ${voiced_count} voiceover track(s) with looped music bed (${project.bg_music_volume}%)\n")
         } else {
-            let args = [
+            let args: Vec<str> = [
                 "-y",
                 "-hide_banner",
                 "-loglevel",
@@ -934,24 +1271,35 @@ pub fn render_project(
                 "0",
                 "-i",
                 concat_list_path.clone(),
-                "-t",
-                total_s,
-                "-c:v",
-                "copy",
-                "-c:a",
-                "aac",
-                "-ar",
-                "44100",
-                "-ac",
-                "2",
-                "-b:a",
-                "128k",
-                "-movflags",
-                "+faststart",
-                output_path.clone(),
             ]
+            if use_ass {
+                args.push("-vf")
+                args.push("ass='${ass_filter_path}'")
+                args.push("-c:v")
+                args.push("libx264")
+                args.push("-preset")
+                args.push("veryfast")
+                args.push("-pix_fmt")
+                args.push("yuv420p")
+            } else {
+                args.push("-c:v")
+                args.push("copy")
+            }
+            args.push("-t")
+            args.push(total_s)
+            args.push("-c:a")
+            args.push("aac")
+            args.push("-ar")
+            args.push("44100")
+            args.push("-ac")
+            args.push("2")
+            args.push("-b:a")
+            args.push("128k")
+            args.push("-movflags")
+            args.push("+faststart")
+            args.push(output_path.clone())
             let _ = run_ffmpeg(args, "concat voiced master")?
-            log_buf.push("Muxed master MP4 with ${voiced_count} synced voiceover track(s) + faststart\n")
+            log_buf.push("Muxed master MP4 with ${voiced_count} synced voiceover track(s) + faststart (captions=${cap_mode_label})\n")
         }
     }
 
@@ -966,6 +1314,16 @@ pub fn render_project(
     }
     log_buf.push("Master output: $output_path ($size_bytes bytes)\n")
 
+    write_render_progress(data_dir, sakuei.model.RenderProgress {
+        project_id: project.id
+        stage: "completed"
+        percent: 100
+        current_shot: total_shots_i
+        total_shots: total_shots_i
+        message: "Render complete (${size_bytes} bytes)"
+        updated_at: std.time.wall_ns() / 1_000_000_000
+    })
+
     RenderOutcome {
         output_path: move output_path
         media_url: move media_url
@@ -975,4 +1333,15 @@ pub fn render_project(
         size_bytes: size_bytes
         log: move log_buf
     }
+}
+
+/// Renders an entire project storyboard using default styled ASS captions when burn_captions is enabled.
+pub fn render_project(
+    project: sakuei.model.Project,
+    brand: sakuei.model.BrandKit,
+    shots: Vec<sakuei.model.Shot>,
+    data_dir: str,
+    burn_captions: bool,
+) -> RenderOutcome needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { sakuei.model.SakueiError } {
+    render_project_styled(project, brand, shots, data_dir, burn_captions, "ass")?
 }

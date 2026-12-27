@@ -78,7 +78,12 @@ CREATE TABLE IF NOT EXISTS shots (
     overlay_url TEXT NOT NULL DEFAULT '',
     overlay_style TEXT NOT NULL DEFAULT 'none',
     lower_third_title TEXT NOT NULL DEFAULT '',
-    lower_third_subtitle TEXT NOT NULL DEFAULT ''
+    lower_third_subtitle TEXT NOT NULL DEFAULT '',
+    trim_start_ms INTEGER NOT NULL DEFAULT 0,
+    trim_end_ms INTEGER NOT NULL DEFAULT 0,
+    sfx_path TEXT NOT NULL DEFAULT '',
+    sfx_url TEXT NOT NULL DEFAULT '',
+    sfx_volume INTEGER NOT NULL DEFAULT 80
 );
 
 CREATE TABLE IF NOT EXISTS cost_entries (
@@ -111,7 +116,18 @@ CREATE TABLE IF NOT EXISTS mcp_limits (
     denied_tools TEXT NOT NULL DEFAULT '',
     allowed_tools TEXT NOT NULL DEFAULT '',
     project_budget_cents INTEGER NOT NULL DEFAULT 0,
+    daily_budget_cents INTEGER NOT NULL DEFAULT 0,
     updated_at INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS mcp_audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tool_name TEXT NOT NULL,
+    args_summary TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'ok',
+    detail TEXT NOT NULL DEFAULT '',
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS mcp_config (
@@ -168,6 +184,13 @@ priv fn db_err(context: str) -> sakuei.model.SakueiError {
     sakuei.model.SakueiError.StorageFailed { message: "Database error during $context" }
 }
 
+priv fn try_alter(stmt: str) needs { sql.Db } {
+    match (try sql.exec(stmt, [])) {
+        .Ok(_) => ()
+        .Err(_) => ()
+    }
+}
+
 pub fn default_brand_kit(project_id: i64, now: i64) -> sakuei.model.BrandKit {
     sakuei.model.BrandKit {
         project_id: project_id
@@ -195,11 +218,19 @@ pub fn default_brand_kit(project_id: i64, now: i64) -> sakuei.model.BrandKit {
 
 pub fn init_schema() needs { sql.Db } fails { sakuei.model.SakueiError } {
     sql.exec_script(SCHEMA_SQL) catch { _ => fail db_err("schema initialization") }
+    // Safe idempotent migrations for existing SQLite databases upgraded from v0.2/v0.3
+    try_alter("ALTER TABLE shots ADD COLUMN trim_start_ms INTEGER NOT NULL DEFAULT 0")
+    try_alter("ALTER TABLE shots ADD COLUMN trim_end_ms INTEGER NOT NULL DEFAULT 0")
+    try_alter("ALTER TABLE shots ADD COLUMN sfx_path TEXT NOT NULL DEFAULT ''")
+    try_alter("ALTER TABLE shots ADD COLUMN sfx_url TEXT NOT NULL DEFAULT ''")
+    try_alter("ALTER TABLE shots ADD COLUMN sfx_volume INTEGER NOT NULL DEFAULT 80")
+    try_alter("ALTER TABLE mcp_limits ADD COLUMN daily_budget_cents INTEGER NOT NULL DEFAULT 0")
+
     let _ = sql.exec(
         "INSERT OR IGNORE INTO mcp_config(id, policy_mode, allow_cloud_providers, allow_destructive, default_tts_provider, default_tts_voice, default_media_provider, default_stock_provider, updated_at) VALUES(1, 'auto', 1, 1, 'espeak-ng', 'en-us', 'local-procedural', 'nasa', 0)",
         [],
     ) catch { _ => fail db_err("seed mcp_config") }
-    let _ = sql.exec("INSERT OR IGNORE INTO mcp_limits(id, denied_tools, allowed_tools, project_budget_cents, updated_at) VALUES(1, '', '', 0, 0)", []) catch { _ => fail db_err("seed mcp_limits") }
+    let _ = sql.exec("INSERT OR IGNORE INTO mcp_limits(id, denied_tools, allowed_tools, project_budget_cents, daily_budget_cents, updated_at) VALUES(1, '', '', 0, 0, 0)", []) catch { _ => fail db_err("seed mcp_limits") }
     let _ = sql.exec(
         "INSERT OR IGNORE INTO brand_presets(name, primary_color, secondary_color, bg_color, text_color, font_name, wordmark_text, logo_position, logo_scale_pct, logo_opacity_pct, wordmark_position, show_lower_third, updated_at) VALUES('Quantos Charcoal', '#78b6ff', '#edf2fa', '#0c131d', '#edf2fa', 'System Sans Bold', 'SAKUEI', 'top-right', 10, 90, 'top-left', 1, 0)",
         [],
@@ -261,23 +292,29 @@ pub fn update_mcp_config(req: sakuei.model.UpdateMcpConfigReq) -> sakuei.model.M
 
 pub fn get_mcp_limits() -> sakuei.model.McpLimits needs { sql.Db } fails { sakuei.model.SakueiError } {
     let opt = sql.query_opt<sakuei.model.McpLimits>(
-        "SELECT id, denied_tools, allowed_tools, project_budget_cents, updated_at FROM mcp_limits WHERE id = 1",
+        "SELECT id, denied_tools, allowed_tools, project_budget_cents, daily_budget_cents, updated_at FROM mcp_limits WHERE id = 1",
         [],
     ) catch { _ => fail db_err("get_mcp_limits") }
     match opt {
         .Some(l) => move l
-        .None => sakuei.model.McpLimits { id: 1, denied_tools: "", allowed_tools: "", project_budget_cents: 0, updated_at: 0 }
+        .None => sakuei.model.McpLimits { id: 1, denied_tools: "", allowed_tools: "", project_budget_cents: 0, daily_budget_cents: 0, updated_at: 0 }
     }
 }
 
 pub fn update_mcp_limits(req: sakuei.model.UpdateMcpLimitsReq) -> sakuei.model.McpLimits needs { sql.Db, std.sys.Clock } fails { sakuei.model.SakueiError } {
-    if req.project_budget_cents < 0 {
-        fail sakuei.model.SakueiError.InvalidInput { message: "project_budget_cents must be >= 0 (0 = unlimited)" }
+    if req.project_budget_cents < 0 || req.daily_budget_cents < 0 {
+        fail sakuei.model.SakueiError.InvalidInput { message: "budget caps must be >= 0 (0 = unlimited)" }
     }
     let now = now_epoch_s()
     let _ = sql.exec(
-        "INSERT OR REPLACE INTO mcp_limits(id, denied_tools, allowed_tools, project_budget_cents, updated_at) VALUES(1, ?, ?, ?, ?)",
-        [sql.text(req.denied_tools.trim()), sql.text(req.allowed_tools.trim()), sql.int(req.project_budget_cents), sql.int(now)],
+        "INSERT OR REPLACE INTO mcp_limits(id, denied_tools, allowed_tools, project_budget_cents, daily_budget_cents, updated_at) VALUES(1, ?, ?, ?, ?, ?)",
+        [
+            sql.text(req.denied_tools.trim()),
+            sql.text(req.allowed_tools.trim()),
+            sql.int(req.project_budget_cents),
+            sql.int(req.daily_budget_cents),
+            sql.int(now),
+        ],
     ) catch { _ => fail db_err("update_mcp_limits") }
     get_mcp_limits()?
 }
@@ -287,6 +324,43 @@ pub fn project_spend_cents(project_id: i64) -> i64 needs { sql.Db } fails { saku
     let total: i64 = 0
     for c in costs { total += c.cost_cents }
     total
+}
+
+pub fn global_daily_spend_cents() -> i64 needs { sql.Db, std.sys.Clock } fails { sakuei.model.SakueiError } {
+    let cutoff = now_epoch_s() - 86_400
+    let costs = sql.query_as<sakuei.model.CostEntry>(
+        "SELECT id, project_id, provider, operation, units, cost_cents, detail, created_at FROM cost_entries WHERE created_at >= ?",
+        [sql.int(cutoff)],
+    ) catch { _ => fail db_err("global_daily_spend_cents") }
+    let total: i64 = 0
+    for c in costs { total += c.cost_cents }
+    total
+}
+
+pub fn record_mcp_audit(req: sakuei.model.RecordMcpAuditReq) needs { sql.Db, std.sys.Clock } {
+    let now = now_epoch_s()
+    match (try sql.exec(
+        "INSERT INTO mcp_audit_log(tool_name, args_summary, status, detail, duration_ms, created_at) VALUES(?, ?, ?, ?, ?, ?)",
+        [
+            sql.text(req.tool_name),
+            sql.text(req.args_summary),
+            sql.text(req.status),
+            sql.text(req.detail),
+            sql.int(req.duration_ms),
+            sql.int(now),
+        ],
+    )) {
+        .Ok(_) => ()
+        .Err(_) => ()
+    }
+}
+
+pub fn list_mcp_audit(limit: i64) -> Vec<sakuei.model.McpAuditEntry> needs { sql.Db } fails { sakuei.model.SakueiError } {
+    let safe_lim = clamp_range(limit, 1, 200, 50)
+    sql.query_as<sakuei.model.McpAuditEntry>(
+        "SELECT id, tool_name, args_summary, status, detail, duration_ms, created_at FROM mcp_audit_log ORDER BY id DESC LIMIT ?",
+        [sql.int(safe_lim)],
+    ) catch { _ => fail db_err("list_mcp_audit") }
 }
 
 pub fn get_brand_kit(project_id: i64) -> sakuei.model.BrandKit needs { sql.Db } fails { sakuei.model.SakueiError } {
@@ -458,14 +532,14 @@ pub fn list_stages(project_id: i64) -> Vec<sakuei.model.StageGate> needs { sql.D
 
 pub fn list_shots(project_id: i64) -> Vec<sakuei.model.Shot> needs { sql.Db } fails { sakuei.model.SakueiError } {
     sql.query_as<sakuei.model.Shot>(
-        "SELECT id, project_id, order_index, title, narration, visual_prompt, media_kind, media_path, bg_color, accent_color, motion, transition, duration_ms, caption_text, provider_used, cost_cents, voiceover_path, voiceover_url, voiceover_provider, voiceover_voice, voiceover_volume, overlay_path, overlay_url, overlay_style, lower_third_title, lower_third_subtitle FROM shots WHERE project_id = ? ORDER BY order_index ASC, id ASC",
+        "SELECT id, project_id, order_index, title, narration, visual_prompt, media_kind, media_path, bg_color, accent_color, motion, transition, duration_ms, caption_text, provider_used, cost_cents, voiceover_path, voiceover_url, voiceover_provider, voiceover_voice, voiceover_volume, overlay_path, overlay_url, overlay_style, lower_third_title, lower_third_subtitle, trim_start_ms, trim_end_ms, sfx_path, sfx_url, sfx_volume FROM shots WHERE project_id = ? ORDER BY order_index ASC, id ASC",
         [sql.int(project_id)],
     ) catch { _ => fail db_err("list_shots") }
 }
 
 pub fn get_shot(project_id: i64, shot_id: i64) -> sakuei.model.Shot needs { sql.Db } fails { sakuei.model.SakueiError } {
     let opt = sql.query_opt<sakuei.model.Shot>(
-        "SELECT id, project_id, order_index, title, narration, visual_prompt, media_kind, media_path, bg_color, accent_color, motion, transition, duration_ms, caption_text, provider_used, cost_cents, voiceover_path, voiceover_url, voiceover_provider, voiceover_voice, voiceover_volume, overlay_path, overlay_url, overlay_style, lower_third_title, lower_third_subtitle FROM shots WHERE project_id = ? AND id = ?",
+        "SELECT id, project_id, order_index, title, narration, visual_prompt, media_kind, media_path, bg_color, accent_color, motion, transition, duration_ms, caption_text, provider_used, cost_cents, voiceover_path, voiceover_url, voiceover_provider, voiceover_voice, voiceover_volume, overlay_path, overlay_url, overlay_style, lower_third_title, lower_third_subtitle, trim_start_ms, trim_end_ms, sfx_path, sfx_url, sfx_volume FROM shots WHERE project_id = ? AND id = ?",
         [sql.int(project_id), sql.int(shot_id)],
     ) catch { _ => fail db_err("get_shot") }
     match opt {
@@ -711,9 +785,12 @@ pub fn create_shot(
     let dur = if req.duration_ms >= 500 { req.duration_ms } else { 3000 }
     let caption = if req.caption_text.trim().is_empty() { req.narration } else { req.caption_text }
     let vo_vol = clamp_range(req.voiceover_volume, 0, 200, 100)
+    let trim_s = if req.trim_start_ms >= 0 { req.trim_start_ms } else { 0 }
+    let trim_e = if req.trim_end_ms > trim_s { req.trim_end_ms } else { 0 }
+    let sfx_vol = clamp_range(req.sfx_volume, 0, 200, 80)
 
     let _ = sql.exec(
-        "INSERT INTO shots(project_id, order_index, title, narration, visual_prompt, media_kind, media_path, bg_color, accent_color, motion, transition, duration_ms, caption_text, provider_used, cost_cents, voiceover_path, voiceover_url, voiceover_provider, voiceover_voice, voiceover_volume, overlay_path, overlay_url, overlay_style, lower_third_title, lower_third_subtitle) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', 0, ?, ?, '', '', ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO shots(project_id, order_index, title, narration, visual_prompt, media_kind, media_path, bg_color, accent_color, motion, transition, duration_ms, caption_text, provider_used, cost_cents, voiceover_path, voiceover_url, voiceover_provider, voiceover_voice, voiceover_volume, overlay_path, overlay_url, overlay_style, lower_third_title, lower_third_subtitle, trim_start_ms, trim_end_ms, sfx_path, sfx_url, sfx_volume) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', 0, ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
             sql.int(project_id),
             sql.int(next_order),
@@ -736,6 +813,11 @@ pub fn create_shot(
             sql.text(req.overlay_style.trim()),
             sql.text(req.lower_third_title.trim()),
             sql.text(req.lower_third_subtitle.trim()),
+            sql.int(trim_s),
+            sql.int(trim_e),
+            sql.text(req.sfx_path.trim()),
+            sql.text(req.sfx_url.trim()),
+            sql.int(sfx_vol),
         ],
     ) catch { _ => fail db_err("create_shot") }
 
@@ -753,8 +835,11 @@ pub fn update_shot(
     let _ = get_shot(project_id, shot_id)?
     let dur = if req.duration_ms >= 500 { req.duration_ms } else { 3000 }
     let vo_vol = clamp_range(req.voiceover_volume, 0, 200, 100)
+    let trim_s = if req.trim_start_ms >= 0 { req.trim_start_ms } else { 0 }
+    let trim_e = if req.trim_end_ms > trim_s { req.trim_end_ms } else { 0 }
+    let sfx_vol = clamp_range(req.sfx_volume, 0, 200, 80)
     let _ = sql.exec(
-        "UPDATE shots SET order_index = ?, title = ?, narration = ?, visual_prompt = ?, media_kind = ?, media_path = ?, bg_color = ?, accent_color = ?, motion = ?, transition = ?, duration_ms = ?, caption_text = ?, voiceover_path = ?, voiceover_url = ?, voiceover_volume = ?, overlay_path = ?, overlay_url = ?, overlay_style = ?, lower_third_title = ?, lower_third_subtitle = ? WHERE project_id = ? AND id = ?",
+        "UPDATE shots SET order_index = ?, title = ?, narration = ?, visual_prompt = ?, media_kind = ?, media_path = ?, bg_color = ?, accent_color = ?, motion = ?, transition = ?, duration_ms = ?, caption_text = ?, voiceover_path = ?, voiceover_url = ?, voiceover_volume = ?, overlay_path = ?, overlay_url = ?, overlay_style = ?, lower_third_title = ?, lower_third_subtitle = ?, trim_start_ms = ?, trim_end_ms = ?, sfx_path = ?, sfx_url = ?, sfx_volume = ? WHERE project_id = ? AND id = ?",
         [
             sql.int(req.order_index),
             sql.text(req.title.trim()),
@@ -776,6 +861,11 @@ pub fn update_shot(
             sql.text(req.overlay_style.trim()),
             sql.text(req.lower_third_title.trim()),
             sql.text(req.lower_third_subtitle.trim()),
+            sql.int(trim_s),
+            sql.int(trim_e),
+            sql.text(req.sfx_path.trim()),
+            sql.text(req.sfx_url.trim()),
+            sql.int(sfx_vol),
             sql.int(project_id),
             sql.int(shot_id),
         ],

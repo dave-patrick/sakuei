@@ -1,6 +1,6 @@
 namespace sakuei.ui
 
-/// Complete self-contained Quantos-styled Sakuei Studio web/desktop/Android-PWA interface (v0.3.1).
+/// Complete self-contained Quantos-styled Sakuei Studio web/desktop/Android-PWA interface (v0.4.0).
 pub const STUDIO_HTML: str = r####"<!doctype html>
 <html lang="en" data-theme="dark">
 <head>
@@ -505,6 +505,33 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     max-width: 100%;
     aspect-ratio: 9 / 16;
   }
+  .preview-frame.square {
+    width: auto;
+    height: 100%;
+    max-width: 100%;
+    aspect-ratio: 1 / 1;
+  }
+  .aspect-bar { display: flex; gap: 6px; flex-wrap: wrap; }
+  .aspect-bar .btn { flex: 1; min-width: 58px; justify-content: center; }
+  .render-progress {
+    display: none;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--line);
+    background: var(--bg-panel-2);
+    font-size: 11px;
+  }
+  .render-progress.active { display: block; }
+  .rp-track { height: 5px; background: var(--bg-input); border-radius: 99px; overflow: hidden; margin-top: 5px; }
+  .rp-fill { height: 100%; background: var(--accent); width: 0%; transition: width 0.25s ease; }
+  .audit-list { display: flex; flex-direction: column; gap: 5px; max-height: 180px; overflow-y: auto; }
+  .audit-row {
+    display: flex; align-items: center; gap: 8px; padding: 6px 8px;
+    border: 1px solid var(--line); border-radius: 6px; background: var(--bg-panel-2);
+    font-size: 11px;
+  }
+  .audit-row .ar-tool { font-family: var(--font-mono); color: var(--accent); font-weight: 600; white-space: nowrap; }
+  .audit-row .ar-detail { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-soft); }
+  .audit-row .ar-ms { font-family: var(--font-mono); color: var(--text-muted); white-space: nowrap; }
   .preview-bg {
     position: absolute;
     inset: 0;
@@ -1098,6 +1125,14 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
             <label class="label" for="projBrief">Creative Brief</label>
             <textarea class="input" id="projBrief" rows="3"></textarea>
           </div>
+          <div class="field">
+            <label class="label">Aspect Ratio Preset</label>
+            <div class="aspect-bar" id="aspectBar">
+              <button type="button" class="btn sm" data-aspect="16:9">16:9 HD</button>
+              <button type="button" class="btn sm" data-aspect="9:16">9:16 Vertical</button>
+              <button type="button" class="btn sm" data-aspect="1:1">1:1 Square</button>
+            </div>
+          </div>
           <div class="grid-3">
             <div class="field">
               <label class="label" for="projWidth">Width</label>
@@ -1178,11 +1213,23 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
               <label class="row" style="font-size:12px;color:var(--text-soft);cursor:pointer;white-space:nowrap;">
                 <input type="checkbox" id="chkBurnCaptions" checked /> Captions
               </label>
+              <select class="input" id="selCaptionStyle" style="width:auto;padding:2px 6px;height:26px;font-size:11.5px;" title="Caption burn-in style">
+                <option value="ass">ASS Highlight</option>
+                <option value="classic">Classic Bar</option>
+              </select>
               <label class="row" style="font-size:12px;color:var(--text-soft);cursor:pointer;white-space:nowrap;">
                 <input type="checkbox" id="chkForceDraft" checked /> Draft
               </label>
               <button class="btn sm" id="btnRenderDraft">Quick Draft</button>
             </div>
+          </div>
+
+          <div class="render-progress" id="renderProgressWrap">
+            <div class="row-between" style="font-size:11.5px;">
+              <span id="renderProgressMsg">Preparing FFmpeg render…</span>
+              <span class="mono" id="renderProgressPct">0%</span>
+            </div>
+            <div class="rp-track"><div class="rp-fill" id="renderProgressFill" style="width:0%;"></div></div>
           </div>
 
           <div class="monitor-stage">
@@ -1195,7 +1242,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
               <div class="pv-overlay" id="pvOverlay"><img id="pvOverlayImg" alt="Shot graphic overlay" /></div>
               <div class="pv-center-title" id="pvCenterTitle">
                 <h2 id="pvTitle">Select or create a shot</h2>
-                <p id="pvNarration">Sakuei Studio renders branded H.264 MP4s with neural voiceovers, xfade transitions, animated lower-thirds, and SRT subtitles.</p>
+                <p id="pvNarration">Sakuei Studio renders branded H.264 MP4s with neural voiceovers, xfade transitions, animated lower-thirds, and ASS/SRT subtitles.</p>
               </div>
               <div class="pv-lower-third" id="pvLowerThird" style="display:none;">
                 <div class="lt-title" id="pvLtTitle"></div>
@@ -1231,11 +1278,11 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
               <div class="track-lane" id="trackV1"></div>
             </div>
             <div class="track-row compact">
-              <div class="track-label"><strong>A1</strong><span>VOICE</span></div>
+              <div class="track-label"><strong>A1</strong><span>VO+SFX</span></div>
               <div class="track-lane" id="trackA1"></div>
             </div>
             <div class="track-row compact">
-              <div class="track-label"><strong>T1</strong><span>SRT</span></div>
+              <div class="track-label"><strong>T1</strong><span>ASS/SRT</span></div>
               <div class="track-lane" id="trackT1"></div>
             </div>
           </div>
@@ -1282,6 +1329,8 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
                 <option value="zoom_out">zoom_out</option>
                 <option value="pan_right">pan_right</option>
                 <option value="pan_left">pan_left</option>
+                <option value="ken_burns_tl">ken_burns_tl</option>
+                <option value="ken_burns_br">ken_burns_br</option>
                 <option value="static">static</option>
               </select>
             </div>
@@ -1300,11 +1349,21 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
               </select>
             </div>
           </div>
+          <div class="grid-2">
+            <div class="field">
+              <label class="label" for="shTrimStart">Trim In (ms)</label>
+              <input class="input mono" id="shTrimStart" type="number" min="0" step="100" value="0" />
+            </div>
+            <div class="field">
+              <label class="label" for="shTrimEnd" title="0 = auto (full shot duration)">Trim Out (ms)</label>
+              <input class="input mono" id="shTrimEnd" type="number" min="0" step="100" value="0" />
+            </div>
+          </div>
         </div>
 
         <div class="section-card">
           <div class="section-head">
-            <h3>Voiceover Audio</h3>
+            <h3>Voiceover &amp; SFX Audio</h3>
             <span class="badge" id="voBadge">None</span>
           </div>
           <div class="grid-tts">
@@ -1334,6 +1393,19 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
             <span class="mono muted" id="voVolLabel">100%</span>
           </div>
           <input type="range" id="shVoVol" min="0" max="200" value="100" />
+          <div style="border-top:1px solid var(--line);margin-top:4px;padding-top:8px;display:flex;flex-direction:column;gap:6px;">
+            <div class="row-between">
+              <span class="label" style="margin:0;">Shot SFX Layer</span>
+              <span class="mono muted" id="sfxVolLabel">80%</span>
+            </div>
+            <div class="row">
+              <input type="file" id="sfxUploadFile" accept="audio/*" hidden />
+              <button class="btn sm" id="btnUploadSfx">Attach SFX</button>
+              <button class="btn sm subtle" id="btnClearSfx">Clear</button>
+              <span class="muted mono" id="sfxStatusText" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;">No SFX</span>
+            </div>
+            <input type="range" id="shSfxVol" min="0" max="200" value="80" />
+          </div>
         </div>
 
         <div class="section-card">
@@ -1424,7 +1496,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
       <span id="sbResolution">1280×720 @ 30fps</span>
       <span id="sbDuration">0.0s</span>
       <span id="sbCost">$0.00</span>
-      <span>Sakuei v0.3.1 · Atomic 22</span>
+      <span>Sakuei v0.4.0 · Atomic 22</span>
     </div>
   </footer>
 
@@ -1701,10 +1773,13 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
 
       <div class="section-card">
         <div class="section-head">
-          <h3>Tool Limits &amp; Budget</h3>
-          <button class="btn sm primary" id="btnSaveMcpLimits">Save Limits</button>
+          <h3>Tool Limits &amp; Budget Guardrails</h3>
+          <div class="row">
+            <button class="btn sm" id="btnEstimateCost">Estimate Current Project</button>
+            <button class="btn sm primary" id="btnSaveMcpLimits">Save Limits</button>
+          </div>
         </div>
-        <div class="grid-3">
+        <div class="grid-2">
           <div class="field">
             <label class="label" for="mcpDenied">Denied tools (comma-separated)</label>
             <input class="input mono" id="mcpDenied" placeholder="sakuei_delete_project, sakuei_render_project" />
@@ -1713,11 +1788,18 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
             <label class="label" for="mcpAllowed">Allow-list only (blank = all)</label>
             <input class="input mono" id="mcpAllowed" placeholder="sakuei_list_projects, sakuei_get_project" />
           </div>
+        </div>
+        <div class="grid-2">
           <div class="field">
             <label class="label" for="mcpBudget">Per-project budget cap (cents, 0 = unlimited)</label>
             <input class="input mono" id="mcpBudget" type="number" min="0" value="0" />
           </div>
+          <div class="field">
+            <label class="label" for="mcpDailyBudget">24h global daily cap (cents, 0 = unlimited)</label>
+            <input class="input mono" id="mcpDailyBudget" type="number" min="0" value="0" />
+          </div>
         </div>
+        <div class="muted mono" id="mcpEstimateBox" style="font-size:11.5px;display:none;padding:6px 8px;border:1px solid var(--line);border-radius:5px;background:var(--bg-0);"></div>
       </div>
 
       <div class="grid-2">
@@ -1744,6 +1826,16 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
         </div>
         <div class="muted" id="mcpTestStatus">Loading registered MCP tools…</div>
         <div class="tool-list" id="mcpToolsList"></div>
+      </div>
+
+      <div class="section-card">
+        <div class="section-head">
+          <h3>MCP Audit Log</h3>
+          <button class="btn sm" id="btnRefreshAudit">Refresh Log</button>
+        </div>
+        <div class="audit-list" id="mcpAuditList">
+          <div class="muted" style="padding:8px;">No MCP tool calls recorded yet.</div>
+        </div>
       </div>
     </div>
     <div class="modal-foot">
@@ -1790,6 +1882,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     mcpConfig: null,
     mcpLimits: null,
     mcpTools: null,
+    mcpAudit: [],
     projects: [],
     bundle: null,
     selectedShotId: null,
@@ -1910,7 +2003,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
 
   async function bootstrap() {
     try {
-      const [health, pipelines, providers, ttsProviders, piper, stockProviders, fonts, brandPresets, mcpConfig, mcpLimits, mcpTools, projects] = await Promise.all([
+      const [health, pipelines, providers, ttsProviders, piper, stockProviders, fonts, brandPresets, mcpConfig, mcpLimits, mcpTools, mcpAudit, projects] = await Promise.all([
         api('/api/health'),
         api('/api/pipelines'),
         api('/api/providers'),
@@ -1922,6 +2015,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
         api('/api/mcp/config'),
         api('/api/mcp/limits').catch(() => null),
         api('/api/mcp/tools').catch(() => null),
+        api('/api/mcp/audit?limit=40').catch(() => []),
         api('/api/projects'),
       ]);
       state.health = health;
@@ -1935,6 +2029,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
       state.mcpConfig = mcpConfig;
       state.mcpLimits = mcpLimits;
       state.mcpTools = mcpTools;
+      state.mcpAudit = Array.isArray(mcpAudit) ? mcpAudit : [];
       state.projects = projects;
 
       renderHealth();
@@ -2081,6 +2176,10 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     $('projWidth').value = p.width;
     $('projHeight').value = p.height;
     $('projFps').value = p.fps;
+    const curAspect = (p.width === p.height) ? '1:1' : (p.height > p.width ? '9:16' : '16:9');
+    document.querySelectorAll('#aspectBar button[data-aspect]').forEach((b) =>
+      b.classList.toggle('active', b.dataset.aspect === curAspect)
+    );
     $('bgMusicVol').value = p.bg_music_volume;
     $('bgVolLabel').textContent = `${p.bg_music_volume}%`;
     $('bgMusicStatus').textContent = p.bg_music_path ? p.bg_music_path.split('/').pop() : 'No music track';
@@ -2216,9 +2315,12 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
       v1.appendChild(el);
 
       const voEl = document.createElement('div');
-      voEl.className = 'clip-vo' + (sh.voiceover_url ? ' has-audio' : '');
+      const hasSfx = Boolean(sh.sfx_path || sh.sfx_url);
+      voEl.className = 'clip-vo' + ((sh.voiceover_url || hasSfx) ? ' has-audio' : '');
       voEl.style.width = w + 'px';
-      voEl.textContent = sh.voiceover_url ? `VO · ${sh.voiceover_provider || 'audio'} (${sh.voiceover_volume}%)` : 'Silent bed';
+      const voPart = sh.voiceover_url ? `VO · ${sh.voiceover_provider || 'audio'} (${sh.voiceover_volume}%)` : '';
+      const sfxPart = hasSfx ? `SFX (${sh.sfx_volume ?? 80}%)` : '';
+      voEl.textContent = [voPart, sfxPart].filter(Boolean).join(' + ') || 'Silent bed';
       voEl.addEventListener('click', () => selectShot(sh.id));
       a1.appendChild(voEl);
 
@@ -2249,18 +2351,23 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     $('shMotion').value = sh.motion || 'zoom_in';
     const trVal = (sh.transition === 'slide') ? 'slideleft' : (sh.transition || 'fade');
     $('shTransition').value = trVal;
+    $('shTrimStart').value = sh.trim_start_ms || 0;
+    $('shTrimEnd').value = sh.trim_end_ms || 0;
     $('shVisualPrompt').value = sh.visual_prompt;
     $('shBgColor').value = sh.bg_color || '#0c131d';
     $('shAccentColor').value = sh.accent_color || '#78b6ff';
     $('mediaKindBadge').textContent = sh.media_kind;
 
-    // Voiceover
+    // Voiceover & SFX
     $('voBadge').textContent = sh.voiceover_url ? (sh.voiceover_provider || 'attached') : 'None';
     $('voBadge').className = 'badge ' + (sh.voiceover_url ? 'ok' : '');
     if (sh.voiceover_provider) $('ttsProvider').value = sh.voiceover_provider;
     $('ttsVoice').value = sh.voiceover_voice || 'en-us';
     $('shVoVol').value = sh.voiceover_volume ?? 100;
     $('voVolLabel').textContent = `${sh.voiceover_volume ?? 100}%`;
+    $('shSfxVol').value = sh.sfx_volume ?? 80;
+    $('sfxVolLabel').textContent = `${sh.sfx_volume ?? 80}%`;
+    $('sfxStatusText').textContent = sh.sfx_path ? sh.sfx_path.split('/').pop() : 'No SFX';
     const player = $('voAudioPlayer');
     if (sh.voiceover_url) {
       player.style.display = 'block';
@@ -2294,6 +2401,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     const bk = b.brand_kit;
     const frame = $('previewFrame');
     frame.classList.toggle('vertical', b.project.height > b.project.width);
+    frame.classList.toggle('square', b.project.width === b.project.height);
     frame.style.setProperty('--pv-primary', bk.primary_color || '#78b6ff');
 
     // Background
@@ -2445,6 +2553,11 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
       overlay_style: $('shOverlayStyle').value,
       lower_third_title: $('shLtTitle').value.trim(),
       lower_third_subtitle: $('shLtSub').value.trim(),
+      trim_start_ms: parseInt($('shTrimStart').value, 10) || 0,
+      trim_end_ms: parseInt($('shTrimEnd').value, 10) || 0,
+      sfx_path: sh.sfx_path || '',
+      sfx_url: sh.sfx_url || '',
+      sfx_volume: parseInt($('shSfxVol').value, 10) || 80,
       ...patch,
     };
     await apiJson(`/api/projects/${state.bundle.project.id}/shots/${sh.id}`, 'PUT', payload);
@@ -2490,6 +2603,17 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
       await loadProject(p.id);
       toast('Project settings saved');
     } catch (e) { toast(e.message, true); }
+  });
+
+  document.querySelectorAll('#aspectBar button[data-aspect]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!state.bundle) return;
+      try {
+        await apiJson(`/api/projects/${state.bundle.project.id}/aspect`, 'POST', { preset: btn.dataset.aspect });
+        await loadProject(state.bundle.project.id);
+        toast(`Aspect preset applied: ${btn.dataset.aspect}`);
+      } catch (e) { toast(e.message, true); }
+    });
   });
 
   $('btnAutoPlan').addEventListener('click', async () => {
@@ -2548,18 +2672,46 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
 
   async function runRender(forceDraft) {
     if (!state.bundle) return;
-    toast('Rendering branded H.264 MP4 (xfade + animated lower-thirds)…');
+    const pid = state.bundle.project.id;
+    const style = $('selCaptionStyle').value || 'ass';
+    const wrap = $('renderProgressWrap');
+    const msgEl = $('renderProgressMsg');
+    const pctEl = $('renderProgressPct');
+    const fillEl = $('renderProgressFill');
+    wrap.classList.add('active');
+    msgEl.textContent = 'Starting FFmpeg pipeline…';
+    pctEl.textContent = '2%';
+    fillEl.style.width = '2%';
+    toast(`Rendering H.264 MP4 (${style.toUpperCase()} captions + xfade)…`);
     $('btnRender').disabled = true;
+    const poller = setInterval(async () => {
+      try {
+        const pr = await api(`/api/projects/${pid}/render-progress`);
+        if (pr && typeof pr.percent === 'number' && pr.stage !== 'idle') {
+          msgEl.textContent = pr.message || pr.stage;
+          pctEl.textContent = `${pr.percent}%`;
+          fillEl.style.width = `${Math.max(2, Math.min(100, pr.percent))}%`;
+        }
+      } catch { /* ignore transient poll error */ }
+    }, 650);
     try {
-      await apiJson(`/api/projects/${state.bundle.project.id}/render`, 'POST', {
+      await apiJson(`/api/projects/${pid}/render`, 'POST', {
         force_draft: forceDraft,
         burn_captions: $('chkBurnCaptions').checked,
+        caption_style: style,
       });
-      await loadProject(state.bundle.project.id);
+      msgEl.textContent = 'Render complete';
+      pctEl.textContent = '100%';
+      fillEl.style.width = '100%';
+      await loadProject(pid);
       setMonitorTab('master');
       toast('Master MP4 rendered!');
     } catch (e) { toast(e.message, true); }
-    finally { $('btnRender').disabled = false; }
+    finally {
+      clearInterval(poller);
+      $('btnRender').disabled = false;
+      setTimeout(() => wrap.classList.remove('active'), 1800);
+    }
   }
   $('btnRender').addEventListener('click', () => runRender($('chkForceDraft').checked));
   $('btnRenderDraft').addEventListener('click', () => runRender(true));
@@ -2650,6 +2802,21 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
   $('btnClearVo').addEventListener('click', async () => {
     try { await saveCurrentShot({ voiceover_path: '', voiceover_url: '' }); toast('Voiceover cleared'); } catch (e) { toast(e.message, true); }
   });
+  $('shSfxVol').addEventListener('input', (e) => { $('sfxVolLabel').textContent = `${e.target.value}%`; });
+  $('btnUploadSfx').addEventListener('click', () => $('sfxUploadFile').click());
+  $('sfxUploadFile').addEventListener('change', async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    try {
+      const up = await uploadProjectFile(f, 'audio');
+      await saveCurrentShot({ sfx_path: up.path, sfx_url: up.url });
+      toast('Shot SFX attached');
+    } catch (err) { toast(err.message, true); }
+    e.target.value = '';
+  });
+  $('btnClearSfx').addEventListener('click', async () => {
+    try { await saveCurrentShot({ sfx_path: '', sfx_url: '' }); toast('Shot SFX cleared'); } catch (e) { toast(e.message, true); }
+  });
 
   // Dropzones
   function wireDropzone(zoneId, inputId, handler) {
@@ -2719,7 +2886,7 @@ DURATION: 4500
 
 ## Full MCP Agentic Control
 VO: Control every scene, voiceover, approval gate, and H.264 render directly from your AI agent over MCP.
-CAPTION: 24 native MCP tools over stdio & HTTP
+CAPTION: 27 native MCP tools over stdio & HTTP
 LOWER_THIRD: MCP JSON-RPC 2.0 | Auto / Gated / Readonly
 DURATION: 4200`;
 
@@ -2954,11 +3121,40 @@ DURATION: 4200`;
   $('stockQuery').addEventListener('keydown', (e) => { if (e.key === 'Enter') searchStock(); });
 
   // MCP CONTROL CENTER MODAL
+  function escHtml(s) {
+    return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
   function renderMcpTools(tools, note) {
     $('mcpTestStatus').textContent = note;
     $('mcpToolsList').innerHTML = tools.map((t) =>
-      `<div class="tool-chip"><div class="tn">${t.name}</div><div class="td">${t.description}</div></div>`
+      `<div class="tool-chip"><div class="tn">${escHtml(t.name)}</div><div class="td">${escHtml(t.description)}</div></div>`
     ).join('');
+  }
+
+  function renderMcpAudit(rows) {
+    const list = $('mcpAuditList');
+    if (!rows || !rows.length) {
+      list.innerHTML = '<div class="muted" style="padding:8px;">No MCP tool calls recorded yet.</div>';
+      return;
+    }
+    list.innerHTML = rows.map((r) => {
+      const bdg = r.status === 'ok' ? 'ok' : (r.status === 'blocked' ? 'warn' : 'danger');
+      return `<div class="audit-row">
+        <span class="badge ${bdg}">${escHtml(r.status)}</span>
+        <span class="mono" style="font-weight:600;">${escHtml(r.tool_name)}</span>
+        <span class="muted mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(r.detail || r.args_summary)}</span>
+        <span class="mono muted">${r.duration_ms || 0}ms</span>
+      </div>`;
+    }).join('');
+  }
+
+  async function refreshMcpAudit() {
+    try {
+      const rows = await api('/api/mcp/audit?limit=40');
+      state.mcpAudit = Array.isArray(rows) ? rows : [];
+      renderMcpAudit(state.mcpAudit);
+    } catch (e) { toast('Audit log refresh failed: ' + e.message, true); }
   }
 
   async function openMcpModal() {
@@ -2975,6 +3171,7 @@ DURATION: 4200`;
       $('mcpDenied').value = state.mcpLimits.denied_tools || '';
       $('mcpAllowed').value = state.mcpLimits.allowed_tools || '';
       $('mcpBudget').value = state.mcpLimits.project_budget_cents || 0;
+      $('mcpDailyBudget').value = state.mcpLimits.daily_budget_cents || 0;
     }
 
     const dataDir = (state.health && state.health.data_dir) || './sakuei-data';
@@ -2985,12 +3182,13 @@ DURATION: 4200`;
     }, null, 2);
 
     const origin = window.location.origin;
-    $('mcpHttpSnippet').textContent = `HTTP JSON-RPC 2.0:\nPOST ${origin}/mcp\n\nAndroid / LAN Companion:\nsakuei serve --host 0.0.0.0 --port 7842\nOpen http://<desktop-ip>:7842 on Android\nand tap "Install App" (PWA).`;
+    $('mcpHttpSnippet').textContent = `HTTP JSON-RPC 2.0:\nPOST ${origin}/mcp\n\nAndroid / LAN Companion:\nsakuei serve --host 0.0.0.0 --port 7842\nOpen http://<desktop-ip>:7842 on Android\nor use Discover LAN in the Android app.`;
 
     if (state.mcpTools && state.mcpTools.tools) {
       const cached = state.mcpTools.tools;
       renderMcpTools(cached, `${cached.length} native Sakuei MCP tools registered (policy: ${$('mcpPolicyMode').value}).`);
     }
+    renderMcpAudit(state.mcpAudit);
     openModal('mcpModal');
 
     try {
@@ -2999,6 +3197,7 @@ DURATION: 4200`;
       $('mcpDenied').value = lim.denied_tools || '';
       $('mcpAllowed').value = lim.allowed_tools || '';
       $('mcpBudget').value = lim.project_budget_cents || 0;
+      $('mcpDailyBudget').value = lim.daily_budget_cents || 0;
     } catch (e) { /* keep cached limits */ }
 
     try {
@@ -3011,8 +3210,22 @@ DURATION: 4200`;
         $('mcpTestStatus').textContent = 'Could not load tool registry: ' + e.message;
       }
     }
+
+    refreshMcpAudit();
   }
   $('btnMcp').addEventListener('click', openMcpModal);
+  $('btnRefreshAudit').addEventListener('click', refreshMcpAudit);
+  $('btnEstimateCost').addEventListener('click', async () => {
+    if (!state.bundle) return;
+    try {
+      const est = await api(`/api/projects/${state.bundle.project.id}/estimate`);
+      const box = $('mcpEstimateBox');
+      box.style.display = 'block';
+      const statusTxt = est.within_budget ? 'WITHIN BUDGET' : 'EXCEEDS CAP';
+      box.textContent = `${statusTxt} · ${est.shot_count} shots (${est.media_provider} / ${est.tts_provider}) · Est. media: ${fmtMoney(est.estimated_media_cents)} · Est. TTS: ${fmtMoney(est.estimated_tts_cents)} · Total est: ${fmtMoney(est.estimated_total_cents)} · Project spent: ${fmtMoney(est.already_spent_cents)} · 24h global: ${fmtMoney(est.daily_spent_cents)}`;
+      toast(`Cost estimate: ${fmtMoney(est.estimated_total_cents)} (${statusTxt})`);
+    } catch (e) { toast('Estimate failed: ' + e.message, true); }
+  });
   $('btnSaveMcpConfig').addEventListener('click', async () => {
     try {
       state.mcpConfig = await apiJson('/api/mcp/config', 'PUT', {
@@ -3034,9 +3247,10 @@ DURATION: 4200`;
         denied_tools: $('mcpDenied').value.trim(),
         allowed_tools: $('mcpAllowed').value.trim(),
         project_budget_cents: parseInt($('mcpBudget').value, 10) || 0,
+        daily_budget_cents: parseInt($('mcpDailyBudget').value, 10) || 0,
       });
       state.mcpLimits = l;
-      toast(`MCP limits saved (cap ${l.project_budget_cents}c)`);
+      toast(`MCP limits saved (proj ${l.project_budget_cents}c / 24h ${l.daily_budget_cents}c)`);
     } catch (e) { toast(e.message, true); }
   });
   $('btnCopyStdio').addEventListener('click', () => {
@@ -3053,6 +3267,7 @@ DURATION: 4200`;
       const rpc = await apiJson('/mcp', 'POST', { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} });
       const tools = (rpc && rpc.result && rpc.result.tools) || [];
       renderMcpTools(tools, `Live POST /mcp verified! ${tools.length} tools active (policy: ${$('mcpPolicyMode').value}).`);
+      refreshMcpAudit();
     } catch (e) {
       $('mcpTestStatus').textContent = `Direct POST /mcp blocked by client (${e.message}); showing registered tools from /api/mcp/tools.`;
     }

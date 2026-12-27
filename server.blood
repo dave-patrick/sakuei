@@ -44,6 +44,10 @@ priv const R_BRAND_PRESET_DELETE: u32 = 41u32
 priv const R_PROJECT_BRAND_APPLY_PRESET: u32 = 42u32
 priv const R_MCP_LIMITS_GET: u32 = 43u32
 priv const R_MCP_LIMITS_PUT: u32 = 44u32
+priv const R_MCP_AUDIT: u32 = 45u32
+priv const R_PROJECT_ESTIMATE: u32 = 46u32
+priv const R_PROJECT_RENDER_PROGRESS: u32 = 47u32
+priv const R_PROJECT_ASPECT: u32 = 48u32
 
 priv const MAX_UPLOAD_BYTES: u64 = 52_428_800u64
 
@@ -185,7 +189,7 @@ priv fn handle_health(data_dir: str) -> http.Response needs {
     http.Response.json(200u16, sakuei.model.HealthResp {
         ok: true
         app: "Sakuei Studio"
-        version: "0.3.1"
+        version: "0.4.0"
         ffmpeg_available: ff_ok
         ffmpeg_version: move ff_ver
         espeak_available: espeak_ok
@@ -537,12 +541,13 @@ priv fn handle_render_project(
             message: "Required approval gates must be approved before master render (or pass force_draft: true)"
         })
     }
-    let outcome = sakuei.renderer.render_project(
+    let outcome = sakuei.renderer.render_project_styled(
         bundle.project,
         bundle.brand_kit,
         bundle.shots,
         data_dir,
         body.burn_captions,
+        body.caption_style,
     ) catch { e => return err_response(e) }
 
     let job = sakuei.store.record_render_job(
@@ -652,12 +657,16 @@ pub layer SakueiApp(data_dir: str): http.App needs {
         b.add(.Get, "/api/mcp/tools", R_MCP_TOOLS)?
         b.add(.Get, "/api/mcp/limits", R_MCP_LIMITS_GET)?
         b.add(.Put, "/api/mcp/limits", R_MCP_LIMITS_PUT)?
+        b.add(.Get, "/api/mcp/audit", R_MCP_AUDIT)?
         b.add(.Post, "/mcp", R_MCP_RPC)?
         b.add(.Get, "/api/projects", R_PROJECTS_LIST)?
         b.add(.Post, "/api/projects", R_PROJECTS_CREATE)?
         b.add(.Get, "/api/projects/{id}", R_PROJECT_GET)?
         b.add(.Put, "/api/projects/{id}", R_PROJECT_UPDATE)?
         b.add(.Delete, "/api/projects/{id}", R_PROJECT_DELETE)?
+        b.add(.Post, "/api/projects/{id}/aspect", R_PROJECT_ASPECT)?
+        b.add(.Get, "/api/projects/{id}/estimate", R_PROJECT_ESTIMATE)?
+        b.add(.Get, "/api/projects/{id}/render-progress", R_PROJECT_RENDER_PROGRESS)?
         b.add(.Post, "/api/projects/{id}/plan", R_PROJECT_PLAN)?
         b.add(.Post, "/api/projects/{id}/script", R_PROJECT_SCRIPT)?
         b.add(.Get, "/api/projects/{id}/brand", R_PROJECT_BRAND_GET)?
@@ -797,6 +806,36 @@ pub layer SakueiApp(data_dir: str): http.App needs {
                 let body = decode_json_body<sakuei.model.UpdateMcpLimitsReq>(req) catch { e => return err_response(e) }
                 let l = sakuei.store.update_mcp_limits(body) catch { e => return err_response(e) }
                 http.Response.json(200u16, l)
+            }
+            45u32 => {
+                let logs = sakuei.store.list_mcp_audit(50) catch { e => return err_response(e) }
+                http.Response.json(200u16, logs)
+            }
+            46u32 => {
+                let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+                let est = sakuei.mcp.estimate_project_cost(id, "", "") catch { e => return err_response(e) }
+                http.Response.json(200u16, est)
+            }
+            47u32 => {
+                let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+                http.Response.json(200u16, sakuei.renderer.read_render_progress(id, data_dir))
+            }
+            48u32 => {
+                let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+                let body = decode_json_body<sakuei.model.SetAspectPresetReq>(req) catch { e => return err_response(e) }
+                let (w, h) = sakuei.renderer.aspect_preset_dims(body.preset)
+                let cur = sakuei.store.get_project(id) catch { e => return err_response(e) }
+                let updated = sakuei.store.update_project(id, sakuei.model.UpdateProjectReq {
+                    title: cur.title
+                    brief: cur.brief
+                    status: cur.status
+                    width: w
+                    height: h
+                    fps: cur.fps
+                    bg_music_path: cur.bg_music_path
+                    bg_music_volume: cur.bg_music_volume
+                }) catch { e => return err_response(e) }
+                http.Response.json(200u16, updated)
             }
             _ => http.Response.json(404u16, sakuei.model.ErrorResp { error: "Not found" })
         }

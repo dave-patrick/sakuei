@@ -3,7 +3,9 @@ package com.atomic22.sakuei
 import android.content.Context
 import android.graphics.Color
 import android.webkit.WebView
+import android.widget.TextView
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -26,7 +28,18 @@ class MainActivityTest {
     }
 
     @Test
-    fun mainActivity_configuresQuantosChromeAndWebView() {
+    fun lanDiscoveryHelpers_formatUrlsAndFilterServices() {
+        assertEquals("http://192.168.1.42:7842", MainActivity.formatServiceUrl("192.168.1.42", 7842))
+        assertEquals("http://192.168.1.42:7842", MainActivity.formatServiceUrl("192.168.1.42", 0))
+        assertEquals("http://[fe80::1]:7842", MainActivity.formatServiceUrl("fe80::1", 7842))
+
+        assertTrue(MainActivity.isSakueiService("Studio-Desktop", "_sakuei._tcp."))
+        assertTrue(MainActivity.isSakueiService("Sakuei Studio", "_http._tcp."))
+        assertFalse(MainActivity.isSakueiService("HP Printer", "_http._tcp."))
+    }
+
+    @Test
+    fun mainActivity_configuresQuantosChromeWebViewAndLanDiscovery() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val activity = controller.get()
 
@@ -38,7 +51,11 @@ class MainActivityTest {
         assertNotNull("WebView should be mounted", webView)
         assertTrue(webView!!.settings.javaScriptEnabled)
         assertTrue(webView.settings.domStorageEnabled)
-        assertTrue(webView.settings.userAgentString.contains("SakueiAndroid/0.3.1"))
+        assertTrue(webView.settings.userAgentString.contains("SakueiAndroid/0.4.0"))
+
+        val texts = collectTextViews(root)
+        assertTrue("Expected DISCOVER LAN button", texts.any { it == "DISCOVER LAN" })
+        assertTrue("Expected CHANGE SERVER button", texts.any { it == "CHANGE SERVER" })
     }
 
     @Test
@@ -55,6 +72,7 @@ class MainActivityTest {
         val webView = findWebView(root)
         assertNotNull(webView)
         assertEquals("http://100.64.0.12:7842", webView!!.url)
+        assertTrue(collectTextViews(root).any { it.contains("100.64.0.12:7842") })
     }
 
     private fun findWebView(group: android.view.ViewGroup): WebView? {
@@ -67,5 +85,15 @@ class MainActivityTest {
             }
         }
         return null
+    }
+
+    private fun collectTextViews(group: android.view.ViewGroup): List<String> {
+        val out = mutableListOf<String>()
+        for (i in 0 until group.childCount) {
+            val child = group.getChildAt(i)
+            if (child is TextView) out.add(child.text.toString())
+            if (child is android.view.ViewGroup) out.addAll(collectTextViews(child))
+        }
+        return out
     }
 }

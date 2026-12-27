@@ -312,6 +312,42 @@ priv const TOOLS_CATALOG_JSON: str = r####"[
         "voice_id": { "type": "string", "default": "en_US-lessac-medium" }
       }
     }
+  },
+  {
+    "name": "sakuei_set_aspect_preset",
+    "description": "Apply an aspect-ratio preset (16:9, 16:9-hd, 9:16, 9:16-hd, 1:1, 1:1-sm) to a project with automatic Brand Kit safe-area framing.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project_id": { "type": "integer" },
+        "preset": { "type": "string", "enum": ["16:9", "16:9-hd", "9:16", "9:16-hd", "1:1", "1:1-sm"] }
+      },
+      "required": ["project_id", "preset"]
+    }
+  },
+  {
+    "name": "sakuei_estimate_project_cost",
+    "description": "Dry-run cost estimator: calculates projected media + TTS spend against both per-project and 24-hour global daily budget caps.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project_id": { "type": "integer" },
+        "media_provider": { "type": "string" },
+        "tts_provider": { "type": "string" }
+      },
+      "required": ["project_id"]
+    }
+  },
+  {
+    "name": "sakuei_get_render_progress",
+    "description": "Read live FFmpeg render progress (stage, percent, current_shot, total_shots, message) for a project.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project_id": { "type": "integer" }
+      },
+      "required": ["project_id"]
+    }
   }
 ]"####
 
@@ -320,7 +356,8 @@ priv const RESOURCES_CATALOG_JSON: str = r####"[
   { "uri": "sakuei://pipelines", "name": "YAML Pipeline Templates", "mimeType": "application/json" },
   { "uri": "sakuei://projects", "name": "All Sakuei Projects", "mimeType": "application/json" },
   { "uri": "sakuei://mcp-config", "name": "Active MCP Policy Configuration", "mimeType": "application/json" },
-  { "uri": "sakuei://mcp-limits", "name": "MCP Tool Allow/Deny Lists and Budget Cap", "mimeType": "application/json" }
+  { "uri": "sakuei://mcp-limits", "name": "MCP Tool Allow/Deny Lists and Budget Caps", "mimeType": "application/json" },
+  { "uri": "sakuei://mcp-audit", "name": "Recent MCP Tool Audit Log", "mimeType": "application/json" }
 ]"####
 
 priv const PROMPTS_CATALOG_JSON: str = r####"[
@@ -398,7 +435,7 @@ priv fn require_tool_permitted(limits: sakuei.model.McpLimits, name: str) fails 
     }
 }
 
-priv fn require_budget(limits: sakuei.model.McpLimits, project_id: i64) needs { sql.Db } fails { sakuei.model.SakueiError } {
+priv fn require_budget(limits: sakuei.model.McpLimits, project_id: i64) needs { sql.Db, std.sys.Clock } fails { sakuei.model.SakueiError } {
     if limits.project_budget_cents > 0 {
         let spent = sakuei.store.project_spend_cents(project_id)?
         if spent >= limits.project_budget_cents {
@@ -406,6 +443,66 @@ priv fn require_budget(limits: sakuei.model.McpLimits, project_id: i64) needs { 
                 message: "Project budget cap reached (spent ${spent}c of ${limits.project_budget_cents}c). Raise it in Sakuei Studio > MCP > Tool Limits."
             }
         }
+    }
+    if limits.daily_budget_cents > 0 {
+        let daily = sakuei.store.global_daily_spend_cents()?
+        if daily >= limits.daily_budget_cents {
+            fail sakuei.model.SakueiError.GateBlocked {
+                message: "Global 24h daily budget cap reached (spent ${daily}c of ${limits.daily_budget_cents}c). Raise it in Sakuei Studio > MCP > Tool Limits."
+            }
+        }
+    }
+}
+
+/// Estimates projected cloud media and TTS cost for a project against per-project and 24h global caps.
+pub fn estimate_project_cost(
+    project_id: i64,
+    media_provider_override: str,
+    tts_provider_override: str,
+) -> sakuei.model.ProjectCostEstimate needs {
+    sql.Db,
+    std.sys.Clock,
+    sakuei.providers.MediaProvider,
+    sakuei.tts.VoiceProvider,
+} fails { sakuei.model.SakueiError } {
+    let _ = sakuei.store.get_project(project_id)?
+    let shots = sakuei.store.list_shots(project_id)?
+    let cfg = sakuei.store.get_mcp_config()?
+    let limits = sakuei.store.get_mcp_limits()?
+    let mp = if !media_provider_override.trim().is_empty() { media_provider_override.trim() } else { cfg.default_media_provider }
+    let tp = if !tts_provider_override.trim().is_empty() { tts_provider_override.trim() } else { cfg.default_tts_provider }
+
+    let media_unit: i64 = 0
+    for p in sakuei.providers.MediaProvider.list_providers() {
+        if p.id == mp { media_unit = p.est_cents_per_shot }
+    }
+    let tts_unit: i64 = 0
+    for t in sakuei.tts.VoiceProvider.list_providers() {
+        if t.id == tp { tts_unit = t.est_cents_per_shot }
+    }
+
+    let shot_count = shots.len().to_i64()
+    let est_media = shot_count * media_unit
+    let est_tts = shot_count * tts_unit
+    let est_total = est_media + est_tts
+    let already_spent = sakuei.store.project_spend_cents(project_id)?
+    let daily_spent = sakuei.store.global_daily_spend_cents()?
+    let ok_proj = limits.project_budget_cents <= 0 || (already_spent + est_total) <= limits.project_budget_cents
+    let ok_daily = limits.daily_budget_cents <= 0 || (daily_spent + est_total) <= limits.daily_budget_cents
+
+    sakuei.model.ProjectCostEstimate {
+        project_id: project_id
+        shot_count: shot_count
+        media_provider: mp.clone()
+        tts_provider: tp.clone()
+        estimated_media_cents: est_media
+        estimated_tts_cents: est_tts
+        estimated_total_cents: est_total
+        already_spent_cents: already_spent
+        project_budget_cents: limits.project_budget_cents
+        daily_spent_cents: daily_spent
+        daily_budget_cents: limits.daily_budget_cents
+        within_budget: ok_proj && ok_daily
     }
 }
 
@@ -463,7 +560,7 @@ priv fn dispatch_tool(
         return std.json.encode(sakuei.model.HealthResp {
             ok: true
             app: "Sakuei Studio"
-            version: "0.3.1"
+            version: "0.4.0"
             ffmpeg_available: ff_ok
             ffmpeg_version: move ff_ver
             espeak_available: espeak_ok
@@ -628,6 +725,11 @@ priv fn dispatch_tool(
             overlay_style: cursor_opt_str(args, "overlay_style", "none")
             lower_third_title: cursor_opt_str(args, "lower_third_title", "")
             lower_third_subtitle: cursor_opt_str(args, "lower_third_subtitle", "")
+            trim_start_ms: cursor_opt_i64(args, "trim_start_ms", 0)
+            trim_end_ms: cursor_opt_i64(args, "trim_end_ms", 0)
+            sfx_path: cursor_opt_str(args, "sfx_path", "")
+            sfx_url: cursor_opt_str(args, "sfx_url", "")
+            sfx_volume: cursor_opt_i64(args, "sfx_volume", 80)
         }
         return std.json.encode(sakuei.store.create_shot(pid, req)?)
     }
@@ -658,6 +760,11 @@ priv fn dispatch_tool(
             overlay_style: cursor_opt_str(args, "overlay_style", cur.overlay_style)
             lower_third_title: cursor_opt_str(args, "lower_third_title", cur.lower_third_title)
             lower_third_subtitle: cursor_opt_str(args, "lower_third_subtitle", cur.lower_third_subtitle)
+            trim_start_ms: cursor_opt_i64(args, "trim_start_ms", cur.trim_start_ms)
+            trim_end_ms: cursor_opt_i64(args, "trim_end_ms", cur.trim_end_ms)
+            sfx_path: cursor_opt_str(args, "sfx_path", cur.sfx_path)
+            sfx_url: cursor_opt_str(args, "sfx_url", cur.sfx_url)
+            sfx_volume: cursor_opt_i64(args, "sfx_volume", cur.sfx_volume)
         }
         return std.json.encode(sakuei.store.update_shot(pid, sid, req)?)
     }
@@ -793,6 +900,7 @@ priv fn dispatch_tool(
         let pid = cursor_opt_i64(args, "project_id", 0)
         let force_draft = cursor_opt_bool(args, "force_draft", false)
         let burn = cursor_opt_bool(args, "burn_captions", true)
+        let cap_style = cursor_opt_str(args, "caption_style", "ass")
         let bundle = sakuei.store.get_project_bundle(pid)?
         let allow_draft = force_draft && cfg.policy_mode != "gated"
         if !allow_draft && !bundle.all_gates_approved {
@@ -800,7 +908,7 @@ priv fn dispatch_tool(
                 message: "Cannot render: required approval gates are not approved (MCP policy='${cfg.policy_mode}')."
             }
         }
-        let out = sakuei.renderer.render_project(bundle.project, bundle.brand_kit, bundle.shots, data_dir, burn)?
+        let out = sakuei.renderer.render_project_styled(bundle.project, bundle.brand_kit, bundle.shots, data_dir, burn, cap_style)?
         let job = sakuei.store.record_render_job(
             pid,
             sakuei.model.RecordRenderJobReq {
@@ -852,6 +960,37 @@ priv fn dispatch_tool(
         return std.json.encode(sakuei.tts.install_piper_voice(vid, data_dir)?)
     }
 
+    if name == "sakuei_set_aspect_preset" {
+        require_writable(cfg, name)?
+        let pid = cursor_opt_i64(args, "project_id", 0)
+        let preset = cursor_opt_str(args, "preset", "16:9")
+        let (w, h) = sakuei.renderer.aspect_preset_dims(preset)
+        let cur = sakuei.store.get_project(pid)?
+        let updated = sakuei.store.update_project(pid, sakuei.model.UpdateProjectReq {
+            title: cur.title
+            brief: cur.brief
+            status: cur.status
+            width: w
+            height: h
+            fps: cur.fps
+            bg_music_path: cur.bg_music_path
+            bg_music_volume: cur.bg_music_volume
+        })?
+        return std.json.encode(updated)
+    }
+
+    if name == "sakuei_estimate_project_cost" {
+        let pid = cursor_opt_i64(args, "project_id", 0)
+        let mp = cursor_opt_str(args, "media_provider", "")
+        let tp = cursor_opt_str(args, "tts_provider", "")
+        return std.json.encode(estimate_project_cost(pid, mp, tp)?)
+    }
+
+    if name == "sakuei_get_render_progress" {
+        let pid = cursor_opt_i64(args, "project_id", 0)
+        return std.json.encode(sakuei.renderer.read_render_progress(pid, data_dir))
+    }
+
     fail sakuei.model.SakueiError.NotFound { message: "Unknown MCP tool '$name'" }
 }
 
@@ -872,6 +1011,9 @@ priv fn read_resource(
     if uri == "sakuei://mcp-limits" {
         return std.json.encode(sakuei.store.get_mcp_limits()?)
     }
+    if uri == "sakuei://mcp-audit" {
+        return std.json.encode(sakuei.store.list_mcp_audit(50)?)
+    }
     if uri == "sakuei://mcp-config" {
         return std.json.encode(sakuei.store.get_mcp_config()?)
     }
@@ -882,7 +1024,7 @@ priv fn read_resource(
         return std.json.encode(sakuei.model.HealthResp {
             ok: true
             app: "Sakuei Studio"
-            version: "0.3.1"
+            version: "0.4.0"
             ffmpeg_available: ff_ok
             ffmpeg_version: move ff_ver
             espeak_available: espeak_ok
@@ -894,6 +1036,22 @@ priv fn read_resource(
         })
     }
     fail sakuei.model.SakueiError.NotFound { message: "Unknown MCP resource '$uri'" }
+}
+
+priv fn truncate_summary(raw: str, max_bytes: u64) -> str {
+    let bs = std.bytes.of_str(raw)
+    if bs.len() <= max_bytes {
+        return raw.clone()
+    }
+    let out: Vec<u8> = []
+    for i in 0..max_bytes {
+        out.push(bs[i])
+    }
+    let prefix = match (try std.text.from_utf8_slice(out.view_of())) {
+        .Ok(s) => move s
+        .Err(_) => ""
+    }
+    "${prefix}..."
 }
 
 /// Handles a single JSON-RPC 2.0 MCP message (shared by both `sakuei mcp` stdio and `POST /mcp` HTTP).
@@ -943,7 +1101,7 @@ pub fn handle_jsonrpc_message(
     }
 
     if method == "initialize" {
-        let init_res = "{\"protocolVersion\":\"${PROTOCOL_VERSION}\",\"capabilities\":{\"tools\":{\"listChanged\":false},\"resources\":{\"subscribe\":false,\"listChanged\":false},\"prompts\":{\"listChanged\":false}},\"serverInfo\":{\"name\":\"sakuei\",\"version\":\"0.3.1\"}}"
+        let init_res = "{\"protocolVersion\":\"${PROTOCOL_VERSION}\",\"capabilities\":{\"tools\":{\"listChanged\":false},\"resources\":{\"subscribe\":false,\"listChanged\":false},\"prompts\":{\"listChanged\":false}},\"serverInfo\":{\"name\":\"sakuei\",\"version\":\"0.4.0\"}}"
         return .Some(ok_envelope(id_raw, init_res))
     }
 
@@ -1007,9 +1165,42 @@ pub fn handle_jsonrpc_message(
             .Ok(.Some(a)) => a
             _ => std.json.Cursor.new(empty_obj.view_of())
         }
+        let args_raw = match (try args.raw()) {
+            .Ok(rb) => match (try std.text.from_utf8_slice(rb)) {
+                .Ok(s) => truncate_summary(s, 180u64)
+                .Err(_) => "{}"
+            }
+            .Err(_) => "{}"
+        }
+        let start_ns = std.time.wall_ns()
         match (try dispatch_tool(tname, args, data_dir)) {
-            .Ok(result_json) => return .Some(tool_text_result(id_raw, result_json, false))
-            .Err(e) => return .Some(tool_text_result(id_raw, sakuei.model.describe_error(e), true))
+            .Ok(result_json) => {
+                let dur_ms = (std.time.wall_ns() - start_ns) / 1_000_000
+                sakuei.store.record_mcp_audit(sakuei.model.RecordMcpAuditReq {
+                    tool_name: tname.clone()
+                    args_summary: args_raw
+                    status: "ok"
+                    detail: "completed"
+                    duration_ms: if dur_ms < 0 { 0 } else { dur_ms }
+                })
+                return .Some(tool_text_result(id_raw, result_json, false))
+            }
+            .Err(e) => {
+                let dur_ms = (std.time.wall_ns() - start_ns) / 1_000_000
+                let msg = sakuei.model.describe_error(e)
+                let st = match e {
+                    .GateBlocked { .. } => "blocked"
+                    _ => "error"
+                }
+                sakuei.store.record_mcp_audit(sakuei.model.RecordMcpAuditReq {
+                    tool_name: tname.clone()
+                    args_summary: args_raw
+                    status: st
+                    detail: truncate_summary(msg, 180u64)
+                    duration_ms: if dur_ms < 0 { 0 } else { dur_ms }
+                })
+                return .Some(tool_text_result(id_raw, msg, true))
+            }
         }
     }
 

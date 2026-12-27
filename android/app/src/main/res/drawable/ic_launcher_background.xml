@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Quantos charcoal full-bleed adaptive icon background -->
+    <path
+        android:fillColor="#202123"
+        android:pathData="M0,0h108v108H0z" />
+    <path
+        android:fillColor="#252628"
+        android:pathData="M0,0h108v54H0z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#34373c"
+        android:strokeWidth="1.5"
+        android:pathData="M18,18h72v72H18z" />
+</vector>

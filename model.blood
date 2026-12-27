@@ -117,6 +117,11 @@ pub struct Shot {
     pub overlay_style: str
     pub lower_third_title: str
     pub lower_third_subtitle: str
+    pub trim_start_ms: i64 = 0
+    pub trim_end_ms: i64 = 0
+    pub sfx_path: str = ""
+    pub sfx_url: str = ""
+    pub sfx_volume: i64 = 80
 }
 
 @derive(sql.Row, std.Json, Eq)
@@ -371,6 +376,7 @@ pub struct McpLimits {
     pub denied_tools: str
     pub allowed_tools: str
     pub project_budget_cents: i64
+    pub daily_budget_cents: i64 = 0
     pub updated_at: i64
 }
 
@@ -379,6 +385,59 @@ pub struct UpdateMcpLimitsReq {
     pub denied_tools: str = ""
     pub allowed_tools: str = ""
     pub project_budget_cents: i64 = 0
+    pub daily_budget_cents: i64 = 0
+}
+
+@derive(sql.Row, std.Json, Eq)
+pub struct McpAuditEntry {
+    pub id: i64
+    pub tool_name: str
+    pub args_summary: str
+    pub status: str
+    pub detail: str
+    pub duration_ms: i64
+    pub created_at: i64
+}
+
+@derive(Eq)
+pub struct RecordMcpAuditReq {
+    pub tool_name: str
+    pub args_summary: str
+    pub status: str
+    pub detail: str
+    pub duration_ms: i64
+}
+
+@derive(std.Json, Eq)
+pub struct RenderProgress {
+    pub project_id: i64
+    pub stage: str
+    pub percent: i64
+    pub current_shot: i64
+    pub total_shots: i64
+    pub message: str
+    pub updated_at: i64
+}
+
+@derive(std.Json, Eq)
+pub struct ProjectCostEstimate {
+    pub project_id: i64
+    pub shot_count: i64
+    pub media_provider: str
+    pub tts_provider: str
+    pub estimated_media_cents: i64
+    pub estimated_tts_cents: i64
+    pub estimated_total_cents: i64
+    pub already_spent_cents: i64
+    pub project_budget_cents: i64
+    pub daily_spent_cents: i64
+    pub daily_budget_cents: i64
+    pub within_budget: bool
+}
+
+@derive(std.Json, Eq)
+pub struct SetAspectPresetReq {
+    pub preset: str
 }
 
 @derive(std.Json, Eq)
@@ -419,6 +478,11 @@ pub struct CreateShotReq {
     pub overlay_style: str = "none"
     pub lower_third_title: str = ""
     pub lower_third_subtitle: str = ""
+    pub trim_start_ms: i64 = 0
+    pub trim_end_ms: i64 = 0
+    pub sfx_path: str = ""
+    pub sfx_url: str = ""
+    pub sfx_volume: i64 = 80
 }
 
 @derive(std.Json, Eq)
@@ -443,6 +507,11 @@ pub struct UpdateShotReq {
     pub overlay_style: str = "none"
     pub lower_third_title: str = ""
     pub lower_third_subtitle: str = ""
+    pub trim_start_ms: i64 = 0
+    pub trim_end_ms: i64 = 0
+    pub sfx_path: str = ""
+    pub sfx_url: str = ""
+    pub sfx_volume: i64 = 80
 }
 
 @derive(Eq)
@@ -548,10 +617,11 @@ pub struct UploadMediaResp {
     pub duration_ms: i64
 }
 
-@derive(std.Json, Eq, Copy)
+@derive(std.Json, Eq)
 pub struct RenderReq {
     pub force_draft: bool = true
     pub burn_captions: bool = true
+    pub caption_style: str = "ass"
 }
 
 @derive(std.Json, Eq)

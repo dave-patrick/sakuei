@@ -473,6 +473,20 @@ test "HTTP API end-to-end over loopback without sockets (PWA, MCP, Brand Kit, Sc
         assert presets_res.status == 200u16
         let piper_res = http.call(.Get, "/api/tts/piper/voices")
         assert piper_res.status == 200u16
+
+        // v0.4.0 endpoints: audit log, cost estimate, render progress, aspect preset
+        let audit_res = http.call(.Get, "/api/mcp/audit?limit=10")
+        assert audit_res.status == 200u16
+        let est_res = http.call(.Get, "/api/projects/$pid/estimate")
+        assert est_res.status == 200u16
+        let prog_res = http.call(.Get, "/api/projects/$pid/render-progress")
+        assert prog_res.status == 200u16
+        let asp_body = std.json.encode(sakuei.model.SetAspectPresetReq { preset: "1:1" })
+        let asp_res = http.call(.Post, "/api/projects/$pid/aspect", "Content-Type: application/json\r\n", asp_body)
+        assert asp_res.status == 200u16
+        let after_asp = sakuei.store.get_project(pid)?
+        assert after_asp.width == 1080
+        assert after_asp.height == 1080
     }
 }
 
@@ -620,3 +634,202 @@ test "MCP tool deny list, allow list and project budget cap are enforced" {
         assert neg_blocked
     }
 }
+
+test "v0.4.0 aspect presets, safe margins, ASS word-highlight captions, and render progress" {
+    let (w16, h16) = sakuei.renderer.aspect_preset_dims("16:9")
+    assert w16 == 1280 && h16 == 720
+    let (w9, h9) = sakuei.renderer.aspect_preset_dims("9:16")
+    assert w9 == 720 && h9 == 1280
+    let (w1, h1) = sakuei.renderer.aspect_preset_dims("1:1")
+    assert w1 == 1080 && h1 == 1080
+    let (w1080, h1080) = sakuei.renderer.aspect_preset_dims("1080p")
+    assert w1080 == 1920 && h1080 == 1080
+
+    let (mx_l, mt_l, mb_l) = sakuei.renderer.safe_margins(1280, 720)
+    let (_, mt_p, mb_p) = sakuei.renderer.safe_margins(720, 1280)
+    assert mx_l == 24 && mt_l == 24 && mb_l == 42
+    assert mt_p > mt_l && mb_p > mb_l
+
+    assert sakuei.renderer.hex_to_ass_color("#78b6ff", "78b6ff") == "&H00ffb678"
+    assert sakuei.renderer.format_ass_time(0) == "0:00:00.00"
+    assert sakuei.renderer.format_ass_time(3550) == "0:00:03.55"
+
+    let bk = sakuei.model.BrandKit {
+        project_id: 1
+        name: "Quantos Dark"
+        primary_color: "#78b6ff"
+        secondary_color: "#edf2fa"
+        bg_color: "#0c131d"
+        text_color: "#edf2fa"
+        font_name: "DejaVu Sans Bold"
+        font_path: ""
+        font_url: ""
+        logo_path: ""
+        logo_url: ""
+        logo_position: "top-right"
+        logo_scale_pct: 10
+        logo_opacity_pct: 90
+        wordmark_text: "SAKUEI"
+        wordmark_path: ""
+        wordmark_url: ""
+        wordmark_position: "top-left"
+        show_lower_third: 1
+        updated_at: 0
+    }
+    let shots: Vec<sakuei.model.Shot> = [
+        sakuei.model.Shot {
+            id: 1, project_id: 1, order_index: 0, title: "Hook", narration: "Hello world", visual_prompt: "",
+            media_kind: "title_card", media_path: "", bg_color: "#0c131d", accent_color: "#78b6ff",
+            motion: "ken_burns_tl", transition: "fade", duration_ms: 3000, caption_text: "Sakuei native studio",
+            provider_used: "local-procedural", cost_cents: 0, voiceover_path: "", voiceover_url: "",
+            voiceover_provider: "", voiceover_voice: "", voiceover_volume: 100,
+            overlay_path: "", overlay_url: "", overlay_style: "none", lower_third_title: "", lower_third_subtitle: "",
+        },
+        sakuei.model.Shot {
+            id: 2, project_id: 1, order_index: 1, title: "Demo", narration: "Ship fast", visual_prompt: "",
+            media_kind: "gradient_card", media_path: "", bg_color: "#0c131d", accent_color: "#5fd3c4",
+            motion: "ken_burns_br", transition: "slideleft", duration_ms: 3000, caption_text: "Word highlight captions",
+            provider_used: "local-procedural", cost_cents: 0, voiceover_path: "", voiceover_url: "",
+            voiceover_provider: "", voiceover_voice: "", voiceover_volume: 100,
+            overlay_path: "", overlay_url: "", overlay_style: "none", lower_third_title: "", lower_third_subtitle: "",
+        },
+    ]
+    let ass = sakuei.renderer.build_ass_subtitles(shots, bk, 720, 1280, 500)
+    assert ass.contains("[Script Info]")
+    assert ass.contains("PlayResX: 720")
+    assert ass.contains("PlayResY: 1280")
+    assert ass.contains("Style: SakueiBrand,DejaVu Sans,")
+    assert ass.contains("&H00ffb678")
+    assert ass.contains("{\\kf")
+    assert ass.contains("0:00:02.50,0:00:05.50")
+
+    provide { std.sys.MemFs } {
+        let idle = sakuei.renderer.read_render_progress(7, "/memdata")
+        assert idle.stage == "idle"
+        assert idle.percent == 0
+        std.sys.Fs.make_dir_all("/memdata/projects/7/renders")?
+        std.sys.write_text(
+            "/memdata/projects/7/renders/progress.json",
+            std.json.encode(sakuei.model.RenderProgress {
+                project_id: 7
+                stage: "rendering_shot"
+                percent: 55
+                current_shot: 2
+                total_shots: 4
+                message: "Rendering shot 2/4"
+                updated_at: 12345
+            }),
+        )?
+        let live = sakuei.renderer.read_render_progress(7, "/memdata")
+        assert live.stage == "rendering_shot"
+        assert live.percent == 55
+        assert live.current_shot == 2
+    }
+}
+
+test "v0.4.0 trim/SFX persistence, daily budget cap, dry-run cost estimator, and MCP audit log" {
+    provide {
+        std.sys.Clock.Fixed,
+        std.sys.MemFs,
+        std.sys.Process.Test,
+        sql.sqlite.Memory,
+        sakuei.providers.MediaProvider.Mock,
+        sakuei.tts.VoiceProvider.Mock,
+        sakuei.stock.StockProvider.Mock,
+    } {
+        sakuei.store.init_schema()?
+        let pl = sakuei.pipelines.parse_pipeline_yaml(sakuei.pipelines.PRODUCT_DEMO_YAML)?
+        let bundle = sakuei.store.create_project(sakuei.model.CreateProjectReq {
+            title: "v0.4 Production"
+            brief: "Opening hook. Main feature."
+        }, pl, [])?
+        let pid = bundle.project.id
+
+        // Shot with clip trim + SFX audio
+        let shot = sakuei.store.create_shot(pid, sakuei.model.CreateShotReq {
+            title: "Trimmed Clip"
+            motion: "ken_burns_tl"
+            trim_start_ms: 500
+            trim_end_ms: 2500
+            sfx_path: "/memdata/projects/1/audio/whoosh.wav"
+            sfx_url: "/media/projects/1/audio/whoosh.wav"
+            sfx_volume: 65
+        })?
+        assert shot.trim_start_ms == 500
+        assert shot.trim_end_ms == 2500
+        assert shot.sfx_path == "/memdata/projects/1/audio/whoosh.wav"
+        assert shot.sfx_volume == 65
+        let sid = shot.id
+
+        // MCP sakuei_set_aspect_preset
+        let asp_rep = sakuei.mcp.handle_jsonrpc_message(
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"sakuei_set_aspect_preset\",\"arguments\":{\"project_id\":$pid,\"preset\":\"9:16\"}}}",
+            "/memdata",
+        )
+        if asp_rep is .Some(txt) {
+            assert !txt.contains("\"isError\":true")
+            assert txt.contains("1280")
+        } else {
+            assert false
+        }
+        let updated_p = sakuei.store.get_project(pid)?
+        assert updated_p.width == 720
+        assert updated_p.height == 1280
+
+        // MCP sakuei_estimate_project_cost + sakuei_get_render_progress
+        let est_rep = sakuei.mcp.handle_jsonrpc_message(
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"sakuei_estimate_project_cost\",\"arguments\":{\"project_id\":$pid,\"media_provider\":\"gemini\",\"tts_provider\":\"openai\"}}}",
+            "/memdata",
+        )
+        if est_rep is .Some(txt) {
+            assert !txt.contains("\"isError\":true")
+            assert txt.contains("estimated_total_cents")
+        } else {
+            assert false
+        }
+        let prog_rep = sakuei.mcp.handle_jsonrpc_message(
+            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"sakuei_get_render_progress\",\"arguments\":{\"project_id\":$pid}}}",
+            "/memdata",
+        )
+        if prog_rep is .Some(txt) {
+            assert !txt.contains("\"isError\":true")
+            assert txt.contains("idle")
+        } else {
+            assert false
+        }
+
+        // Enforce 24h global daily budget cap
+        let _ = sakuei.store.update_mcp_limits(sakuei.model.UpdateMcpLimitsReq {
+            daily_budget_cents: 4
+        })?
+        let _ = sakuei.store.add_cost(pid, "gemini", "generate_asset", "1 frame", 5, "daily spend")?
+        assert sakuei.store.global_daily_spend_cents()? == 5
+        let blocked_rep = sakuei.mcp.handle_jsonrpc_message(
+            "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"sakuei_generate_asset\",\"arguments\":{\"project_id\":$pid,\"shot_id\":$sid}}}",
+            "/memdata",
+        )
+        if blocked_rep is .Some(txt) {
+            assert txt.contains("\"isError\":true")
+            assert txt.contains("daily budget cap")
+        } else {
+            assert false
+        }
+
+        // Verify MCP Audit Log captured ok + blocked calls & resource works
+        let audit_rows = sakuei.store.list_mcp_audit(20)?
+        assert audit_rows.len() == 4u64
+        assert audit_rows[0].tool_name == "sakuei_generate_asset"
+        assert audit_rows[0].status == "blocked"
+        let audit_res = sakuei.mcp.handle_jsonrpc_message(
+            r##"{"jsonrpc":"2.0","id":5,"method":"resources/read","params":{"uri":"sakuei://mcp-audit"}}"##,
+            "/memdata",
+        )
+        if audit_res is .Some(txt) {
+            assert txt.contains("sakuei_set_aspect_preset")
+            assert txt.contains("sakuei_estimate_project_cost")
+        } else {
+            assert false
+        }
+    }
+}
+

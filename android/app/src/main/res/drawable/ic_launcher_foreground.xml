@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Aperture ring centered within Android adaptive icon 66dp safe zone -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#78b6ff"
+        android:strokeWidth="3.6"
+        android:pathData="M54,30a24,24 0 1,1 0,48a24,24 0 1,1 0,-48z" />
+    <!-- Precision shutter ticks -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#78b6ff"
+        android:strokeAlpha="0.55"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round"
+        android:pathData="M54,30l0,7M54,71l0,7M30,54l7,0M71,54l7,0" />
+    <!-- Render / play prism -->
+    <path
+        android:fillColor="#78b6ff"
+        android:pathData="M47,42L69,54L47,66Z" />
+</vector>

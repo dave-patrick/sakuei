@@ -37,18 +37,21 @@ jobs:
       - name: Smoke test Linux binary (CLI, MCP stdio, HTTP API)
         run: |
           set -euo pipefail
-          ./sakuei --help | grep -q "sakuei mcp"
+          ./sakuei --help | grep -q "daily-budget-cents"
           ./sakuei pipelines --data ./smoke-linux | grep -q "explainer"
           ./sakuei new "Linux Smoke" --brief "Beat one. Beat two." --data ./smoke-linux
-          MCP_OUT=$(printf '%s\n%s\n%s\n%s\n' \
+          MCP_OUT=$(printf '%s\n%s\n%s\n%s\n%s\n' \
             '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
             '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' \
             '{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"sakuei://mcp-limits"}}' \
             '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"sakuei_delete_project","arguments":{"project_id":1}}}' \
-            | ./sakuei mcp --deny-tools sakuei_delete_project --budget-cents 25 --data ./smoke-linux)
-          echo "$MCP_OUT" | grep -q '"version":"0.3.1"'
-          echo "$MCP_OUT" | grep -q 'sakuei_install_piper_voice'
-          echo "$MCP_OUT" | grep -q 'project_budget_cents'
+            '{"jsonrpc":"2.0","id":5,"method":"resources/read","params":{"uri":"sakuei://mcp-audit"}}' \
+            | ./sakuei mcp --deny-tools sakuei_delete_project --budget-cents 25 --daily-budget-cents 100 --data ./smoke-linux)
+          echo "$MCP_OUT" | grep -q '"version":"0.4.0"'
+          echo "$MCP_OUT" | grep -q 'sakuei_set_aspect_preset'
+          echo "$MCP_OUT" | grep -q 'sakuei_estimate_project_cost'
+          echo "$MCP_OUT" | grep -q 'sakuei_get_render_progress'
+          echo "$MCP_OUT" | grep -q 'daily_budget_cents'
           echo "$MCP_OUT" | grep -q 'deny list'
           ./sakuei serve --port 7898 --data ./smoke-linux &
           SRV_PID=$!
@@ -57,9 +60,13 @@ jobs:
             if curl -fsS http://127.0.0.1:7898/api/health > /tmp/health.json; then break; fi
             sleep 0.5
           done
-          grep -q '"version":"0.3.1"' /tmp/health.json
-          curl -fsS http://127.0.0.1:7898/api/mcp/limits | grep -q '"project_budget_cents":25'
-          curl -fsS http://127.0.0.1:7898/api/mcp/tools | grep -q 'sakuei_apply_brand_preset'
+          grep -q '"version":"0.4.0"' /tmp/health.json
+          curl -fsS http://127.0.0.1:7898/api/mcp/limits | grep -q '"daily_budget_cents":100'
+          curl -fsS http://127.0.0.1:7898/api/mcp/audit | grep -q 'sakuei_delete_project'
+          curl -fsS http://127.0.0.1:7898/api/mcp/tools | grep -q 'sakuei_estimate_project_cost'
+          curl -fsS http://127.0.0.1:7898/api/projects/1/estimate | grep -q '"within_budget":true'
+          curl -fsS http://127.0.0.1:7898/api/projects/1/render-progress | grep -q '"stage":"idle"'
+          curl -fsS -X POST -H 'Content-Type: application/json' -d '{"preset":"9:16"}' http://127.0.0.1:7898/api/projects/1/aspect | grep -q '"height":1280'
           curl -fsS http://127.0.0.1:7898/api/brand-presets | grep -q 'Quantos Charcoal'
           rm -rf ./smoke-linux
       - name: Package Linux archive
@@ -71,6 +78,60 @@ jobs:
         with:
           name: sakuei-linux
           path: sakuei-linux-x64.tar.gz
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Blood v0.0.25 (macOS arm64)
+        run: |
+          mkdir -p "$RUNNER_TEMP/blood"
+          curl -fsSL "https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-macos-arm64.tar.gz" \
+            | tar -xzf - -C "$RUNNER_TEMP/blood"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - name: Check Blood version
+        run: blood --version
+      - name: Fetch Blood packages
+        run: blood pkg fetch
+      - name: Blood check
+        run: blood check
+      - name: Blood test
+        run: blood test
+      - name: Build sakuei (release)
+        run: blood build --release -o sakuei
+      - name: Smoke test macOS binary (CLI, MCP stdio, HTTP API)
+        run: |
+          set -euo pipefail
+          ./sakuei --help | grep -q "daily-budget-cents"
+          ./sakuei pipelines --data ./smoke-macos | grep -q "explainer"
+          ./sakuei new "macOS Smoke" --brief "Beat one. Beat two." --data ./smoke-macos
+          MCP_OUT=$(printf '%s\n%s\n%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' \
+            '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"sakuei_estimate_project_cost","arguments":{"project_id":1}}}' \
+            | ./sakuei mcp --data ./smoke-macos)
+          echo "$MCP_OUT" | grep -q '"version":"0.4.0"'
+          echo "$MCP_OUT" | grep -q 'sakuei_set_aspect_preset'
+          echo "$MCP_OUT" | grep -q 'estimated_total_cents'
+          ./sakuei serve --port 7897 --data ./smoke-macos &
+          SRV_PID=$!
+          trap 'kill $SRV_PID 2>/dev/null || true' EXIT
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:7897/api/health > /tmp/health-mac.json; then break; fi
+            sleep 0.5
+          done
+          grep -q '"version":"0.4.0"' /tmp/health-mac.json
+          curl -fsS http://127.0.0.1:7897/api/mcp/audit | grep -q 'sakuei_estimate_project_cost'
+          rm -rf ./smoke-macos
+      - name: Package macOS archive
+        run: |
+          mkdir -p dist-macos
+          cp sakuei README.md LICENSE dist-macos/
+          tar -czf sakuei-macos-arm64.tar.gz -C dist-macos .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sakuei-macos
+          path: sakuei-macos-arm64.tar.gz
 
   android:
     runs-on: ubuntu-latest
@@ -103,7 +164,7 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: gradle -p android testDebugUnitTest assembleDebug assembleRelease --no-daemon
-      - name: Verify APK manifest & launcher icon with aapt2
+      - name: Verify APK manifest & adaptive launcher icon with aapt2
         run: |
           cp android/app/build/outputs/apk/debug/app-debug.apk sakuei-android-debug.apk
           if [ -f android/app/build/outputs/apk/release/app-release.apk ]; then
@@ -111,9 +172,9 @@ jobs:
           else
             cp android/app/build/outputs/apk/release/app-release-unsigned.apk sakuei-android-release.apk
           fi
-          "$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging sakuei-android-debug.apk | head -n 10
+          "$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging sakuei-android-debug.apk | head -n 12
           "$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging sakuei-android-debug.apk | grep -q "com.atomic22.sakuei"
-          "$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging sakuei-android-debug.apk | grep -q "versionName='0.3.1'"
+          "$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging sakuei-android-debug.apk | grep -q "versionName='0.4.0'"
       - uses: actions/upload-artifact@v7
         with:
           name: sakuei-android
@@ -198,7 +259,7 @@ jobs:
           New-Item -ItemType Directory -Path $smokeDir -Force | Out-Null
 
           $help = & .\sakuei.exe --help
-          if (-not ($help -match "sakuei mcp")) { throw "Missing mcp usage in --help" }
+          if (-not ($help -match "daily-budget-cents")) { throw "Missing daily-budget-cents in --help" }
 
           $pipes = & .\sakuei.exe pipelines --data $smokeDir
           if (-not ($pipes -match "explainer")) { throw "Missing explainer pipeline" }
@@ -210,12 +271,13 @@ jobs:
             '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}',
             '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}',
             '{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"sakuei://mcp-limits"}}',
-            '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"sakuei_delete_project","arguments":{"project_id":1}}}'
+            '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"sakuei_delete_project","arguments":{"project_id":1}}}',
+            '{"jsonrpc":"2.0","id":5,"method":"resources/read","params":{"uri":"sakuei://mcp-audit"}}'
           ) -join "`n"
-          $mcpOut = ($mcpInput | & .\sakuei.exe mcp --deny-tools sakuei_delete_project --budget-cents 25 --data $smokeDir) -join "`n"
-          if (-not ($mcpOut -match '"version":"0.3.1"')) { throw "MCP initialize version mismatch: $mcpOut" }
-          if (-not ($mcpOut -match 'sakuei_install_piper_voice')) { throw "MCP tools/list missing expected tool" }
-          if (-not ($mcpOut -match 'project_budget_cents')) { throw "MCP limits resource missing" }
+          $mcpOut = ($mcpInput | & .\sakuei.exe mcp --deny-tools sakuei_delete_project --budget-cents 25 --daily-budget-cents 100 --data $smokeDir) -join "`n"
+          if (-not ($mcpOut -match '"version":"0.4.0"')) { throw "MCP initialize version mismatch: $mcpOut" }
+          if (-not ($mcpOut -match 'sakuei_set_aspect_preset')) { throw "MCP tools/list missing v0.4.0 tool" }
+          if (-not ($mcpOut -match 'daily_budget_cents')) { throw "MCP limits resource missing daily_budget_cents" }
           if (-not ($mcpOut -match 'deny list')) { throw "MCP deny list did not block sakuei_delete_project" }
 
           $proc = Start-Process -FilePath ".\sakuei.exe" -ArgumentList @("serve", "--port", "7899", "--data", $smokeDir) -PassThru -NoNewWindow
@@ -229,22 +291,30 @@ jobs:
                 Start-Sleep -Milliseconds 500
               }
             }
-            if (-not $health -or $health.version -ne "0.3.1") {
+            if (-not $health -or $health.version -ne "0.4.0") {
               throw "Windows HTTP health check failed: $($health | ConvertTo-Json -Compress)"
             }
             $limits = Invoke-RestMethod -Uri "http://127.0.0.1:7899/api/mcp/limits" -TimeoutSec 5
-            if ($limits.project_budget_cents -ne 25 -or $limits.denied_tools -ne "sakuei_delete_project") {
+            if ($limits.project_budget_cents -ne 25 -or $limits.daily_budget_cents -ne 100 -or $limits.denied_tools -ne "sakuei_delete_project") {
               throw "Windows /api/mcp/limits mismatch: $($limits | ConvertTo-Json -Compress)"
             }
             $tools = Invoke-RestMethod -Uri "http://127.0.0.1:7899/api/mcp/tools" -TimeoutSec 5
-            if ($tools.tools.Count -ne 24) {
-              throw "Expected 24 MCP tools, got $($tools.tools.Count)"
+            if ($tools.tools.Count -ne 27) {
+              throw "Expected 27 MCP tools, got $($tools.tools.Count)"
+            }
+            $audit = Invoke-RestMethod -Uri "http://127.0.0.1:7899/api/mcp/audit" -TimeoutSec 5
+            if ($audit.Count -lt 1) {
+              throw "Expected >= 1 MCP audit log entry, got $($audit.Count)"
+            }
+            $est = Invoke-RestMethod -Uri "http://127.0.0.1:7899/api/projects/1/estimate" -TimeoutSec 5
+            if ($est.within_budget -ne $true) {
+              throw "Expected project estimate within_budget=true"
             }
             $presets = Invoke-RestMethod -Uri "http://127.0.0.1:7899/api/brand-presets" -TimeoutSec 5
             if ($presets.Count -lt 3) {
               throw "Expected >= 3 seeded brand presets, got $($presets.Count)"
             }
-            Write-Host "Windows sakuei.exe smoke test PASSED (HTTP + MCP stdio + CLI + SQLite)!"
+            Write-Host "Windows sakuei.exe v0.4.0 smoke test PASSED (HTTP + MCP stdio + CLI + SQLite)!"
           } finally {
             if ($proc -and -not $proc.HasExited) {
               Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
@@ -254,7 +324,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path dist -Force | Out-Null
-          Copy-Item sakuei.exe, windows\launch-sakuei.ps1, README.md, LICENSE dist\
+          Copy-Item sakuei.exe, windows\launch-sakuei.ps1, windows\setup-windows.ps1, README.md, LICENSE dist\
           Copy-Item windows\README.md dist\README.windows.md
           Compress-Archive -Path dist\* -DestinationPath sakuei-windows-x64.zip -Force
       - uses: actions/upload-artifact@v7
@@ -263,7 +333,7 @@ jobs:
           path: sakuei-windows-x64.zip
 
   release:
-    needs: [linux, windows, android]
+    needs: [linux, macos, windows, android]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
@@ -277,12 +347,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cd release-artifacts
-          sha256sum sakuei-windows-x64.zip sakuei-linux-x64.tar.gz sakuei-android-debug.apk sakuei-android-release.apk > SHA256SUMS.txt
+          sha256sum sakuei-windows-x64.zip sakuei-linux-x64.tar.gz sakuei-macos-arm64.tar.gz sakuei-android-debug.apk sakuei-android-release.apk > SHA256SUMS.txt
           cat SHA256SUMS.txt
           if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
             gh release upload "${GITHUB_REF_NAME}" \
               sakuei-windows-x64.zip \
               sakuei-linux-x64.tar.gz \
+              sakuei-macos-arm64.tar.gz \
               sakuei-android-debug.apk \
               sakuei-android-release.apk \
               SHA256SUMS.txt \
@@ -291,6 +362,7 @@ jobs:
             gh release create "${GITHUB_REF_NAME}" \
               sakuei-windows-x64.zip \
               sakuei-linux-x64.tar.gz \
+              sakuei-macos-arm64.tar.gz \
               sakuei-android-debug.apk \
               sakuei-android-release.apk \
               SHA256SUMS.txt \
