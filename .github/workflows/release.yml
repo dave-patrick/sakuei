@@ -1,42 +1,106 @@
 name: build
 on:
-  push: { branches: [main], tags: ["v*"] }
+  push:
+    branches: [main]
+    tags: ["v*"]
   workflow_dispatch:
-permissions: { contents: write }
+
+permissions:
+  contents: write
+
 jobs:
   android:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: 17 }
-      - uses: android-actions/setup-android@v3
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Install Android SDK 34
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0"
       - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: "8.9" }
+        with:
+          gradle-version: "8.9"
       - run: gradle -p android assembleDebug --no-daemon
       - run: cp android/app/build/outputs/apk/debug/app-debug.apk sakuei-android.apk
       - uses: actions/upload-artifact@v4
-        with: { name: sakuei-android, path: sakuei-android.apk }
+        with:
+          name: sakuei-android
+          path: sakuei-android.apk
+
   windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - name: Install Blood
         shell: pwsh
+        env:
+          BLOOD_INSTALL_URL: ${{ vars.BLOOD_INSTALL_URL }}
         run: |
-          # Blood toolchain install: see windows/README.md; set BLOOD_INSTALL_URL repo variable.
-          if (-not $env:BLOOD_INSTALL_URL) { Write-Error "Set repo variable BLOOD_INSTALL_URL to the Blood Windows installer/zip"; exit 1 }
-          Invoke-WebRequest $env:BLOOD_INSTALL_URL -OutFile blood.zip
-          Expand-Archive blood.zip -DestinationPath "$HOME\.blood" -Force
-          "$HOME\.blood\bin" | Out-File -Append $env:GITHUB_PATH
-        env: { BLOOD_INSTALL_URL: "${{ vars.BLOOD_INSTALL_URL }}" }
-      - run: blood test
-      - run: blood build --release -o sakuei.exe
+          $url = if ($env:BLOOD_INSTALL_URL) {
+            $env:BLOOD_INSTALL_URL
+          } else {
+            "https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-windows-x86_64.zip"
+          }
+          $bloodRoot = Join-Path $env:RUNNER_TEMP "blood"
+          $zipPath = Join-Path $env:RUNNER_TEMP "blood.zip"
+          Write-Host "Downloading Blood from $url"
+          Invoke-WebRequest -Uri $url -OutFile $zipPath
+          New-Item -ItemType Directory -Path $bloodRoot -Force | Out-Null
+          Expand-Archive -Path $zipPath -DestinationPath $bloodRoot -Force
+          $bloodBin = Join-Path $bloodRoot "bin"
+          if (-not (Test-Path (Join-Path $bloodBin "blood.exe"))) {
+            Write-Error "blood.exe not found in $bloodBin"
+            exit 1
+          }
+          $bloodBin | Out-File -Append -FilePath $env:GITHUB_PATH
+      - name: Ensure clang and lld-link on PATH
+        shell: pwsh
+        run: |
+          if ((Get-Command clang.exe -ErrorAction SilentlyContinue) -and (Get-Command lld-link.exe -ErrorAction SilentlyContinue)) {
+            Write-Host "clang.exe and lld-link.exe already on PATH"
+            exit 0
+          }
+          $candidates = @(
+            "C:\Program Files\LLVM\bin",
+            "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\Llvm\x64\bin",
+            "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\Llvm\x64\bin",
+            "C:\Program Files\Microsoft Visual Studio\2022\BuildTools\VC\Tools\Llvm\x64\bin"
+          )
+          foreach ($dir in $candidates) {
+            if ((Test-Path (Join-Path $dir "clang.exe")) -and (Test-Path (Join-Path $dir "lld-link.exe"))) {
+              Write-Host "Found LLVM toolchain at $dir"
+              $dir | Out-File -Append -FilePath $env:GITHUB_PATH
+              exit 0
+            }
+          }
+          Write-Host "Checking any VS LLVM bin directories..."
+          $found = Get-ChildItem -Path "C:\Program Files\Microsoft Visual Studio" -Filter "lld-link.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($found) {
+            $dir = $found.DirectoryName
+            Write-Host "Found lld-link.exe at $dir"
+            $dir | Out-File -Append -FilePath $env:GITHUB_PATH
+            exit 0
+          }
+          Write-Warning "LLVM clang.exe/lld-link.exe not found in standard paths; Blood will report if missing."
+      - name: Check, test, and build sakuei.exe
+        shell: pwsh
+        run: |
+          blood --version
+          blood check
+          blood test
+          blood build --release -o sakuei.exe
       - name: Package
         shell: pwsh
         run: |
-          New-Item dist -ItemType Directory
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
           Copy-Item sakuei.exe, windows\launch-sakuei.ps1, README.md, LICENSE dist\
-          Compress-Archive dist\* sakuei-windows-x64.zip
+          Copy-Item windows\README.md dist\README.windows.md
+          Compress-Archive -Path dist\* -DestinationPath sakuei-windows-x64.zip -Force
       - uses: actions/upload-artifact@v4
-        with: { name: sakuei-windows, path: sakuei-windows-x64.zip }
+        with:
+          name: sakuei-windows
+          path: sakuei-windows-x64.zip

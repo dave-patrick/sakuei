@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Quantos charcoal rounded background -->
+    <path
+        android:fillColor="#202123"
+        android:pathData="M24,6h60c9.94,0 18,8.06 18,18v60c0,9.94 -8.06,18 -18,18H24c-9.94,0 -18,-8.06 -18,-18V24C6,14.06 14.06,6 24,6z" />
+    <!-- Subtle inner panel border -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#34373c"
+        android:strokeWidth="2"
+        android:pathData="M24,10h60c7.73,0 14,6.27 14,14v60c0,7.73 -6.27,14 -14,14H24c-7.73,0 -14,-6.27 -14,-14V24c0,-7.73 6.27,-14 14,-14z" />
+    <!-- Aperture ring in Quantos accent -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#78b6ff"
+        android:strokeWidth="4.5"
+        android:pathData="M54,24a30,30 0 1,1 0,60a30,30 0 1,1 0,-60z" />
+    <!-- Film shutter tick accents -->
+    <path
+        android:fillColor="#78b6ff"
+        android:fillAlpha="0.35"
+        android:pathData="M54,24l0,9M54,75l0,9M24,54l9,0M75,54l9,0"
+        android:strokeColor="#78b6ff"
+        android:strokeWidth="2.5"
+        android:strokeLineCap="round" />
+    <!-- Play / render prism -->
+    <path
+        android:fillColor="#78b6ff"
+        android:pathData="M45,38L73,54L45,70Z" />
+</vector>

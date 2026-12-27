@@ -81,6 +81,16 @@ Editable live from the **MCP Control Center** in the Studio UI, via `PUT /api/mc
 | `allow_destructive` | `true` / `false` | Block `sakuei_delete_project` when disabled |
 | Defaults | TTS / voice / media / stock | Default providers used when omitted in agent tool calls |
 
+### Tool Limits & Budget Caps (`mcp_limits` SQLite table)
+
+Editable live from **MCP Control Center → Tool Limits & Budget**, via `GET/PUT /api/mcp/limits`, or via CLI flags:
+
+| Setting | CLI Flag | Effect |
+| --- | --- | --- |
+| `denied_tools` | `--deny-tools CSV` | Comma-separated MCP tool names always blocked |
+| `allowed_tools` | `--allow-tools CSV` | Optional allow-list (when non-empty, only listed tools may run) |
+| `project_budget_cents` | `--budget-cents N` | Per-project spend cap in cents (`0` = unlimited); enforced before asset generation and voiceover synthesis |
+
 ### MCP Tool Registry (24 Tools)
 
 | Tool | Purpose |
@@ -110,7 +120,7 @@ Editable live from the **MCP Control Center** in the Studio UI, via `PUT /api/mc
 | `sakuei_import_stock` | Download and attach an archival item to a shot |
 | `sakuei_render_project` | Render branded, voiced H.264/AAC MP4 (`xfade` + animated lower-thirds) + synced SRT |
 
-Also exposes 4 MCP **resources** (`sakuei://pipelines`, `sakuei://projects`, `sakuei://mcp-config`, `sakuei://health`) and 2 **prompts** (`script_template`, `direct_branded_explainer`).
+Also exposes 5 MCP **resources** (`sakuei://pipelines`, `sakuei://projects`, `sakuei://mcp-config`, `sakuei://mcp-limits`, `sakuei://health`) and 2 **prompts** (`script_template`, `direct_branded_explainer`).
 
 ---
 
@@ -118,7 +128,7 @@ Also exposes 4 MCP **resources** (`sakuei://pipelines`, `sakuei://projects`, `sa
 
 ```text
 sakuei serve [--port 7842] [--host 127.0.0.1|0.0.0.0] [--data ./sakuei-data]
-sakuei mcp [--policy auto|gated|readonly] [--no-cloud] [--no-destructive] [--data ./sakuei-data]
+sakuei mcp [--policy auto|gated|readonly] [--no-cloud] [--no-destructive] [--deny-tools CSV] [--allow-tools CSV] [--budget-cents N] [--data ./sakuei-data]
 sakuei new "<title>" [--brief "<text>"] [--pipeline explainer] [--data ./sakuei-data]
 sakuei script <project_id> <script.yaml|script.md> [--auto-voice] [--provider espeak-ng|piper] [--voice en-us]
 sakuei list [--data ./sakuei-data]
@@ -136,25 +146,26 @@ sakuei demo [--data ./sakuei-data]
 
 | Module | Responsibility |
 | --- | --- |
-| [`model.blood`](model.blood) | Structs, Brand Kit, MCP policy, Script scene specs, errors |
+| [`model.blood`](model.blood) | Structs, Brand Kit, MCP policy & limits, Script scene specs, errors |
 | [`pipelines.blood`](pipelines.blood) | Built-in YAML pipelines, validator, sentence-boundary brief planner |
 | [`scripts.blood`](scripts.blood) | YAML & Markdown script parser (VO, captions, overlays, lower-thirds) |
-| [`store.blood`](store.blood) | Embedded SQLite schema & CRUD (`projects`, `brand_kits`, `mcp_config`, `shots`, `stage_gates`, `cost_entries`, `render_jobs`) |
+| [`store.blood`](store.blood) | Embedded SQLite schema & CRUD (`projects`, `brand_kits`, `mcp_config`, `mcp_limits`, `shots`, `stage_gates`, `cost_entries`, `render_jobs`) |
 | [`providers.blood`](providers.blood) | `MediaProvider` effect (`local-procedural`, Gemini, OpenAI, fal via `curl`) |
 | [`tts.blood`](tts.blood) | `VoiceProvider` effect (`espeak-ng`, `piper`, OpenAI TTS, Gemini TTS) |
 | [`stock.blood`](stock.blood) | `StockProvider` effect (NASA, Wikimedia Commons, Pexels) |
 | [`renderer.blood`](renderer.blood) | FFmpeg compositor (custom fonts, screenshots, logos, wordmarks, lower-thirds, VO + ducked music mix, SRT) |
-| [`mcp.blood`](mcp.blood) | JSON-RPC 2.0 MCP server (20 tools, 4 resources, 2 prompts, policy guardrails) |
-| [`server.blood`](server.blood) | Embedded HTTP REST API, `/mcp`, `/manifest.webmanifest`, 50 MB uploads |
+| [`mcp.blood`](mcp.blood) | JSON-RPC 2.0 MCP server (24 tools, 5 resources, 2 prompts, policy & budget guardrails) |
+| [`server.blood`](server.blood) | Embedded HTTP REST API, `/mcp`, `/api/mcp/limits`, `/manifest.webmanifest`, 50 MB uploads |
 | [`ui_html.blood`](ui_html.blood) | Quantos-styled Studio UI (Desktop, Android PWA, Web) |
 | [`main.blood`](main.blood) | Unified CLI, HTTP server, and MCP stdio entrypoint |
 
 ---
 
-## Platform Guides
+## Platform Guides & CI Artifacts
 
 - **Windows:** See [`windows/README.md`](windows/README.md) (`build-windows.ps1`, `launch-sakuei.ps1`)
-- **Android:** See [`android/README.md`](android/README.md) (PWA + Kotlin WebView companion)
+- **Android:** See [`android/README.md`](android/README.md) (PWA + Kotlin WebView companion with Quantos launcher icon)
+- **GitHub Actions CI:** [`.github/workflows/release.yml`](.github/workflows/release.yml) builds and uploads `sakuei-windows` (`sakuei-windows-x64.zip`) and `sakuei-android` (`sakuei-android.apk`) on every push to `main` and `v*` tag.
 
 ## License
 

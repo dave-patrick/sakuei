@@ -365,6 +365,22 @@ pub struct InstallPiperReq {
     pub voice_id: str = "en_US-lessac-medium"
 }
 
+@derive(sql.Row, std.Json, Eq)
+pub struct McpLimits {
+    pub id: i64
+    pub denied_tools: str
+    pub allowed_tools: str
+    pub project_budget_cents: i64
+    pub updated_at: i64
+}
+
+@derive(std.Json, Eq)
+pub struct UpdateMcpLimitsReq {
+    pub denied_tools: str = ""
+    pub allowed_tools: str = ""
+    pub project_budget_cents: i64 = 0
+}
+
 @derive(std.Json, Eq)
 pub struct UpdateMcpConfigReq {
     pub policy_mode: str = "auto"

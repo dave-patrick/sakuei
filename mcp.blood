@@ -319,7 +319,8 @@ priv const RESOURCES_CATALOG_JSON: str = r####"[
   { "uri": "sakuei://health", "name": "Sakuei Engine Health", "mimeType": "application/json" },
   { "uri": "sakuei://pipelines", "name": "YAML Pipeline Templates", "mimeType": "application/json" },
   { "uri": "sakuei://projects", "name": "All Sakuei Projects", "mimeType": "application/json" },
-  { "uri": "sakuei://mcp-config", "name": "Active MCP Policy Configuration", "mimeType": "application/json" }
+  { "uri": "sakuei://mcp-config", "name": "Active MCP Policy Configuration", "mimeType": "application/json" },
+  { "uri": "sakuei://mcp-limits", "name": "MCP Tool Allow/Deny Lists and Budget Cap", "mimeType": "application/json" }
 ]"####
 
 priv const PROMPTS_CATALOG_JSON: str = r####"[
@@ -381,6 +382,33 @@ priv fn require_cloud_allowed(cfg: sakuei.model.McpConfig, provider: str) fails 
     }
 }
 
+priv fn csv_has(csv: str, name: str) -> bool {
+    for part in csv.split(",") {
+        if part.trim() == name { return true }
+    }
+    false
+}
+
+priv fn require_tool_permitted(limits: sakuei.model.McpLimits, name: str) fails { sakuei.model.SakueiError } {
+    if csv_has(limits.denied_tools, name) {
+        fail sakuei.model.SakueiError.GateBlocked { message: "MCP tool '$name' is on the deny list. Remove it in Sakuei Studio > MCP > Tool Limits." }
+    }
+    if limits.allowed_tools.trim() != "" && !csv_has(limits.allowed_tools, name) {
+        fail sakuei.model.SakueiError.GateBlocked { message: "MCP tool '$name' is not on the allow list." }
+    }
+}
+
+priv fn require_budget(limits: sakuei.model.McpLimits, project_id: i64) needs { sql.Db } fails { sakuei.model.SakueiError } {
+    if limits.project_budget_cents > 0 {
+        let spent = sakuei.store.project_spend_cents(project_id)?
+        if spent >= limits.project_budget_cents {
+            fail sakuei.model.SakueiError.GateBlocked {
+                message: "Project budget cap reached (spent ${spent}c of ${limits.project_budget_cents}c). Raise it in Sakuei Studio > MCP > Tool Limits."
+            }
+        }
+    }
+}
+
 priv fn cursor_opt_str(c: std.json.Cursor, key: str, fallback: str) -> str {
     match (try c.str_or(key, fallback)) {
         .Ok(v) => move v
@@ -417,6 +445,8 @@ priv fn dispatch_tool(
     sakuei.stock.StockProvider,
 } fails { sakuei.model.SakueiError } {
     let cfg = sakuei.store.get_mcp_config()?
+    let limits = sakuei.store.get_mcp_limits()?
+    require_tool_permitted(limits, name)?
 
     if name == "sakuei_health" {
         let (ff_ok, ff_ver) = sakuei.renderer.detect_ffmpeg()
@@ -554,6 +584,7 @@ priv fn dispatch_tool(
         if auto_voice {
             require_cloud_allowed(cfg, v_prov)?
             for sh in shots {
+                require_budget(limits, pid)?
                 let vo = sakuei.tts.VoiceProvider.synthesize_shot_voiceover(pid, sh, data_dir, v_prov, v_name)?
                 let _ = sakuei.store.update_shot_voiceover(
                     pid,
@@ -565,6 +596,10 @@ priv fn dispatch_tool(
                     vo.duration_ms,
                     vo.cost_cents,
                 )?
+                match (try sakuei.store.add_cost(pid, vo.provider_used, "mcp_tts", "1 voiceover", vo.cost_cents, vo.detail)) {
+                    .Ok(_) => ()
+                    .Err(_) => ()
+                }
             }
         }
         return std.json.encode(sakuei.store.get_project_bundle(pid)?)
@@ -655,6 +690,7 @@ priv fn dispatch_tool(
         let sid = cursor_opt_i64(args, "shot_id", 0)
         let prov = cursor_opt_str(args, "provider", cfg.default_media_provider)
         require_cloud_allowed(cfg, prov)?
+        require_budget(limits, pid)?
         let proj = sakuei.store.get_project(pid)?
         let shot = sakuei.store.get_shot(pid, sid)?
         let out = sakuei.providers.MediaProvider.generate_shot_asset(pid, shot, proj.width, proj.height, data_dir, prov)?
@@ -674,6 +710,7 @@ priv fn dispatch_tool(
         let voice = cursor_opt_str(args, "voice", cfg.default_tts_voice)
         let fit = cursor_opt_bool(args, "auto_fit_duration", true)
         require_cloud_allowed(cfg, prov)?
+        require_budget(limits, pid)?
         if sid > 0 {
             let shot = sakuei.store.get_shot(pid, sid)?
             let vo = sakuei.tts.VoiceProvider.synthesize_shot_voiceover(pid, shot, data_dir, prov, voice)?
@@ -687,9 +724,14 @@ priv fn dispatch_tool(
         }
         let shots = sakuei.store.list_shots(pid)?
         for sh in shots {
+            require_budget(limits, pid)?
             let vo = sakuei.tts.VoiceProvider.synthesize_shot_voiceover(pid, sh, data_dir, prov, voice)?
             let dur: i64 = if fit { vo.duration_ms } else { 0 }
             let _ = sakuei.store.update_shot_voiceover(pid, sh.id, vo.voiceover_path, vo.voiceover_url, vo.provider_used, vo.voice_used, dur, vo.cost_cents)?
+            match (try sakuei.store.add_cost(pid, vo.provider_used, "mcp_tts", "1 voiceover", vo.cost_cents, vo.detail)) {
+                .Ok(_) => ()
+                .Err(_) => ()
+            }
         }
         return std.json.encode(sakuei.store.list_shots(pid)?)
     }
@@ -790,6 +832,9 @@ priv fn read_resource(
     }
     if uri == "sakuei://projects" {
         return std.json.encode(sakuei.store.list_projects()?)
+    }
+    if uri == "sakuei://mcp-limits" {
+        return std.json.encode(sakuei.store.get_mcp_limits()?)
     }
     if uri == "sakuei://mcp-config" {
         return std.json.encode(sakuei.store.get_mcp_config()?)

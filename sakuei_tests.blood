@@ -455,6 +455,18 @@ test "HTTP API end-to-end over loopback without sockets (PWA, MCP, Brand Kit, Sc
         // MCP tool catalog endpoint & Brand Kit presets API
         let tools_res = http.call(.Get, "/api/mcp/tools")
         assert tools_res.status == 200u16
+        let limits_get_res = http.call(.Get, "/api/mcp/limits")
+        assert limits_get_res.status == 200u16
+        let limits_put_body = std.json.encode(sakuei.model.UpdateMcpLimitsReq {
+            denied_tools: "sakuei_delete_project"
+            allowed_tools: ""
+            project_budget_cents: 25
+        })
+        let limits_put_res = http.call(.Put, "/api/mcp/limits", "Content-Type: application/json\r\n", limits_put_body)
+        assert limits_put_res.status == 200u16
+        let saved_lim = sakuei.store.get_mcp_limits()?
+        assert saved_lim.denied_tools == "sakuei_delete_project"
+        assert saved_lim.project_budget_cents == 25
         let presets_res = http.call(.Get, "/api/brand-presets")
         assert presets_res.status == 200u16
         let piper_res = http.call(.Get, "/api/tts/piper/voices")
@@ -517,5 +529,92 @@ test "xfade transition mapping, overlap-synced SRT, Brand Kit presets, and Piper
         let pstatus = sakuei.tts.list_piper_voices("/memdata")
         assert pstatus.voices.len() == 4u64
         assert sakuei.mcp.catalog_summary_json().contains("sakuei_install_piper_voice")
+    }
+}
+
+test "MCP tool deny list, allow list and project budget cap are enforced" {
+    provide {
+        std.sys.Clock.Fixed,
+        std.sys.MemFs,
+        std.sys.Process.Test,
+        sql.sqlite.Memory,
+        sakuei.providers.MediaProvider.Mock,
+        sakuei.tts.VoiceProvider.Mock,
+        sakuei.stock.StockProvider.Mock,
+    } {
+        sakuei.store.init_schema()?
+        let l0 = sakuei.store.get_mcp_limits()?
+        assert l0.project_budget_cents == 0
+
+        let _ = sakuei.store.update_mcp_limits(sakuei.model.UpdateMcpLimitsReq {
+            denied_tools: "sakuei_list_projects, sakuei_delete_project"
+        })?
+        let denied = sakuei.mcp.handle_jsonrpc_message(
+            r##"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"sakuei_list_projects","arguments":{}}}"##,
+            "/memdata",
+        )
+        if denied is .Some(txt) {
+            assert txt.contains("\"isError\":true")
+            assert txt.contains("deny list")
+        } else {
+            assert false
+        }
+
+        let _ = sakuei.store.update_mcp_limits(sakuei.model.UpdateMcpLimitsReq {
+            allowed_tools: "sakuei_health"
+        })?
+        let not_allowed = sakuei.mcp.handle_jsonrpc_message(
+            r##"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"sakuei_list_pipelines","arguments":{}}}"##,
+            "/memdata",
+        )
+        if not_allowed is .Some(txt) {
+            assert txt.contains("not on the allow list")
+        } else {
+            assert false
+        }
+        let ok = sakuei.mcp.handle_jsonrpc_message(
+            r##"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"sakuei_health","arguments":{}}}"##,
+            "/memdata",
+        )
+        if ok is .Some(txt) {
+            assert !txt.contains("\"isError\":true")
+        } else {
+            assert false
+        }
+
+        // Budget cap
+        let _ = sakuei.store.update_mcp_limits(sakuei.model.UpdateMcpLimitsReq { project_budget_cents: 5 })?
+        let pl = sakuei.pipelines.parse_pipeline_yaml(sakuei.pipelines.PRODUCT_DEMO_YAML)?
+        let bundle = sakuei.store.create_project(sakuei.model.CreateProjectReq { title: "Budget", brief: "x" }, pl, [])?
+        let pid = bundle.project.id
+        let shot = sakuei.store.create_shot(pid, sakuei.model.CreateShotReq { title: "Paid shot" })?
+        let sid = shot.id
+        let _ = sakuei.store.add_cost(pid, "gemini", "generate_asset", "1 frame", 6, "over cap")?
+        let lim = sakuei.store.get_mcp_limits()?
+        assert sakuei.store.project_spend_cents(pid)? == 6
+        assert lim.project_budget_cents == 5
+        let over_req = "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"sakuei_generate_asset\",\"arguments\":{\"project_id\":$pid,\"shot_id\":$sid}}}"
+        let over_rep = sakuei.mcp.handle_jsonrpc_message(over_req, "/memdata")
+        if over_rep is .Some(txt) {
+            assert txt.contains("\"isError\":true")
+            assert txt.contains("budget cap")
+        } else {
+            assert false
+        }
+        let res_rep = sakuei.mcp.handle_jsonrpc_message(
+            r##"{"jsonrpc":"2.0","id":5,"method":"resources/read","params":{"uri":"sakuei://mcp-limits"}}"##,
+            "/memdata",
+        )
+        if res_rep is .Some(txt) {
+            assert txt.contains("project_budget_cents")
+            assert txt.contains("5")
+        } else {
+            assert false
+        }
+        let neg_blocked = match (try sakuei.store.update_mcp_limits(sakuei.model.UpdateMcpLimitsReq { project_budget_cents: -1 })) {
+            .Ok(_) => false
+            .Err(_) => true
+        }
+        assert neg_blocked
     }
 }

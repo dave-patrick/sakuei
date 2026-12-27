@@ -1699,6 +1699,27 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
         </div>
       </div>
 
+      <div class="section-card">
+        <div class="section-head">
+          <h3>Tool Limits &amp; Budget</h3>
+          <button class="btn sm primary" id="btnSaveMcpLimits">Save Limits</button>
+        </div>
+        <div class="grid-3">
+          <div class="field">
+            <label class="label" for="mcpDenied">Denied tools (comma-separated)</label>
+            <input class="input mono" id="mcpDenied" placeholder="sakuei_delete_project, sakuei_render_project" />
+          </div>
+          <div class="field">
+            <label class="label" for="mcpAllowed">Allow-list only (blank = all)</label>
+            <input class="input mono" id="mcpAllowed" placeholder="sakuei_list_projects, sakuei_get_project" />
+          </div>
+          <div class="field">
+            <label class="label" for="mcpBudget">Per-project budget cap (cents, 0 = unlimited)</label>
+            <input class="input mono" id="mcpBudget" type="number" min="0" value="0" />
+          </div>
+        </div>
+      </div>
+
       <div class="grid-2">
         <div class="section-card">
           <div class="section-head">
@@ -1767,6 +1788,8 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     fonts: [],
     brandPresets: [],
     mcpConfig: null,
+    mcpLimits: null,
+    mcpTools: null,
     projects: [],
     bundle: null,
     selectedShotId: null,
@@ -1887,7 +1910,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
 
   async function bootstrap() {
     try {
-      const [health, pipelines, providers, ttsProviders, piper, stockProviders, fonts, brandPresets, mcpConfig, projects] = await Promise.all([
+      const [health, pipelines, providers, ttsProviders, piper, stockProviders, fonts, brandPresets, mcpConfig, mcpLimits, mcpTools, projects] = await Promise.all([
         api('/api/health'),
         api('/api/pipelines'),
         api('/api/providers'),
@@ -1897,6 +1920,8 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
         api('/api/fonts'),
         api('/api/brand-presets'),
         api('/api/mcp/config'),
+        api('/api/mcp/limits').catch(() => null),
+        api('/api/mcp/tools').catch(() => null),
         api('/api/projects'),
       ]);
       state.health = health;
@@ -1908,6 +1933,8 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
       state.fonts = fonts;
       state.brandPresets = brandPresets;
       state.mcpConfig = mcpConfig;
+      state.mcpLimits = mcpLimits;
+      state.mcpTools = mcpTools;
       state.projects = projects;
 
       renderHealth();
@@ -2944,6 +2971,12 @@ DURATION: 4200`;
     $('mcpDefMedia').value = cfg.default_media_provider || 'local-procedural';
     $('mcpDefStock').value = cfg.default_stock_provider || 'nasa';
 
+    if (state.mcpLimits) {
+      $('mcpDenied').value = state.mcpLimits.denied_tools || '';
+      $('mcpAllowed').value = state.mcpLimits.allowed_tools || '';
+      $('mcpBudget').value = state.mcpLimits.project_budget_cents || 0;
+    }
+
     const dataDir = (state.health && state.health.data_dir) || './sakuei-data';
     $('mcpStdioSnippet').textContent = JSON.stringify({
       mcpServers: {
@@ -2953,14 +2986,30 @@ DURATION: 4200`;
 
     const origin = window.location.origin;
     $('mcpHttpSnippet').textContent = `HTTP JSON-RPC 2.0:\nPOST ${origin}/mcp\n\nAndroid / LAN Companion:\nsakuei serve --host 0.0.0.0 --port 7842\nOpen http://<desktop-ip>:7842 on Android\nand tap "Install App" (PWA).`;
+
+    if (state.mcpTools && state.mcpTools.tools) {
+      const cached = state.mcpTools.tools;
+      renderMcpTools(cached, `${cached.length} native Sakuei MCP tools registered (policy: ${$('mcpPolicyMode').value}).`);
+    }
     openModal('mcpModal');
 
     try {
+      const lim = await api('/api/mcp/limits');
+      state.mcpLimits = lim;
+      $('mcpDenied').value = lim.denied_tools || '';
+      $('mcpAllowed').value = lim.allowed_tools || '';
+      $('mcpBudget').value = lim.project_budget_cents || 0;
+    } catch (e) { /* keep cached limits */ }
+
+    try {
       const cat = await api('/api/mcp/tools');
+      state.mcpTools = cat;
       const tools = (cat && cat.tools) || [];
       renderMcpTools(tools, `${tools.length} native Sakuei MCP tools registered (policy: ${$('mcpPolicyMode').value}).`);
     } catch (e) {
-      $('mcpTestStatus').textContent = 'Could not load tool registry: ' + e.message;
+      if (!(state.mcpTools && state.mcpTools.tools)) {
+        $('mcpTestStatus').textContent = 'Could not load tool registry: ' + e.message;
+      }
     }
   }
   $('btnMcp').addEventListener('click', openMcpModal);
@@ -2977,6 +3026,17 @@ DURATION: 4200`;
       });
       renderHealth();
       toast(`MCP policy updated (${state.mcpConfig.policy_mode})`);
+    } catch (e) { toast(e.message, true); }
+  });
+  $('btnSaveMcpLimits').addEventListener('click', async () => {
+    try {
+      const l = await apiJson('/api/mcp/limits', 'PUT', {
+        denied_tools: $('mcpDenied').value.trim(),
+        allowed_tools: $('mcpAllowed').value.trim(),
+        project_budget_cents: parseInt($('mcpBudget').value, 10) || 0,
+      });
+      state.mcpLimits = l;
+      toast(`MCP limits saved (cap ${l.project_budget_cents}c)`);
     } catch (e) { toast(e.message, true); }
   });
   $('btnCopyStdio').addEventListener('click', () => {

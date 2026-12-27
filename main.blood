@@ -32,7 +32,7 @@ USAGE:
   sakuei serve [--port 7842] [--host 127.0.0.1|0.0.0.0] [--data ./sakuei-data]
       Start Sakuei Studio (Desktop / Android PWA / Web) + REST API + HTTP /mcp endpoint.
 
-  sakuei mcp [--policy auto|gated|readonly] [--no-cloud] [--no-destructive] [--data ./sakuei-data]
+  sakuei mcp [--policy auto|gated|readonly] [--no-cloud] [--no-destructive] [--deny-tools CSV] [--allow-tools CSV] [--budget-cents N] [--data ./sakuei-data]
       Run the configurable Model Context Protocol (MCP) JSON-RPC 2.0 server over stdio.
 
   sakuei new "<title>" [--brief "<text>"] [--pipeline explainer] [--data ./sakuei-data]
@@ -156,6 +156,9 @@ priv fn cmd_mcp(args: Vec<str>, data_dir: str) -> u8 needs { std.sys.Host } {
     let policy_flag = flag_value(args, "--policy", "")
     let no_cloud = has_flag(args, "--no-cloud")
     let no_destr = has_flag(args, "--no-destructive")
+    let deny_flag = flag_value(args, "--deny-tools", "")
+    let allow_flag = flag_value(args, "--allow-tools", "")
+    let budget_flag = flag_value(args, "--budget-cents", "")
 
     let opts = sql.sqlite.OpenOptions {}
     match (try {
@@ -192,6 +195,27 @@ priv fn cmd_mcp(args: Vec<str>, data_dir: str) -> u8 needs { std.sys.Host } {
                 }) catch {
                     e => {
                         std.sys.Stdio.eprintln("mcp policy update error: ${sakuei.model.describe_error(e)}")
+                        return 1u8
+                    }
+                }
+            }
+            if !deny_flag.is_empty() || !allow_flag.is_empty() || !budget_flag.is_empty() {
+                let cur_lim = sakuei.store.get_mcp_limits() catch {
+                    e => {
+                        std.sys.Stdio.eprintln("mcp limits error: ${sakuei.model.describe_error(e)}")
+                        return 1u8
+                    }
+                }
+                let next_deny = if !deny_flag.is_empty() { deny_flag.clone() } else { cur_lim.denied_tools }
+                let next_allow = if !allow_flag.is_empty() { allow_flag.clone() } else { cur_lim.allowed_tools }
+                let next_budget = if !budget_flag.is_empty() { std.num.parse_i64(budget_flag) ?? cur_lim.project_budget_cents } else { cur_lim.project_budget_cents }
+                let _ = sakuei.store.update_mcp_limits(sakuei.model.UpdateMcpLimitsReq {
+                    denied_tools: next_deny
+                    allowed_tools: next_allow
+                    project_budget_cents: next_budget
+                }) catch {
+                    e => {
+                        std.sys.Stdio.eprintln("mcp limits update error: ${sakuei.model.describe_error(e)}")
                         return 1u8
                     }
                 }

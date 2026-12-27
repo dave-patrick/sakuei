@@ -58,5 +58,4 @@ Point Claude Desktop, Cursor, or Antigravity to the native binary:
 
 ## CI build
 
-`.github/workflows/release.yml` builds `sakuei.exe` on `windows-latest` and uploads `sakuei-windows-x64.zip`.
-Set the repo variable `BLOOD_INSTALL_URL` to a Blood Windows zip first. Linux cross-linking is not supported (needs the MSVC SDK libs).
+`.github/workflows/release.yml` builds `sakuei.exe` on `windows-latest` and uploads `sakuei-windows-x64.zip` automatically on every push to `main` and version tags. It downloads the official Blood Windows release (`https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-windows-x86_64.zip`) by default; you can optionally override it via the `BLOOD_INSTALL_URL` repository variable. Linux cross-linking is not supported (needs the MSVC SDK libs).

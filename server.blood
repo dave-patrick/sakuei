@@ -42,6 +42,8 @@ priv const R_BRAND_PRESETS_LIST: u32 = 39u32
 priv const R_BRAND_PRESETS_SAVE: u32 = 40u32
 priv const R_BRAND_PRESET_DELETE: u32 = 41u32
 priv const R_PROJECT_BRAND_APPLY_PRESET: u32 = 42u32
+priv const R_MCP_LIMITS_GET: u32 = 43u32
+priv const R_MCP_LIMITS_PUT: u32 = 44u32
 
 priv const MAX_UPLOAD_BYTES: u64 = 52_428_800u64
 
@@ -642,6 +644,8 @@ pub layer SakueiApp(data_dir: str): http.App needs {
         b.add(.Get, "/api/mcp/config", R_MCP_CONFIG_GET)?
         b.add(.Put, "/api/mcp/config", R_MCP_CONFIG_PUT)?
         b.add(.Get, "/api/mcp/tools", R_MCP_TOOLS)?
+        b.add(.Get, "/api/mcp/limits", R_MCP_LIMITS_GET)?
+        b.add(.Put, "/api/mcp/limits", R_MCP_LIMITS_PUT)?
         b.add(.Post, "/mcp", R_MCP_RPC)?
         b.add(.Get, "/api/projects", R_PROJECTS_LIST)?
         b.add(.Post, "/api/projects", R_PROJECTS_CREATE)?
@@ -778,6 +782,15 @@ pub layer SakueiApp(data_dir: str): http.App needs {
                 let preset_id = parse_id_param(req, 1u64) catch { e => return err_response(e) }
                 let bk = sakuei.store.apply_brand_preset(id, preset_id) catch { e => return err_response(e) }
                 http.Response.json(200u16, bk)
+            }
+            43u32 => {
+                let l = sakuei.store.get_mcp_limits() catch { e => return err_response(e) }
+                http.Response.json(200u16, l)
+            }
+            44u32 => {
+                let body = decode_json_body<sakuei.model.UpdateMcpLimitsReq>(req) catch { e => return err_response(e) }
+                let l = sakuei.store.update_mcp_limits(body) catch { e => return err_response(e) }
+                http.Response.json(200u16, l)
             }
             _ => http.Response.json(404u16, sakuei.model.ErrorResp { error: "Not found" })
         }
