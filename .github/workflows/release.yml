@@ -89,6 +89,9 @@ jobs:
       - name: Check Blood version
         shell: pwsh
         run: blood --version
+      - name: Fetch Blood packages
+        shell: pwsh
+        run: blood pkg fetch
       - name: Blood check
         shell: pwsh
         run: blood check
