@@ -86,13 +86,18 @@ jobs:
             exit 0
           }
           Write-Warning "LLVM clang.exe/lld-link.exe not found in standard paths; Blood will report if missing."
-      - name: Check, test, and build sakuei.exe
+      - name: Check Blood version
         shell: pwsh
-        run: |
-          blood --version
-          blood check
-          blood test
-          blood build --release -o sakuei.exe
+        run: blood --version
+      - name: Blood check
+        shell: pwsh
+        run: blood check
+      - name: Blood test
+        shell: pwsh
+        run: blood test
+      - name: Build sakuei.exe
+        shell: pwsh
+        run: blood build --release -o sakuei.exe
       - name: Package
         shell: pwsh
         run: |

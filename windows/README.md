@@ -11,7 +11,7 @@ winget install Gyan.FFmpeg
 winget install eSpeak-NG.eSpeak-NG
 ```
 
-Install the Blood toolchain (`blood v0.0.24+`) so `blood` is on your `PATH`.
+Install the Blood toolchain (`blood v0.0.25+`) so `blood` is on your `PATH`.
 
 ## Build Native Binary (`sakuei.exe`)
 
