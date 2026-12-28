@@ -16,7 +16,7 @@ Sakuei supports Android in two ways—matching Quantos's local-host + mobile-com
    `http://<desktop-ip>:7842`
 3. Tap **⋮ → Install app** (or **Add to Home screen**). Sakuei ships `/manifest.webmanifest` and `/icon.svg` and switches automatically below `960px` to a touch-first Quantos layout with 48px targets and a 5-tab bottom bar (`Stage`, `Gates`, `Shot`, `Brand`, `Script`).
 
-## Option 2 — Native Android WebView Companion APK (`v0.5.0`)
+## Option 2 — Native Android WebView Companion APK (`v0.6.0`)
 
 This folder contains the Kotlin companion app:
 - [`app/src/main/AndroidManifest.xml`](app/src/main/AndroidManifest.xml)

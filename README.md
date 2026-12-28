@@ -6,18 +6,18 @@
 
 ---
 
-## Highlights (`v0.5.0`)
+## Highlights (`v0.6.0`)
 
 - **Single Native Binary (Blood v0.0.25):** Zero Python/Node runtime dependencies for core Studio. Embedded SQLite store, embedded HTTP server, embedded Studio UI, and native MCP JSON-RPC 2.0 server in one executable for **Linux**, **macOS (arm64)**, and **Windows (x64)**.
 - **Quantos Visual Parity:** Exact charcoal design system (`#2a2b2d` / `#252628` / `#202123`, `#78b6ff` blue accent), Dark/Light theme toggle, 6 accent presets (`blue`, `teal`, `green`, `violet`, `amber`, `rose`), `Source Sans 3` + `IBM Plex Mono` + `Chakra Petch` typography, and flat geometric `SAKUEI` lockup.
-- **Interactive NLE Timeline & Batch Multi-Aspect Export:** Scrubbing time ruler, live playhead, drag-to-resize clip edges, continuous `▶ Play` storyboard preview, and 1-click **Batch 3-Aspect Export** (`16:9`, `9:16`, `1:1`) with dimension-tagged outputs (`cut_<stamp>_<W>x<H>.mp4/.srt/.ass`).
+- **Interactive NLE Timeline, Shortcuts & Undo/Redo:** Scrubbing time ruler, live playhead, drag-to-resize clip edges, continuous `▶ Play` storyboard preview, **Undo/Redo history** (`Ctrl+Z` / `Ctrl+Shift+Z` / `↶` `↷`), keyboard shortcuts (`Space` play/pause, `←`/`→` scrubbing), and 1-click **Batch 3-Aspect Export** (`16:9`, `9:16`, `1:1`).
 - **EBU R128 Audio Mastering & Sidechain Ducking:** Configurable loudness normalization (`-14` / `-16` / `-23 LUFS` or Off) via FFmpeg `loudnorm` and automatic **`sidechaincompress` music ducking** under voiceovers.
-- **Word-Accurate ASS Karaoke & Multi-Speaker Scripts:** Author dialogue scenes with `SPEAKER: Name | voice_id` and `VOICE:` in **YAML (`scenes:`)** or **Markdown**. Renders **Brand-Kit-styled ASS v4+ captions** using `.words.json` forced-alignment sidecars or FFmpeg `silencedetect` speech windows with syllable-weighted `\kf` pacing.
+- **Auto-Generated `.words.json` Karaoke & Multi-Speaker Scripts:** Author dialogue scenes with `SPEAKER: Name | voice_id` and `VOICE:` in **YAML (`scenes:`)** or **Markdown**. Automatically writes acoustic-aligned **`.words.json` forced-alignment sidecars** (via FFmpeg `silencedetect` + syllable weighting, preserving user-supplied Whisper sidecars) for Brand-Kit-styled ASS `\kf` karaoke captions.
 - **Generative Video, Auto-Illustrate & Neural TTS:** Supports `gemini-veo` (Veo 2) and `fal-video` (Minimax) in `MediaProvider`, 1-click **Auto-Illustrate** B-roll pairing (`sakuei_auto_illustrate` + Studio button), offline **Piper Neural TTS** (`en_US-lessac-medium`, `en_US-amy-medium`, `en_US-ryan-medium`, `en_GB-alba-medium`), `espeak-ng`, OpenAI TTS, and Gemini TTS.
 - **Live Render Progress & MCP `notifications/progress`:** Stage-by-stage render progress via `progress.json`, SSE stream (`/api/projects/{id}/render-progress/stream`), Studio progress bar, and standard MCP `notifications/progress` when `params._meta.progressToken` is supplied.
 - **MCP Observability, Cost Estimator & Guardrails:** Persistent **`mcp_audit_log`** recording every tool invocation with status & latency, **dry-run cost estimator** (`sakuei_estimate_project_cost`), tool allow/deny lists, per-project budget caps, and **24-hour global daily spend caps** (`daily_budget_cents`).
 - **Brand Kits & Reusable Presets:** Configure custom uploaded **`.ttf`/`.otf` fonts** (or Linux/Windows/macOS system fonts), 4-color palette, corner **logo** (position/scale/opacity), typographic or image **wordmark**, and save/apply **Brand Kit Presets** across projects.
-- **Zero-Config LAN & Cross-Platform Distribution:** Built-in `mdns.blood` LAN IPv4 detection and `_sakuei._tcp.` mDNS broadcast (`avahi-publish-service` / `dns-sd`), `GET /api/network/info`, **Inno Setup Windows installer script** (`windows/sakuei.iss`), `windows/setup-windows.ps1`, chromeless Edge/WebView2 launcher (`windows/launch-sakuei.ps1`), and native Android Kotlin companion APK (`0.5.0`) with adaptive launcher icon and NSD/mDNS `DISCOVER LAN`.
+- **Zero-Config LAN, Windows Setup `.exe` & Android APK:** Built-in `mdns.blood` LAN IPv4 detection and `_sakuei._tcp.` mDNS broadcast (`avahi-publish-service` / `dns-sd`), `GET /api/network/info`, CI-built **Inno Setup Windows installer** (`sakuei-setup-windows-x64.exe`), `windows/setup-windows.ps1`, chromeless Edge/WebView2 launcher (`windows/launch-sakuei.ps1`), and native Android Kotlin companion APK (`0.6.0`).
 
 ---
 

@@ -1,9 +1,9 @@
-; Sakuei Studio — Inno Setup Windows Installer Script (v0.5.0)
+; Sakuei Studio — Inno Setup Windows Installer Script (v0.6.0)
 ; Atomic 22 Industries (MIT License)
 ; Build with: iscc windows\sakuei.iss
 
 #define MyAppName "Sakuei Studio"
-#define MyAppVersion "0.5.0"
+#define MyAppVersion "0.6.0"
 #define MyAppPublisher "Atomic 22 Industries"
 #define MyAppURL "https://github.com/dave-patrick/sakuei"
 #define MyAppExeName "sakuei.exe"

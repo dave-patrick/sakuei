@@ -1,6 +1,6 @@
 namespace sakuei.ui
 
-/// Complete self-contained Quantos-styled Sakuei Studio web/desktop/Android-PWA interface (v0.5.0).
+/// Complete self-contained Quantos-styled Sakuei Studio web/desktop/Android-PWA interface (v0.6.0).
 pub const STUDIO_HTML: str = r####"<!doctype html>
 <html lang="en" data-theme="dark">
 <head>
@@ -1075,7 +1075,8 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     .workspace[data-tab="stage"] .pane.center { display: flex; }
     .workspace[data-tab="gates"] .pane.left { display: flex; }
     .workspace[data-tab="inspector"] .pane.right { display: flex; }
-    .stage-split { grid-template-rows: minmax(0, 1fr) 226px; }
+    .stage-split { grid-template-rows: minmax(0, 1fr) 256px; }
+    .tracks-scroll { padding-bottom: 22px; }
     .monitor-wrap { padding: 8px 10px; gap: 8px; }
     .monitor-stage { padding: 6px; }
     .preview-frame { max-width: 100%; width: 100%; }
@@ -1348,6 +1349,8 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
               <span class="badge mono" id="timelineMeta">0 shots · 0.0s</span>
             </div>
             <div class="row">
+              <button class="btn sm" id="btnUndo" title="Undo timeline edit (Ctrl+Z)" disabled>↶</button>
+              <button class="btn sm" id="btnRedo" title="Redo timeline edit (Ctrl+Shift+Z)" disabled>↷</button>
               <button class="btn sm" id="btnMoveLeft" title="Move shot earlier">←</button>
               <button class="btn sm" id="btnMoveRight" title="Move shot later">→</button>
               <button class="btn sm primary" id="btnAddShot">+ Add Shot</button>
@@ -1586,7 +1589,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
       <span id="sbResolution">1280×720 @ 30fps</span>
       <span id="sbDuration">0.0s</span>
       <span id="sbCost">$0.00</span>
-      <span>Sakuei v0.5.0 · Atomic 22</span>
+      <span>Sakuei v0.6.0 · Atomic 22</span>
     </div>
   </footer>
 
@@ -2463,6 +2466,9 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
           window.removeEventListener('mouseup', onUp);
           el.draggable = true;
           try {
+            if (sh.duration_ms !== startDur) {
+              pushTimelineHistory({ type: 'duration', shotId: sh.id, prevMs: startDur, nextMs: sh.duration_ms });
+            }
             state.selectedShotId = sh.id;
             await saveCurrentShot({ duration_ms: sh.duration_ms });
             toast(`Duration resized to ${fmtSec(sh.duration_ms)}`);
@@ -2697,9 +2703,58 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     } catch { /* ignore decode error */ }
   }
 
+  const timelineUndoStack = [];
+  const timelineRedoStack = [];
+  function updateUndoButtons() {
+    const u = $('btnUndo'), r = $('btnRedo');
+    if (u) u.disabled = timelineUndoStack.length === 0;
+    if (r) r.disabled = timelineRedoStack.length === 0;
+  }
+  function pushTimelineHistory(entry) {
+    timelineUndoStack.push(entry);
+    if (timelineUndoStack.length > 40) timelineUndoStack.shift();
+    timelineRedoStack.length = 0;
+    updateUndoButtons();
+  }
+  async function applyTimelineHistory(entry, isUndo) {
+    if (!state.bundle || !entry) return;
+    try {
+      if (entry.type === 'reorder') {
+        const ids = isUndo ? entry.prevIds : entry.nextIds;
+        await apiJson(`/api/projects/${state.bundle.project.id}/reorder-shots`, 'POST', { shot_ids: ids });
+        await loadProject(state.bundle.project.id);
+        toast(isUndo ? 'Undid timeline reorder' : 'Redid timeline reorder');
+      } else if (entry.type === 'duration') {
+        const ms = isUndo ? entry.prevMs : entry.nextMs;
+        state.selectedShotId = entry.shotId;
+        await saveCurrentShot({ duration_ms: ms });
+        toast(isUndo ? `Undid duration (${fmtSec(ms)})` : `Redid duration (${fmtSec(ms)})`);
+      }
+    } catch (e) { toast(e.message, true); }
+    updateUndoButtons();
+  }
+  async function undoTimeline() {
+    const entry = timelineUndoStack.pop();
+    if (!entry) return;
+    timelineRedoStack.push(entry);
+    updateUndoButtons();
+    await applyTimelineHistory(entry, true);
+  }
+  async function redoTimeline() {
+    const entry = timelineRedoStack.pop();
+    if (!entry) return;
+    timelineUndoStack.push(entry);
+    updateUndoButtons();
+    await applyTimelineHistory(entry, false);
+  }
+
   async function reorderShots(ids) {
     if (!state.bundle) return;
+    const prevIds = state.bundle.shots.map((x) => x.id);
     try {
+      if (prevIds.join(',') !== ids.join(',')) {
+        pushTimelineHistory({ type: 'reorder', prevIds, nextIds: [...ids] });
+      }
       await apiJson(`/api/projects/${state.bundle.project.id}/reorder-shots`, 'POST', { shot_ids: ids });
       await loadProject(state.bundle.project.id);
       toast('Timeline order updated');
@@ -3029,6 +3084,36 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     const ids = state.bundle.shots.map((x) => x.id);
     const i = ids.indexOf(state.selectedShotId);
     if (i >= 0 && i < ids.length - 1) { [ids[i + 1], ids[i]] = [ids[i], ids[i + 1]]; reorderShots(ids); }
+  });
+  $('btnUndo').addEventListener('click', undoTimeline);
+  $('btnRedo').addEventListener('click', redoTimeline);
+  window.addEventListener('keydown', (e) => {
+    const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
+    const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && e.target.isContentEditable);
+    if (typing) return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      if (e.shiftKey) redoTimeline();
+      else undoTimeline();
+      return;
+    }
+    if (mod && e.key.toLowerCase() === 'y') {
+      e.preventDefault();
+      redoTimeline();
+      return;
+    }
+    if (e.code === 'Space') {
+      e.preventDefault();
+      $('btnPlayStoryboard').click();
+      return;
+    }
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      const stepMs = e.shiftKey ? 250 : 1000;
+      stopStoryboardPlayback();
+      setPlayheadMs(playheadMs + (e.key === 'ArrowRight' ? stepMs : -stepMs), true);
+    }
   });
 
   // Shot Inspector Actions

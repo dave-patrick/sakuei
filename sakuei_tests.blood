@@ -974,4 +974,25 @@ test "v0.5.0 HTTP endpoints: /api/network/info, SSE render-progress stream, and 
     }
 }
 
+test "v0.6.0 built-in .words.json forced-alignment sidecar generator" {
+    let ts = sakuei.renderer.build_speech_word_timestamps("Meet Sakuei studio.", 150, 1950)
+    assert ts.len() == 3u64
+    assert ts[0].word == "Meet"
+    assert ts[0].start_ms == 150
+    assert ts[2].word == "studio."
+    assert ts[2].end_ms == 1950
+
+    provide {
+        std.sys.MemFs,
+    } {
+        std.sys.Fs.make_dir_all("/memdata")?
+        let vo_path = "/memdata/vo_1.wav"
+        let sidecar = sakuei.renderer.write_word_alignment_sidecar(vo_path, "Meet Sakuei studio.", 150, 1950)
+        assert sidecar == "/memdata/vo_1.wav.words.json"
+        let saved = std.sys.Fs.read_text(sidecar)?
+        assert saved.contains("Sakuei")
+        assert saved.contains("1950")
+    }
+}
+
 
