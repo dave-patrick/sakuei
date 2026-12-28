@@ -65,6 +65,14 @@ Point Claude Desktop, Cursor, or Antigravity to the native binary:
 }
 ```
 
+## Windows Installer (Inno Setup)
+
+Compile a standard Windows setup wizard (`sakuei-setup-0.5.0.exe`) with Start Menu & optional Desktop shortcuts using [Inno Setup](https://jrsoftware.org/isinfo.php):
+
+```powershell
+iscc .\windows\sakuei.iss
+```
+
 ## CI Build & Releases
 
-`.github/workflows/release.yml` builds, tests, and smoke-tests `sakuei.exe` on `windows-latest`, bundling `sakuei.exe`, `launch-sakuei.ps1`, and `setup-windows.ps1` into `sakuei-windows-x64.zip` on every push to `main` and every `v*` GitHub Release.
+`.github/workflows/release.yml` builds, tests, and smoke-tests `sakuei.exe` on `windows-latest`, bundling `sakuei.exe`, `launch-sakuei.ps1`, `setup-windows.ps1`, and `sakuei.iss` into `sakuei-windows-x64.zip` on every push to `main` and every `v*` GitHub Release.

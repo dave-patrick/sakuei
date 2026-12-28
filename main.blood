@@ -29,17 +29,17 @@ priv fn print_help() needs { std.sys.Stdio } {
 Atomic 22 Industries
 
 USAGE:
-  sakuei serve [--port 7842] [--host 127.0.0.1|0.0.0.0] [--data ./sakuei-data]
-      Start Sakuei Studio (Desktop / Android PWA / Web) + REST API + HTTP /mcp endpoint.
+  sakuei serve [--port 7842] [--host 127.0.0.1|0.0.0.0] [--mdns] [--data ./sakuei-data]
+      Start Sakuei Studio (Desktop / Android PWA / Web) + REST API + HTTP /mcp endpoint (+ mDNS LAN discovery).
 
   sakuei mcp [--policy auto|gated|readonly] [--no-cloud] [--no-destructive] [--deny-tools CSV] [--allow-tools CSV] [--budget-cents N] [--daily-budget-cents N] [--data ./sakuei-data]
-      Run the configurable Model Context Protocol (MCP) JSON-RPC 2.0 server over stdio.
+      Run the configurable Model Context Protocol (MCP) JSON-RPC 2.0 server over stdio (with notifications/progress).
 
   sakuei new "<title>" [--brief "<text>"] [--pipeline explainer] [--data ./sakuei-data]
       Create a project with a Quantos Brand Kit, YAML approval gates, and drafted shots.
 
   sakuei script <project_id> <script.yaml|script.md> [--auto-voice] [--provider espeak-ng] [--voice en-us]
-      Apply a YAML or Markdown screenplay script (with voiceover, captions, overlays) to a project.
+      Apply a YAML or Markdown screenplay script (with voiceover, multi-speaker voices, captions, overlays) to a project.
 
   sakuei list [--data ./sakuei-data]
       List all projects stored in embedded SQLite.
@@ -56,8 +56,8 @@ USAGE:
   sakuei piper [list|install <voice_id>] [--data ./sakuei-data]
       List or install curated offline Piper neural TTS voices into <data_dir>/voices.
 
-  sakuei render <project_id> [--strict] [--no-captions] [--data ./sakuei-data]
-      Render a branded, voiced H.264/AAC MP4 master + SRT via FFmpeg (with xfade transitions & animated lower-thirds).
+  sakuei render <project_id> [--strict] [--no-captions] [--batch 16:9,9:16,1:1] [--data ./sakuei-data]
+      Render mastered H.264/AAC MP4(s) + aligned ASS/SRT captions via FFmpeg (loudnorm, sidechain ducking, xfade).
 
   sakuei demo [--data ./sakuei-data]
       Create a branded showcase project, synthesize neural/offline voiceovers, approve all gates, and render an xfade MP4.
@@ -78,6 +78,7 @@ priv fn cmd_serve(args: Vec<str>, data_dir: str) -> u8 needs { std.sys.Host } {
     let port: u16 = if port_u64 > 0u64 && port_u64 <= 65535u64 { port_u64.to_u16() } else { 7842u16 }
     let host = flag_value(args, "--host", "127.0.0.1")
     let bind_addr: u32 = if host == "0.0.0.0" { http.ANY_ADDR } else { http.LOOPBACK }
+    let want_mdns = host == "0.0.0.0" || has_flag(args, "--mdns")
 
     let db_path = ensure_db_path(data_dir) catch {
         e => {
@@ -123,8 +124,23 @@ priv fn cmd_serve(args: Vec<str>, data_dir: str) -> u8 needs { std.sys.Host } {
                 }
             }
 
+            let (mdns_ok, mdns_backend) = if want_mdns {
+                sakuei.mdns.try_start_mdns_broadcast(port.to_i64())
+            } else {
+                (false, "disabled")
+            }
+            let net_info = sakuei.mdns.build_network_info(host, port.to_i64(), mdns_ok, mdns_backend)
+            let net_path = std.path.join(data_dir, "network.json")
+            match (try std.sys.write_text(net_path, std.json.encode(net_info))) {
+                .Ok(_) => ()
+                .Err(_) => ()
+            }
+
             out_line("Sakuei Studio (作映) listening on http://${host}:${port}")
             out_line("MCP HTTP endpoint: http://${host}:${port}/mcp")
+            if want_mdns {
+                out_line("LAN / Android mDNS: _sakuei._tcp. (${mdns_backend}, active=${mdns_ok})")
+            }
             out_line("Data directory: ${data_dir} (SQLite: ${db_path})")
             provide { sakuei.server.SakueiApp(data_dir) } {
                 let serve_opts = http.ServeOptions { addr: bind_addr }
@@ -229,7 +245,11 @@ priv fn cmd_mcp(args: Vec<str>, data_dir: str) -> u8 needs { std.sys.Host } {
                 let next_opt: Option<Option<str>> = try reader.next_line()
                 match next_opt {
                     .Some(.Some(line)) => {
-                        if sakuei.mcp.handle_jsonrpc_message(line, data_dir) is .Some(reply) {
+                        let (reply_opt, notes) = sakuei.mcp.handle_jsonrpc_message_with_progress(line, data_dir)
+                        for n in notes {
+                            out_line(n)
+                        }
+                        if reply_opt is .Some(reply) {
                             out_line(reply)
                         }
                     }
@@ -295,7 +315,8 @@ priv fn cmd_script(args: Vec<str>, data_dir: str) -> u8 needs { std.sys.Host } {
             }
             if auto_voice {
                 for sh in shots {
-                    let vo = sakuei.tts.VoiceProvider.synthesize_shot_voiceover(id, sh, data_dir, provider, voice) catch {
+                    let shot_voice = if !sh.voiceover_voice.trim().is_empty() { sh.voiceover_voice.trim() } else { voice }
+                    let vo = sakuei.tts.VoiceProvider.synthesize_shot_voiceover(id, sh, data_dir, provider, shot_voice) catch {
                         e => {
                             std.sys.Stdio.eprintln("tts error: ${sakuei.model.describe_error(e)}")
                             return 1u8
@@ -566,6 +587,7 @@ priv fn cmd_render(args: Vec<str>, data_dir: str) -> u8 needs { std.sys.Fs, std.
     }
     let strict = has_flag(args, "--strict")
     let burn_captions = !has_flag(args, "--no-captions")
+    let batch_csv = flag_value(args, "--batch", "")
     let db_path = ensure_db_path(data_dir) catch {
         e => {
             std.sys.Stdio.eprintln("error: ${sakuei.model.describe_error(e)}")
@@ -581,42 +603,70 @@ priv fn cmd_render(args: Vec<str>, data_dir: str) -> u8 needs { std.sys.Fs, std.
                     return 1u8
                 }
             }
-            let bundle = sakuei.store.get_project_bundle(id) catch {
-                e => {
-                    std.sys.Stdio.eprintln("error: ${sakuei.model.describe_error(e)}")
+            if !batch_csv.trim().is_empty() {
+                let presets: Vec<str> = []
+                for p in batch_csv.split(",") {
+                    let tp = p.trim()
+                    if !tp.is_empty() { presets.push(tp.clone()) }
+                }
+                let batch_res = sakuei.mcp.render_project_batch_jobs(
+                    id,
+                    sakuei.model.BatchRenderReq {
+                        presets: move presets
+                        force_draft: !strict
+                        burn_captions: burn_captions
+                        caption_style: "ass"
+                    },
+                    data_dir,
+                    strict,
+                ) catch {
+                    e => {
+                        std.sys.Stdio.eprintln("batch render error: ${sakuei.model.describe_error(e)}")
+                        return 1u8
+                    }
+                }
+                out_line("Batch render complete (${batch_res.outputs.len()} masters):")
+                for item in batch_res.outputs {
+                    out_line("  [${item.preset} ${item.width}x${item.height}] ${item.render.output_path} (${item.render.size_bytes} bytes)")
+                }
+            } else {
+                let bundle = sakuei.store.get_project_bundle(id) catch {
+                    e => {
+                        std.sys.Stdio.eprintln("error: ${sakuei.model.describe_error(e)}")
+                        return 1u8
+                    }
+                }
+                if strict && !bundle.all_gates_approved {
+                    std.sys.Stdio.eprintln("error: required approval gates are not all approved (omit --strict for draft render)")
                     return 1u8
                 }
-            }
-            if strict && !bundle.all_gates_approved {
-                std.sys.Stdio.eprintln("error: required approval gates are not all approved (omit --strict for draft render)")
-                return 1u8
-            }
-            let outcome = sakuei.renderer.render_project(bundle.project, bundle.brand_kit, bundle.shots, data_dir, burn_captions) catch {
-                e => {
-                    std.sys.Stdio.eprintln("render error: ${sakuei.model.describe_error(e)}")
-                    return 1u8
+                let outcome = sakuei.renderer.render_project(bundle.project, bundle.brand_kit, bundle.shots, data_dir, burn_captions) catch {
+                    e => {
+                        std.sys.Stdio.eprintln("render error: ${sakuei.model.describe_error(e)}")
+                        return 1u8
+                    }
                 }
-            }
-            let job = sakuei.store.record_render_job(
-                id,
-                sakuei.model.RecordRenderJobReq {
-                    output_path: outcome.output_path
-                    media_url: outcome.media_url
-                    srt_path: outcome.srt_path
-                    srt_url: outcome.srt_url
-                    status: "completed"
-                    duration_ms: outcome.duration_ms
-                    size_bytes: outcome.size_bytes
-                    log: outcome.log
-                },
-            ) catch {
-                e => {
-                    std.sys.Stdio.eprintln("db record error: ${sakuei.model.describe_error(e)}")
-                    return 1u8
+                let job = sakuei.store.record_render_job(
+                    id,
+                    sakuei.model.RecordRenderJobReq {
+                        output_path: outcome.output_path
+                        media_url: outcome.media_url
+                        srt_path: outcome.srt_path
+                        srt_url: outcome.srt_url
+                        status: "completed"
+                        duration_ms: outcome.duration_ms
+                        size_bytes: outcome.size_bytes
+                        log: outcome.log
+                    },
+                ) catch {
+                    e => {
+                        std.sys.Stdio.eprintln("db record error: ${sakuei.model.describe_error(e)}")
+                        return 1u8
+                    }
                 }
+                out_line("Rendered MP4: ${job.output_path} (${job.size_bytes} bytes, ${job.duration_ms}ms)")
+                out_line("Captions SRT: ${job.srt_path}")
             }
-            out_line("Rendered MP4: ${job.output_path} (${job.size_bytes} bytes, ${job.duration_ms}ms)")
-            out_line("Captions SRT: ${job.srt_path}")
         }
     }) {
         .Ok(_) => 0u8

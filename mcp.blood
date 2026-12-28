@@ -348,6 +348,36 @@ priv const TOOLS_CATALOG_JSON: str = r####"[
       },
       "required": ["project_id"]
     }
+  },
+  {
+    "name": "sakuei_render_batch",
+    "description": "Batch-render a single project across multiple aspect-ratio presets (e.g. 16:9, 9:16, 1:1) with aspect-aware safe areas, mastered audio, and ASS captions.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project_id": { "type": "integer" },
+        "presets": { "type": "array", "items": { "type": "string" }, "default": ["16:9", "9:16", "1:1"] },
+        "force_draft": { "type": "boolean", "default": true },
+        "burn_captions": { "type": "boolean", "default": true },
+        "caption_style": { "type": "string", "enum": ["ass", "classic"], "default": "ass" }
+      },
+      "required": ["project_id"]
+    }
+  },
+  {
+    "name": "sakuei_auto_illustrate",
+    "description": "Automatically pair every unillustrated shot with matched archival stock media (NASA/Wikimedia/Pexels) or generated stills/video clips (local-procedural, gemini, gemini-veo, openai, fal, fal-video).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project_id": { "type": "integer" },
+        "mode": { "type": "string", "enum": ["stock", "generate"], "default": "stock" },
+        "stock_provider": { "type": "string", "default": "nasa" },
+        "media_provider": { "type": "string", "default": "local-procedural" },
+        "overwrite": { "type": "boolean", "default": false }
+      },
+      "required": ["project_id"]
+    }
   }
 ]"####
 
@@ -400,7 +430,7 @@ priv fn tool_text_result(id_raw: str, payload_text: str, is_error: bool) -> str 
 }
 
 priv fn is_cloud_provider(p: str) -> bool {
-    p == "gemini" || p == "openai" || p == "fal" || p == "pexels"
+    p == "gemini" || p == "gemini-veo" || p == "openai" || p == "fal" || p == "fal-video" || p == "pexels"
 }
 
 priv fn require_writable(cfg: sakuei.model.McpConfig, tool_name: str) fails { sakuei.model.SakueiError } {
@@ -506,6 +536,164 @@ pub fn estimate_project_cost(
     }
 }
 
+/// Pairs unillustrated shots with matched stock B-roll or generated stills/video clips.
+pub fn auto_illustrate_project(
+    project_id: i64,
+    req: sakuei.model.AutoIllustrateReq,
+    data_dir: str,
+) -> sakuei.model.AutoIllustrateResp needs {
+    sql.Db,
+    sql.sqlite.Sqlite,
+    std.sys.Clock,
+    sakuei.providers.MediaProvider,
+    sakuei.stock.StockProvider,
+} fails { sakuei.model.SakueiError } {
+    let proj = sakuei.store.get_project(project_id)?
+    let shots = sakuei.store.list_shots(project_id)?
+    let items: Vec<sakuei.model.AutoIllustrateItem> = []
+    let updated_count: i64 = 0
+    let mode = std.text.ascii_lower_str(req.mode.trim())
+    let sp = if req.stock_provider.trim().is_empty() { "nasa" } else { req.stock_provider.trim() }
+    let mp = if req.media_provider.trim().is_empty() { "local-procedural" } else { req.media_provider.trim() }
+
+    for sh in shots {
+        let has_media = (sh.media_kind == "image" || sh.media_kind == "video") && !sh.media_path.trim().is_empty()
+        let query = sakuei.providers.extract_visual_keywords(sh)
+        if has_media && !req.overwrite {
+            items.push(sakuei.model.AutoIllustrateItem {
+                shot_id: sh.id
+                title: sh.title.clone()
+                query: query
+                source: sh.provider_used.clone()
+                media_kind: sh.media_kind.clone()
+                status: "skipped"
+            })
+            continue
+        }
+
+        let attached = false
+        if mode != "generate" {
+            let search_res = try sakuei.stock.StockProvider.search(sakuei.model.StockSearchReq {
+                provider: sp.clone()
+                query: query.clone()
+                media_type: "image"
+                limit: 3
+            })
+            if search_res is .Ok(found) && !found.is_empty() {
+                let pick = found[0]
+                let imp_res = try sakuei.stock.StockProvider.import_item(
+                    project_id,
+                    sh.id,
+                    sakuei.model.ImportStockReq {
+                        provider: pick.provider.clone()
+                        title: pick.title.clone()
+                        media_kind: pick.media_kind.clone()
+                        download_url: pick.download_url.clone()
+                        attribution: pick.attribution.clone()
+                    },
+                    data_dir,
+                )
+                if imp_res is .Ok(out) {
+                    let _ = sakuei.store.update_shot_asset(project_id, sh.id, out.media_kind, out.media_path, out.provider_used, 0)?
+                    updated_count += 1
+                    attached = true
+                    items.push(sakuei.model.AutoIllustrateItem {
+                        shot_id: sh.id
+                        title: sh.title.clone()
+                        query: query.clone()
+                        source: out.provider_used
+                        media_kind: out.media_kind
+                        status: "illustrated"
+                    })
+                }
+            }
+        }
+
+        if !attached {
+            let out = sakuei.providers.MediaProvider.generate_shot_asset(project_id, sh, proj.width, proj.height, data_dir, mp)?
+            let _ = sakuei.store.update_shot_asset(project_id, sh.id, out.media_kind, out.media_path, out.provider_used, out.cost_cents)?
+            if out.cost_cents > 0 {
+                match (try sakuei.store.add_cost(project_id, out.provider_used, "auto_illustrate", "1 asset", out.cost_cents, out.detail)) {
+                    .Ok(_) => ()
+                    .Err(_) => ()
+                }
+            }
+            updated_count += 1
+            items.push(sakuei.model.AutoIllustrateItem {
+                shot_id: sh.id
+                title: sh.title.clone()
+                query: query
+                source: out.provider_used
+                media_kind: out.media_kind
+                status: "generated"
+            })
+        }
+    }
+
+    sakuei.model.AutoIllustrateResp {
+        project_id: project_id
+        updated_count: updated_count
+        items: move items
+    }
+}
+
+/// Renders a project across multiple aspect-ratio presets without mutating the project's saved dimensions.
+pub fn render_project_batch_jobs(
+    project_id: i64,
+    req: sakuei.model.BatchRenderReq,
+    data_dir: str,
+    enforce_gates: bool,
+) -> sakuei.model.BatchRenderResp needs {
+    sql.Db,
+    sql.sqlite.Sqlite,
+    std.sys.Fs,
+    std.sys.Process,
+    std.sys.Clock,
+} fails { sakuei.model.SakueiError } {
+    let bundle = sakuei.store.get_project_bundle(project_id)?
+    if enforce_gates && !bundle.all_gates_approved {
+        fail sakuei.model.SakueiError.GateBlocked {
+            message: "Cannot batch render: required approval gates are not approved."
+        }
+    }
+    let presets: Vec<str> = if req.presets.is_empty() {
+        ["16:9", "9:16", "1:1"]
+    } else {
+        req.presets
+    }
+    let cap_style = if req.caption_style.trim().is_empty() { "ass" } else { req.caption_style.trim() }
+    let outputs: Vec<sakuei.model.BatchRenderEntry> = []
+    for preset in presets {
+        let p_copy = sakuei.renderer.project_with_preset(bundle.project, preset)
+        let w = p_copy.width
+        let h = p_copy.height
+        let out = sakuei.renderer.render_project_styled(p_copy, bundle.brand_kit, bundle.shots, data_dir, req.burn_captions, cap_style)?
+        let job = sakuei.store.record_render_job(
+            project_id,
+            sakuei.model.RecordRenderJobReq {
+                output_path: out.output_path
+                media_url: out.media_url
+                srt_path: out.srt_path
+                srt_url: out.srt_url
+                status: "completed"
+                duration_ms: out.duration_ms
+                size_bytes: out.size_bytes
+                log: out.log
+            },
+        )?
+        outputs.push(sakuei.model.BatchRenderEntry {
+            preset: preset.clone()
+            width: w
+            height: h
+            render: move job
+        })
+    }
+    sakuei.model.BatchRenderResp {
+        project_id: project_id
+        outputs: move outputs
+    }
+}
+
 priv fn cursor_opt_str(c: std.json.Cursor, key: str, fallback: str) -> str {
     match (try c.str_or(key, fallback)) {
         .Ok(v) => move v
@@ -560,7 +748,7 @@ priv fn dispatch_tool(
         return std.json.encode(sakuei.model.HealthResp {
             ok: true
             app: "Sakuei Studio"
-            version: "0.4.0"
+            version: "0.5.0"
             ffmpeg_available: ff_ok
             ffmpeg_version: move ff_ver
             espeak_available: espeak_ok
@@ -627,6 +815,8 @@ priv fn dispatch_tool(
             fps: cursor_opt_i64(args, "fps", cur.fps)
             bg_music_path: cursor_opt_str(args, "bg_music_path", cur.bg_music_path)
             bg_music_volume: cursor_opt_i64(args, "bg_music_volume", cur.bg_music_volume)
+            loudnorm_lufs: cursor_opt_i64(args, "loudnorm_lufs", cur.loudnorm_lufs)
+            sidechain_duck: cursor_opt_i64(args, "sidechain_duck", cur.sidechain_duck)
         }
         return std.json.encode(sakuei.store.update_project(pid, req)?)
     }
@@ -682,7 +872,8 @@ priv fn dispatch_tool(
             require_cloud_allowed(cfg, v_prov)?
             for sh in shots {
                 require_budget(limits, pid)?
-                let vo = sakuei.tts.VoiceProvider.synthesize_shot_voiceover(pid, sh, data_dir, v_prov, v_name)?
+                let shot_voice = if !sh.voiceover_voice.trim().is_empty() { sh.voiceover_voice.trim() } else { v_name }
+                let vo = sakuei.tts.VoiceProvider.synthesize_shot_voiceover(pid, sh, data_dir, v_prov, shot_voice)?
                 let _ = sakuei.store.update_shot_voiceover(
                     pid,
                     sh.id,
@@ -730,6 +921,7 @@ priv fn dispatch_tool(
             sfx_path: cursor_opt_str(args, "sfx_path", "")
             sfx_url: cursor_opt_str(args, "sfx_url", "")
             sfx_volume: cursor_opt_i64(args, "sfx_volume", 80)
+            speaker: cursor_opt_str(args, "speaker", "")
         }
         return std.json.encode(sakuei.store.create_shot(pid, req)?)
     }
@@ -765,6 +957,7 @@ priv fn dispatch_tool(
             sfx_path: cursor_opt_str(args, "sfx_path", cur.sfx_path)
             sfx_url: cursor_opt_str(args, "sfx_url", cur.sfx_url)
             sfx_volume: cursor_opt_i64(args, "sfx_volume", cur.sfx_volume)
+            speaker: cursor_opt_str(args, "speaker", cur.speaker)
         }
         return std.json.encode(sakuei.store.update_shot(pid, sid, req)?)
     }
@@ -975,6 +1168,8 @@ priv fn dispatch_tool(
             fps: cur.fps
             bg_music_path: cur.bg_music_path
             bg_music_volume: cur.bg_music_volume
+            loudnorm_lufs: cur.loudnorm_lufs
+            sidechain_duck: cur.sidechain_duck
         })?
         return std.json.encode(updated)
     }
@@ -989,6 +1184,44 @@ priv fn dispatch_tool(
     if name == "sakuei_get_render_progress" {
         let pid = cursor_opt_i64(args, "project_id", 0)
         return std.json.encode(sakuei.renderer.read_render_progress(pid, data_dir))
+    }
+
+    if name == "sakuei_render_batch" {
+        require_writable(cfg, name)?
+        let pid = cursor_opt_i64(args, "project_id", 0)
+        let decoded = match (try args.decode<sakuei.model.BatchRenderReq>()) {
+            .Ok(r) => move r
+            .Err(_) => sakuei.model.BatchRenderReq {
+                presets: ["16:9", "9:16", "1:1"]
+                force_draft: cursor_opt_bool(args, "force_draft", true)
+                burn_captions: cursor_opt_bool(args, "burn_captions", true)
+                caption_style: cursor_opt_str(args, "caption_style", "ass")
+            }
+        }
+        let enforce = !decoded.force_draft || cfg.policy_mode == "gated"
+        return std.json.encode(render_project_batch_jobs(pid, decoded, data_dir, enforce)?)
+    }
+
+    if name == "sakuei_auto_illustrate" {
+        require_writable(cfg, name)?
+        let pid = cursor_opt_i64(args, "project_id", 0)
+        let mode = cursor_opt_str(args, "mode", "stock")
+        let sp = cursor_opt_str(args, "stock_provider", cfg.default_stock_provider)
+        let mp = cursor_opt_str(args, "media_provider", cfg.default_media_provider)
+        let ov = cursor_opt_bool(args, "overwrite", false)
+        if mode == "generate" {
+            require_cloud_allowed(cfg, mp)?
+        } else {
+            require_cloud_allowed(cfg, sp)?
+        }
+        require_budget(limits, pid)?
+        let resp = auto_illustrate_project(pid, sakuei.model.AutoIllustrateReq {
+            mode: mode
+            stock_provider: sp
+            media_provider: mp
+            overwrite: ov
+        }, data_dir)?
+        return std.json.encode(resp)
     }
 
     fail sakuei.model.SakueiError.NotFound { message: "Unknown MCP tool '$name'" }
@@ -1024,7 +1257,7 @@ priv fn read_resource(
         return std.json.encode(sakuei.model.HealthResp {
             ok: true
             app: "Sakuei Studio"
-            version: "0.4.0"
+            version: "0.5.0"
             ffmpeg_available: ff_ok
             ffmpeg_version: move ff_ver
             espeak_available: espeak_ok
@@ -1054,11 +1287,34 @@ priv fn truncate_summary(raw: str, max_bytes: u64) -> str {
     "${prefix}..."
 }
 
-/// Handles a single JSON-RPC 2.0 MCP message (shared by both `sakuei mcp` stdio and `POST /mcp` HTTP).
-pub fn handle_jsonrpc_message(
+priv fn extract_progress_token(params: std.json.Cursor) -> str {
+    match (try params.opt_field("_meta")) {
+        .Ok(.Some(meta)) => match (try meta.opt_field("progressToken")) {
+            .Ok(.Some(tok)) => match (try tok.raw()) {
+                .Ok(rb) => match (try std.text.from_utf8_slice(rb)) {
+                    .Ok(s) => s.trim()
+                    .Err(_) => ""
+                }
+                .Err(_) => ""
+            }
+            _ => ""
+        }
+        _ => ""
+    }
+}
+
+/// Builds a standard MCP JSON-RPC 2.0 `notifications/progress` message for streaming tool progress.
+pub fn build_progress_notification(token_raw: str, progress: i64, total: i64, message: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"progressToken\":${token_raw},\"progress\":${progress},\"total\":${total},\"message\":${json_escape_str(message)}}}"
+}
+
+/// Handles a single JSON-RPC 2.0 MCP message and returns `(reply, progress_notifications)`.
+/// When `params._meta.progressToken` is provided on `tools/call`, standard MCP `notifications/progress`
+/// JSON-RPC notifications are emitted alongside the response.
+pub fn handle_jsonrpc_message_with_progress(
     raw_line: str,
     data_dir: str,
-) -> Option<str> needs {
+) -> (Option<str>, Vec<str>) needs {
     sql.Db,
     sql.sqlite.Sqlite,
     std.sys.Fs,
@@ -1068,9 +1324,10 @@ pub fn handle_jsonrpc_message(
     sakuei.tts.VoiceProvider,
     sakuei.stock.StockProvider,
 } {
+    let notes: Vec<str> = []
     let trimmed = raw_line.trim()
     if trimmed.is_empty() {
-        return .None
+        return (.None, move notes)
     }
 
     let raw_bytes = std.bytes.of_str(trimmed)
@@ -1078,13 +1335,13 @@ pub fn handle_jsonrpc_message(
     let root = std.json.Cursor.new(raw_bytes.view_of())
     let id_opt = match (try root.opt_field("id")) {
         .Ok(opt) => opt
-        .Err(_) => return .Some(err_envelope("null", -32700, "Parse error: invalid JSON"))
+        .Err(_) => return (.Some(err_envelope("null", -32700, "Parse error: invalid JSON")), move notes)
     }
     let id_raw = match id_opt {
         .Some(idc) => {
             let b = match (try idc.raw()) {
                 .Ok(raw) => raw
-                .Err(_) => return .Some(err_envelope("null", -32700, "Invalid JSON-RPC id"))
+                .Err(_) => return (.Some(err_envelope("null", -32700, "Invalid JSON-RPC id")), move notes)
             }
             match (try std.text.from_utf8_slice(b)) {
                 .Ok(s) => move s
@@ -1097,28 +1354,28 @@ pub fn handle_jsonrpc_message(
     let method = cursor_opt_str(root, "method", "")
     // Notifications have no id -> no JSON-RPC reply
     if id_raw.is_empty() {
-        return .None
+        return (.None, move notes)
     }
 
     if method == "initialize" {
-        let init_res = "{\"protocolVersion\":\"${PROTOCOL_VERSION}\",\"capabilities\":{\"tools\":{\"listChanged\":false},\"resources\":{\"subscribe\":false,\"listChanged\":false},\"prompts\":{\"listChanged\":false}},\"serverInfo\":{\"name\":\"sakuei\",\"version\":\"0.4.0\"}}"
-        return .Some(ok_envelope(id_raw, init_res))
+        let init_res = "{\"protocolVersion\":\"${PROTOCOL_VERSION}\",\"capabilities\":{\"tools\":{\"listChanged\":false},\"resources\":{\"subscribe\":false,\"listChanged\":false},\"prompts\":{\"listChanged\":false}},\"serverInfo\":{\"name\":\"sakuei\",\"version\":\"0.5.0\"}}"
+        return (.Some(ok_envelope(id_raw, init_res)), move notes)
     }
 
     if method == "ping" {
-        return .Some(ok_envelope(id_raw, "{}"))
+        return (.Some(ok_envelope(id_raw, "{}")), move notes)
     }
 
     if method == "tools/list" {
-        return .Some(ok_envelope(id_raw, "{\"tools\":${TOOLS_CATALOG_JSON}}"))
+        return (.Some(ok_envelope(id_raw, "{\"tools\":${TOOLS_CATALOG_JSON}}")), move notes)
     }
 
     if method == "resources/list" {
-        return .Some(ok_envelope(id_raw, "{\"resources\":${RESOURCES_CATALOG_JSON}}"))
+        return (.Some(ok_envelope(id_raw, "{\"resources\":${RESOURCES_CATALOG_JSON}}")), move notes)
     }
 
     if method == "prompts/list" {
-        return .Some(ok_envelope(id_raw, "{\"prompts\":${PROMPTS_CATALOG_JSON}}"))
+        return (.Some(ok_envelope(id_raw, "{\"prompts\":${PROMPTS_CATALOG_JSON}}")), move notes)
     }
 
     if method == "prompts/get" {
@@ -1130,14 +1387,14 @@ pub fn handle_jsonrpc_message(
         if pname == "script_template" {
             let txt = sakuei.scripts.EXAMPLE_SCRIPT_YAML
             let res = "{\"description\":\"Ready-to-edit YAML screenplay template\",\"messages\":[{\"role\":\"user\",\"content\":{\"type\":\"text\",\"text\":${json_escape_str(txt)}}}]}"
-            return .Some(ok_envelope(id_raw, res))
+            return (.Some(ok_envelope(id_raw, res)), move notes)
         }
         if pname == "direct_branded_explainer" {
-            let prompt_txt = "Use sakuei_create_project, sakuei_set_brand_kit, sakuei_apply_script (with auto_voice: true), optionally sakuei_search_stock + sakuei_import_stock, and sakuei_render_project to craft a complete branded, voiced MP4 video."
+            let prompt_txt = "Use sakuei_create_project, sakuei_set_brand_kit, sakuei_apply_script (with auto_voice: true), sakuei_auto_illustrate, and sakuei_render_project (or sakuei_render_batch) to craft a complete branded, voiced MP4 video."
             let res = "{\"description\":\"End-to-end branded explainer workflow\",\"messages\":[{\"role\":\"user\",\"content\":{\"type\":\"text\",\"text\":${json_escape_str(prompt_txt)}}}]}"
-            return .Some(ok_envelope(id_raw, res))
+            return (.Some(ok_envelope(id_raw, res)), move notes)
         }
-        return .Some(err_envelope(id_raw, -32602, "Unknown prompt '$pname'"))
+        return (.Some(err_envelope(id_raw, -32602, "Unknown prompt '$pname'")), move notes)
     }
 
     if method == "resources/read" {
@@ -1149,18 +1406,19 @@ pub fn handle_jsonrpc_message(
         match (try read_resource(uri, data_dir)) {
             .Ok(txt) => {
                 let res = "{\"contents\":[{\"uri\":${json_escape_str(uri)},\"mimeType\":\"application/json\",\"text\":${json_escape_str(txt)}}]}"
-                return .Some(ok_envelope(id_raw, res))
+                return (.Some(ok_envelope(id_raw, res)), move notes)
             }
-            .Err(e) => return .Some(err_envelope(id_raw, -32002, sakuei.model.describe_error(e)))
+            .Err(e) => return (.Some(err_envelope(id_raw, -32002, sakuei.model.describe_error(e))), move notes)
         }
     }
 
     if method == "tools/call" {
         let params = match (try root.opt_field("params")) {
             .Ok(.Some(p)) => p
-            _ => return .Some(err_envelope(id_raw, -32602, "Missing params for tools/call"))
+            _ => return (.Some(err_envelope(id_raw, -32602, "Missing params for tools/call")), move notes)
         }
         let tname = cursor_opt_str(params, "name", "")
+        let progress_tok = extract_progress_token(params)
         let args = match (try params.opt_field("arguments")) {
             .Ok(.Some(a)) => a
             _ => std.json.Cursor.new(empty_obj.view_of())
@@ -1171,6 +1429,9 @@ pub fn handle_jsonrpc_message(
                 .Err(_) => "{}"
             }
             .Err(_) => "{}"
+        }
+        if !progress_tok.is_empty() {
+            notes.push(build_progress_notification(progress_tok, 5, 100, "Starting ${tname}"))
         }
         let start_ns = std.time.wall_ns()
         match (try dispatch_tool(tname, args, data_dir)) {
@@ -1183,7 +1444,10 @@ pub fn handle_jsonrpc_message(
                     detail: "completed"
                     duration_ms: if dur_ms < 0 { 0 } else { dur_ms }
                 })
-                return .Some(tool_text_result(id_raw, result_json, false))
+                if !progress_tok.is_empty() {
+                    notes.push(build_progress_notification(progress_tok, 100, 100, "Completed ${tname}"))
+                }
+                return (.Some(tool_text_result(id_raw, result_json, false)), move notes)
             }
             .Err(e) => {
                 let dur_ms = (std.time.wall_ns() - start_ns) / 1_000_000
@@ -1199,10 +1463,31 @@ pub fn handle_jsonrpc_message(
                     detail: truncate_summary(msg, 180u64)
                     duration_ms: if dur_ms < 0 { 0 } else { dur_ms }
                 })
-                return .Some(tool_text_result(id_raw, msg, true))
+                if !progress_tok.is_empty() {
+                    notes.push(build_progress_notification(progress_tok, 100, 100, "Failed ${tname}: ${msg}"))
+                }
+                return (.Some(tool_text_result(id_raw, msg, true)), move notes)
             }
         }
     }
 
-    .Some(err_envelope(id_raw, -32601, "Method not found: $method"))
+    (.Some(err_envelope(id_raw, -32601, "Method not found: $method")), move notes)
+}
+
+/// Handles a single JSON-RPC 2.0 MCP message (shared by both `sakuei mcp` stdio and `POST /mcp` HTTP).
+pub fn handle_jsonrpc_message(
+    raw_line: str,
+    data_dir: str,
+) -> Option<str> needs {
+    sql.Db,
+    sql.sqlite.Sqlite,
+    std.sys.Fs,
+    std.sys.Process,
+    std.sys.Clock,
+    sakuei.providers.MediaProvider,
+    sakuei.tts.VoiceProvider,
+    sakuei.stock.StockProvider,
+} {
+    let (reply, _) = handle_jsonrpc_message_with_progress(raw_line, data_dir)
+    move reply
 }

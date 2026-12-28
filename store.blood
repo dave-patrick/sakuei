@@ -12,6 +12,8 @@ CREATE TABLE IF NOT EXISTS projects (
     fps INTEGER NOT NULL DEFAULT 30,
     bg_music_path TEXT NOT NULL DEFAULT '',
     bg_music_volume INTEGER NOT NULL DEFAULT 25,
+    loudnorm_lufs INTEGER NOT NULL DEFAULT -14,
+    sidechain_duck INTEGER NOT NULL DEFAULT 1,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 );
@@ -83,7 +85,8 @@ CREATE TABLE IF NOT EXISTS shots (
     trim_end_ms INTEGER NOT NULL DEFAULT 0,
     sfx_path TEXT NOT NULL DEFAULT '',
     sfx_url TEXT NOT NULL DEFAULT '',
-    sfx_volume INTEGER NOT NULL DEFAULT 80
+    sfx_volume INTEGER NOT NULL DEFAULT 80,
+    speaker TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS cost_entries (
@@ -224,6 +227,9 @@ pub fn init_schema() needs { sql.Db } fails { sakuei.model.SakueiError } {
     try_alter("ALTER TABLE shots ADD COLUMN sfx_path TEXT NOT NULL DEFAULT ''")
     try_alter("ALTER TABLE shots ADD COLUMN sfx_url TEXT NOT NULL DEFAULT ''")
     try_alter("ALTER TABLE shots ADD COLUMN sfx_volume INTEGER NOT NULL DEFAULT 80")
+    try_alter("ALTER TABLE shots ADD COLUMN speaker TEXT NOT NULL DEFAULT ''")
+    try_alter("ALTER TABLE projects ADD COLUMN loudnorm_lufs INTEGER NOT NULL DEFAULT -14")
+    try_alter("ALTER TABLE projects ADD COLUMN sidechain_duck INTEGER NOT NULL DEFAULT 1")
     try_alter("ALTER TABLE mcp_limits ADD COLUMN daily_budget_cents INTEGER NOT NULL DEFAULT 0")
 
     let _ = sql.exec(
@@ -507,14 +513,14 @@ pub fn apply_brand_preset(
 
 pub fn list_projects() -> Vec<sakuei.model.Project> needs { sql.Db } fails { sakuei.model.SakueiError } {
     sql.query_as<sakuei.model.Project>(
-        "SELECT id, title, brief, pipeline_id, status, width, height, fps, bg_music_path, bg_music_volume, created_at, updated_at FROM projects ORDER BY updated_at DESC, id DESC",
+        "SELECT id, title, brief, pipeline_id, status, width, height, fps, bg_music_path, bg_music_volume, loudnorm_lufs, sidechain_duck, created_at, updated_at FROM projects ORDER BY updated_at DESC, id DESC",
         [],
     ) catch { _ => fail db_err("list_projects") }
 }
 
 pub fn get_project(id: i64) -> sakuei.model.Project needs { sql.Db } fails { sakuei.model.SakueiError } {
     let opt = sql.query_opt<sakuei.model.Project>(
-        "SELECT id, title, brief, pipeline_id, status, width, height, fps, bg_music_path, bg_music_volume, created_at, updated_at FROM projects WHERE id = ?",
+        "SELECT id, title, brief, pipeline_id, status, width, height, fps, bg_music_path, bg_music_volume, loudnorm_lufs, sidechain_duck, created_at, updated_at FROM projects WHERE id = ?",
         [sql.int(id)],
     ) catch { _ => fail db_err("get_project") }
     match opt {
@@ -532,14 +538,14 @@ pub fn list_stages(project_id: i64) -> Vec<sakuei.model.StageGate> needs { sql.D
 
 pub fn list_shots(project_id: i64) -> Vec<sakuei.model.Shot> needs { sql.Db } fails { sakuei.model.SakueiError } {
     sql.query_as<sakuei.model.Shot>(
-        "SELECT id, project_id, order_index, title, narration, visual_prompt, media_kind, media_path, bg_color, accent_color, motion, transition, duration_ms, caption_text, provider_used, cost_cents, voiceover_path, voiceover_url, voiceover_provider, voiceover_voice, voiceover_volume, overlay_path, overlay_url, overlay_style, lower_third_title, lower_third_subtitle, trim_start_ms, trim_end_ms, sfx_path, sfx_url, sfx_volume FROM shots WHERE project_id = ? ORDER BY order_index ASC, id ASC",
+        "SELECT id, project_id, order_index, title, narration, visual_prompt, media_kind, media_path, bg_color, accent_color, motion, transition, duration_ms, caption_text, provider_used, cost_cents, voiceover_path, voiceover_url, voiceover_provider, voiceover_voice, voiceover_volume, overlay_path, overlay_url, overlay_style, lower_third_title, lower_third_subtitle, trim_start_ms, trim_end_ms, sfx_path, sfx_url, sfx_volume, speaker FROM shots WHERE project_id = ? ORDER BY order_index ASC, id ASC",
         [sql.int(project_id)],
     ) catch { _ => fail db_err("list_shots") }
 }
 
 pub fn get_shot(project_id: i64, shot_id: i64) -> sakuei.model.Shot needs { sql.Db } fails { sakuei.model.SakueiError } {
     let opt = sql.query_opt<sakuei.model.Shot>(
-        "SELECT id, project_id, order_index, title, narration, visual_prompt, media_kind, media_path, bg_color, accent_color, motion, transition, duration_ms, caption_text, provider_used, cost_cents, voiceover_path, voiceover_url, voiceover_provider, voiceover_voice, voiceover_volume, overlay_path, overlay_url, overlay_style, lower_third_title, lower_third_subtitle, trim_start_ms, trim_end_ms, sfx_path, sfx_url, sfx_volume FROM shots WHERE project_id = ? AND id = ?",
+        "SELECT id, project_id, order_index, title, narration, visual_prompt, media_kind, media_path, bg_color, accent_color, motion, transition, duration_ms, caption_text, provider_used, cost_cents, voiceover_path, voiceover_url, voiceover_provider, voiceover_voice, voiceover_volume, overlay_path, overlay_url, overlay_style, lower_third_title, lower_third_subtitle, trim_start_ms, trim_end_ms, sfx_path, sfx_url, sfx_volume, speaker FROM shots WHERE project_id = ? AND id = ?",
         [sql.int(project_id), sql.int(shot_id)],
     ) catch { _ => fail db_err("get_shot") }
     match opt {
@@ -697,8 +703,18 @@ pub fn update_project(
     }
     let now = now_epoch_s()
     let vol = clamp_range(req.bg_music_volume, 0, 200, 25)
+    let lufs = if req.loudnorm_lufs == 0 {
+        0
+    } else if req.loudnorm_lufs < -24 {
+        -24
+    } else if req.loudnorm_lufs > -6 {
+        -6
+    } else {
+        req.loudnorm_lufs
+    }
+    let duck: i64 = if req.sidechain_duck != 0 { 1 } else { 0 }
     let _ = sql.exec(
-        "UPDATE projects SET title = ?, brief = ?, status = ?, width = ?, height = ?, fps = ?, bg_music_path = ?, bg_music_volume = ?, updated_at = ? WHERE id = ?",
+        "UPDATE projects SET title = ?, brief = ?, status = ?, width = ?, height = ?, fps = ?, bg_music_path = ?, bg_music_volume = ?, loudnorm_lufs = ?, sidechain_duck = ?, updated_at = ? WHERE id = ?",
         [
             sql.text(clean_title),
             sql.text(req.brief.trim()),
@@ -708,6 +724,8 @@ pub fn update_project(
             sql.int(req.fps),
             sql.text(req.bg_music_path.trim()),
             sql.int(vol),
+            sql.int(lufs),
+            sql.int(duck),
             sql.int(now),
             sql.int(id),
         ],
@@ -790,7 +808,7 @@ pub fn create_shot(
     let sfx_vol = clamp_range(req.sfx_volume, 0, 200, 80)
 
     let _ = sql.exec(
-        "INSERT INTO shots(project_id, order_index, title, narration, visual_prompt, media_kind, media_path, bg_color, accent_color, motion, transition, duration_ms, caption_text, provider_used, cost_cents, voiceover_path, voiceover_url, voiceover_provider, voiceover_voice, voiceover_volume, overlay_path, overlay_url, overlay_style, lower_third_title, lower_third_subtitle, trim_start_ms, trim_end_ms, sfx_path, sfx_url, sfx_volume) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', 0, ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO shots(project_id, order_index, title, narration, visual_prompt, media_kind, media_path, bg_color, accent_color, motion, transition, duration_ms, caption_text, provider_used, cost_cents, voiceover_path, voiceover_url, voiceover_provider, voiceover_voice, voiceover_volume, overlay_path, overlay_url, overlay_style, lower_third_title, lower_third_subtitle, trim_start_ms, trim_end_ms, sfx_path, sfx_url, sfx_volume, speaker) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', 0, ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
             sql.int(project_id),
             sql.int(next_order),
@@ -818,6 +836,7 @@ pub fn create_shot(
             sql.text(req.sfx_path.trim()),
             sql.text(req.sfx_url.trim()),
             sql.int(sfx_vol),
+            sql.text(req.speaker.trim()),
         ],
     ) catch { _ => fail db_err("create_shot") }
 
@@ -839,7 +858,7 @@ pub fn update_shot(
     let trim_e = if req.trim_end_ms > trim_s { req.trim_end_ms } else { 0 }
     let sfx_vol = clamp_range(req.sfx_volume, 0, 200, 80)
     let _ = sql.exec(
-        "UPDATE shots SET order_index = ?, title = ?, narration = ?, visual_prompt = ?, media_kind = ?, media_path = ?, bg_color = ?, accent_color = ?, motion = ?, transition = ?, duration_ms = ?, caption_text = ?, voiceover_path = ?, voiceover_url = ?, voiceover_volume = ?, overlay_path = ?, overlay_url = ?, overlay_style = ?, lower_third_title = ?, lower_third_subtitle = ?, trim_start_ms = ?, trim_end_ms = ?, sfx_path = ?, sfx_url = ?, sfx_volume = ? WHERE project_id = ? AND id = ?",
+        "UPDATE shots SET order_index = ?, title = ?, narration = ?, visual_prompt = ?, media_kind = ?, media_path = ?, bg_color = ?, accent_color = ?, motion = ?, transition = ?, duration_ms = ?, caption_text = ?, voiceover_path = ?, voiceover_url = ?, voiceover_volume = ?, overlay_path = ?, overlay_url = ?, overlay_style = ?, lower_third_title = ?, lower_third_subtitle = ?, trim_start_ms = ?, trim_end_ms = ?, sfx_path = ?, sfx_url = ?, sfx_volume = ?, speaker = ? WHERE project_id = ? AND id = ?",
         [
             sql.int(req.order_index),
             sql.text(req.title.trim()),
@@ -866,6 +885,7 @@ pub fn update_shot(
             sql.text(req.sfx_path.trim()),
             sql.text(req.sfx_url.trim()),
             sql.int(sfx_vol),
+            sql.text(req.speaker.trim()),
             sql.int(project_id),
             sql.int(shot_id),
         ],
@@ -950,7 +970,7 @@ pub fn apply_script_scenes(
         let trans = if sc.transition.trim().is_empty() { "fade" } else { sc.transition.trim() }
         let ov_style = if sc.overlay_style.trim().is_empty() { "none" } else { sc.overlay_style.trim() }
         let _ = sql.exec(
-            "INSERT INTO shots(project_id, order_index, title, narration, visual_prompt, media_kind, media_path, bg_color, accent_color, motion, transition, duration_ms, caption_text, provider_used, cost_cents, voiceover_path, voiceover_url, voiceover_provider, voiceover_voice, voiceover_volume, overlay_path, overlay_url, overlay_style, lower_third_title, lower_third_subtitle) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'script', 0, '', '', '', '', 100, ?, ?, ?, ?, ?)",
+            "INSERT INTO shots(project_id, order_index, title, narration, visual_prompt, media_kind, media_path, bg_color, accent_color, motion, transition, duration_ms, caption_text, provider_used, cost_cents, voiceover_path, voiceover_url, voiceover_provider, voiceover_voice, voiceover_volume, overlay_path, overlay_url, overlay_style, lower_third_title, lower_third_subtitle, speaker) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'script', 0, '', '', '', ?, 100, ?, ?, ?, ?, ?, ?)",
             [
                 sql.int(project_id),
                 sql.int(idx),
@@ -965,11 +985,13 @@ pub fn apply_script_scenes(
                 sql.text(trans),
                 sql.int(dur),
                 sql.text(cap),
+                sql.text(sc.voice.trim()),
                 sql.text(sc.overlay_path.trim()),
                 sql.text(sc.overlay_url.trim()),
                 sql.text(ov_style),
                 sql.text(sc.lower_third_title.trim()),
                 sql.text(sc.lower_third_subtitle.trim()),
+                sql.text(sc.speaker.trim()),
             ],
         ) catch { _ => fail db_err("insert script shot") }
         idx += 1

@@ -16,7 +16,7 @@ Sakuei supports Android in two ways—matching Quantos's local-host + mobile-com
    `http://<desktop-ip>:7842`
 3. Tap **⋮ → Install app** (or **Add to Home screen**). Sakuei ships `/manifest.webmanifest` and `/icon.svg` and switches automatically below `960px` to a touch-first Quantos layout with 48px targets and a 5-tab bottom bar (`Stage`, `Gates`, `Shot`, `Brand`, `Script`).
 
-## Option 2 — Native Android WebView Companion APK (`v0.4.0`)
+## Option 2 — Native Android WebView Companion APK (`v0.5.0`)
 
 This folder contains the Kotlin companion app:
 - [`app/src/main/AndroidManifest.xml`](app/src/main/AndroidManifest.xml)
@@ -25,10 +25,11 @@ This folder contains the Kotlin companion app:
 
 Features:
 - Quantos `#252628` system status & navigation bars and adaptive Material You / monochrome launcher icon
-- **LAN Auto-Discovery (`DISCOVER LAN`)** via Android `NsdManager` / mDNS (`_sakuei._tcp.` and `_http._tcp.`)
+- **LAN Auto-Discovery (`DISCOVER LAN`)** via Android `NsdManager` / mDNS (`_sakuei._tcp.` and `_http._tcp.`), pairing automatically with `sakuei serve --host 0.0.0.0` (`--mdns`)
 - Persistent desktop/Tailscale host switcher (`CHANGE SERVER`) with live connected-host indicator
 - Default URL `http://10.0.2.2:7842` for Android Studio Emulator
 - Native file chooser (`WebChromeClient.onShowFileChooser`) for uploading logos, wordmarks, screenshots, `.ttf`/`.otf` brand fonts, SFX clips, and voiceover audio directly from Android storage
+- Proportional mobile preview overlay scaling (`<= 960px`)
 - Hardware back-button history navigation
 
 ## Building & Testing the APK

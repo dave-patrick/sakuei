@@ -1,0 +1,120 @@
+namespace sakuei.mdns
+
+/// Extracts non-loopback IPv4 LAN addresses from command output (supports Linux `hostname -I`,
+/// macOS `ifconfig`, and Windows `ipconfig`).
+pub fn parse_lan_ipv4_output(raw: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in raw.lines() {
+        for tok in line.split(" ") {
+            let t = tok.trim().replace(":", "")
+            if is_lan_ipv4(t) && !vec_contains_str(out, t) {
+                out.push(t.clone())
+            }
+        }
+    }
+    move out
+}
+
+priv fn vec_contains_str(list: Vec<str>, needle: str) -> bool {
+    for x in list {
+        if x == needle {
+            return true
+        }
+    }
+    false
+}
+
+priv fn is_lan_ipv4(s: str) -> bool {
+    if s.len() < 7u64 || s.len() > 15u64 {
+        return false
+    }
+    let parts = s.split(".")
+    if parts.len() != 4u64 {
+        return false
+    }
+    let octets: Vec<i64> = []
+    for p in parts {
+        if p.is_empty() || p.len() > 3u64 {
+            return false
+        }
+        let n: i64 = std.num.parse_i64(p) ?? -1
+        if n < 0 || n > 255 {
+            return false
+        }
+        octets.push(n)
+    }
+    // Exclude loopback (127.x), unspecified (0.x), and link-local (169.254.x)
+    if octets[0] == 127 || octets[0] == 0 {
+        return false
+    }
+    if octets[0] == 169 && octets[1] == 254 {
+        return false
+    }
+    true
+}
+
+/// Detects non-loopback LAN IPv4 addresses on the local host (Linux/macOS/Windows).
+pub fn detect_lan_ipv4s() -> Vec<str> needs { std.sys.Process } {
+    let cmd1 = std.sys.command("hostname")
+    std.sys.arg(mut cmd1, "-I")
+    match (try std.sys.Process.run_status(cmd1)) {
+        .Ok(out) => {
+            let ips = parse_lan_ipv4_output(out.stdout)
+            if !ips.is_empty() {
+                return move ips
+            }
+        }
+        .Err(_) => ()
+    }
+    let cmd2 = std.sys.command("sh")
+    std.sys.arg(mut cmd2, "-c")
+    std.sys.arg(mut cmd2, "ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 || ifconfig 2>/dev/null | awk '/inet / {print $2}'")
+    match (try std.sys.Process.run_status(cmd2)) {
+        .Ok(out) => parse_lan_ipv4_output(out.stdout)
+        .Err(_) => []
+    }
+}
+
+/// Starts a background zero-conf mDNS `_sakuei._tcp` service advertisement when `avahi-publish-service`
+/// (Linux) or `dns-sd` (macOS) is installed on the host. Returns `(active, backend_label)`.
+pub fn try_start_mdns_broadcast(port: i64) -> (bool, str) needs { std.sys.Process } {
+    let probe_avahi = std.sys.command("sh")
+    std.sys.arg(mut probe_avahi, "-c")
+    std.sys.arg(mut probe_avahi, "command -v avahi-publish-service >/dev/null 2>&1 && (nohup avahi-publish-service 'Sakuei Studio' _sakuei._tcp ${port} >/dev/null 2>&1 & echo avahi) || (command -v dns-sd >/dev/null 2>&1 && (nohup dns-sd -R 'Sakuei Studio' _sakuei._tcp local ${port} >/dev/null 2>&1 & echo dns-sd) || echo none)")
+    match (try std.sys.Process.run_status(probe_avahi)) {
+        .Ok(out) => {
+            let tag = out.stdout.trim()
+            if tag == "avahi" || tag == "dns-sd" {
+                (true, move tag)
+            } else {
+                (false, "manual-lan")
+            }
+        }
+        .Err(_) => (false, "manual-lan")
+    }
+}
+
+/// Builds a NetworkInfoResp with LAN URLs and mDNS advertisement state for the Studio & Android companion UI.
+pub fn build_network_info(
+    host_bind: str,
+    port: i64,
+    mdns_active: bool,
+    mdns_backend: str,
+) -> sakuei.model.NetworkInfoResp needs { std.sys.Process } {
+    let ips = detect_lan_ipv4s()
+    let urls: Vec<str> = []
+    for ip in ips {
+        urls.push("http://${ip}:${port}")
+    }
+    if urls.is_empty() {
+        urls.push("http://127.0.0.1:${port}")
+    }
+    sakuei.model.NetworkInfoResp {
+        host_bind: host_bind.clone()
+        port: port
+        lan_urls: move urls
+        mdns_service: "_sakuei._tcp."
+        mdns_active: mdns_active
+        mdns_backend: mdns_backend.clone()
+    }
+}

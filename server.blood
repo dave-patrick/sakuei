@@ -48,6 +48,10 @@ priv const R_MCP_AUDIT: u32 = 45u32
 priv const R_PROJECT_ESTIMATE: u32 = 46u32
 priv const R_PROJECT_RENDER_PROGRESS: u32 = 47u32
 priv const R_PROJECT_ASPECT: u32 = 48u32
+priv const R_PROJECT_RENDER_BATCH: u32 = 49u32
+priv const R_PROJECT_AUTO_ILLUSTRATE: u32 = 50u32
+priv const R_PROJECT_RENDER_STREAM: u32 = 51u32
+priv const R_NETWORK_INFO: u32 = 52u32
 
 priv const MAX_UPLOAD_BYTES: u64 = 52_428_800u64
 
@@ -189,7 +193,7 @@ priv fn handle_health(data_dir: str) -> http.Response needs {
     http.Response.json(200u16, sakuei.model.HealthResp {
         ok: true
         app: "Sakuei Studio"
-        version: "0.4.0"
+        version: "0.5.0"
         ffmpeg_available: ff_ok
         ffmpeg_version: move ff_ver
         espeak_available: espeak_ok
@@ -293,12 +297,13 @@ priv fn handle_apply_script(
     let shots = sakuei.store.apply_script_scenes(id, scenes, body.replace_existing) catch { e => return err_response(e) }
     if body.auto_voice {
         for sh in shots {
+            let shot_voice = if !sh.voiceover_voice.trim().is_empty() { sh.voiceover_voice.trim() } else { body.voice }
             let vo = sakuei.tts.VoiceProvider.synthesize_shot_voiceover(
                 id,
                 sh,
                 data_dir,
                 body.voice_provider,
-                body.voice,
+                shot_voice,
             ) catch { e => return err_response(e) }
             let _ = sakuei.store.update_shot_voiceover(
                 id,
@@ -667,6 +672,10 @@ pub layer SakueiApp(data_dir: str): http.App needs {
         b.add(.Post, "/api/projects/{id}/aspect", R_PROJECT_ASPECT)?
         b.add(.Get, "/api/projects/{id}/estimate", R_PROJECT_ESTIMATE)?
         b.add(.Get, "/api/projects/{id}/render-progress", R_PROJECT_RENDER_PROGRESS)?
+        b.add(.Get, "/api/projects/{id}/render-progress/stream", R_PROJECT_RENDER_STREAM)?
+        b.add(.Post, "/api/projects/{id}/render-batch", R_PROJECT_RENDER_BATCH)?
+        b.add(.Post, "/api/projects/{id}/auto-illustrate", R_PROJECT_AUTO_ILLUSTRATE)?
+        b.add(.Get, "/api/network/info", R_NETWORK_INFO)?
         b.add(.Post, "/api/projects/{id}/plan", R_PROJECT_PLAN)?
         b.add(.Post, "/api/projects/{id}/script", R_PROJECT_SCRIPT)?
         b.add(.Get, "/api/projects/{id}/brand", R_PROJECT_BRAND_GET)?
@@ -834,8 +843,43 @@ pub layer SakueiApp(data_dir: str): http.App needs {
                     fps: cur.fps
                     bg_music_path: cur.bg_music_path
                     bg_music_volume: cur.bg_music_volume
+                    loudnorm_lufs: cur.loudnorm_lufs
+                    sidechain_duck: cur.sidechain_duck
                 }) catch { e => return err_response(e) }
                 http.Response.json(200u16, updated)
+            }
+            49u32 => {
+                let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+                let body = match (try decode_json_body<sakuei.model.BatchRenderReq>(req)) {
+                    .Ok(v) => move v
+                    .Err(_) => sakuei.model.BatchRenderReq {}
+                }
+                let enforce = !body.force_draft
+                let res = sakuei.mcp.render_project_batch_jobs(id, body, data_dir, enforce) catch { e => return err_response(e) }
+                http.Response.json(200u16, res)
+            }
+            50u32 => {
+                let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+                let body = match (try decode_json_body<sakuei.model.AutoIllustrateReq>(req)) {
+                    .Ok(v) => move v
+                    .Err(_) => sakuei.model.AutoIllustrateReq {}
+                }
+                let res = sakuei.mcp.auto_illustrate_project(id, body, data_dir) catch { e => return err_response(e) }
+                http.Response.json(200u16, res)
+            }
+            51u32 => {
+                let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+                let prog = sakuei.renderer.read_render_progress(id, data_dir)
+                let sse = "event: progress\ndata: ${std.json.encode(prog)}\n\n"
+                http.Response.text(200u16, sse).with_content_type("text/event-stream; charset=utf-8")
+            }
+            52u32 => {
+                let net_path = std.path.join(data_dir, "network.json")
+                let raw_opt: Option<str> = try std.sys.Fs.read_text(net_path)
+                match raw_opt {
+                    .Some(raw) => http.Response.text(200u16, move raw).with_content_type("application/json; charset=utf-8")
+                    .None => http.Response.json(200u16, sakuei.mdns.build_network_info("127.0.0.1", 7842, false, "manual-lan"))
+                }
             }
             _ => http.Response.json(404u16, sakuei.model.ErrorResp { error: "Not found" })
         }

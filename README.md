@@ -6,21 +6,18 @@
 
 ---
 
-## Highlights (`v0.4.0`)
+## Highlights (`v0.5.0`)
 
 - **Single Native Binary (Blood v0.0.25):** Zero Python/Node runtime dependencies for core Studio. Embedded SQLite store, embedded HTTP server, embedded Studio UI, and native MCP JSON-RPC 2.0 server in one executable for **Linux**, **macOS (arm64)**, and **Windows (x64)**.
 - **Quantos Visual Parity:** Exact charcoal design system (`#2a2b2d` / `#252628` / `#202123`, `#78b6ff` blue accent), Dark/Light theme toggle, 6 accent presets (`blue`, `teal`, `green`, `violet`, `amber`, `rose`), `Source Sans 3` + `IBM Plex Mono` + `Chakra Petch` typography, and flat geometric `SAKUEI` lockup.
-- **Aspect-Ratio Presets & Brand-Styled ASS Captions:** 1-click switching between **`16:9` HD**, **`9:16` Vertical (Shorts/Reels)**, and **`1:1` Square** with aspect-aware Brand Kit safe zones. Renders **Brand-Kit-styled ASS v4+ captions** with word-by-word accent karaoke highlight (`\kf`) burned via `libass`, alongside classic drawtext bar and overlap-synced `.srt` export.
-- **Clip Trimming, Ken Burns & Per-Shot SFX:** Non-destructive video clip trimming (`trim_start_ms` / `trim_end_ms`), expanded Ken Burns camera motion (`ken_burns_tl`, `ken_burns_br`), and per-shot **SFX audio tracks** mixed smoothly with voiceovers and ducked background music.
-- **Script-to-Voiceover & Offline Neural TTS:** Author scene-by-scene screenplays in **YAML (`scenes:`)** or **Markdown (`## Scene`, `VO:`, `CAPTION:`, `VISUAL:`, `DURATION:`, `OVERLAY_STYLE:`, `LOWER_THIRD:`)** and synthesize synchronized voiceovers via **1-click local Piper Neural TTS** (`en_US-lessac-medium`, `en_US-amy-medium`, `en_US-ryan-medium`, `en_GB-alba-medium`), offline `espeak-ng`, OpenAI TTS, or Gemini TTS — with live Web Audio waveforms.
-- **Cinema-Grade FFmpeg Compositing & Live Render Progress:** Multi-shot **`xfade` + `acrossfade` transitions** (`fade`, `fadeblack`, `slideleft`, `slideright`, `wipeleft`, `wiperight`, `dissolve`, `smoothleft`, `cut`), animated slide-in/fade-out lower-thirds, entrance animations for framed screenshots/PiP graphics, and real-time stage-by-stage render progress (`progress.json` + Studio progress bar + MCP `sakuei_get_render_progress`).
+- **Interactive NLE Timeline & Batch Multi-Aspect Export:** Scrubbing time ruler, live playhead, drag-to-resize clip edges, continuous `▶ Play` storyboard preview, and 1-click **Batch 3-Aspect Export** (`16:9`, `9:16`, `1:1`) with dimension-tagged outputs (`cut_<stamp>_<W>x<H>.mp4/.srt/.ass`).
+- **EBU R128 Audio Mastering & Sidechain Ducking:** Configurable loudness normalization (`-14` / `-16` / `-23 LUFS` or Off) via FFmpeg `loudnorm` and automatic **`sidechaincompress` music ducking** under voiceovers.
+- **Word-Accurate ASS Karaoke & Multi-Speaker Scripts:** Author dialogue scenes with `SPEAKER: Name | voice_id` and `VOICE:` in **YAML (`scenes:`)** or **Markdown**. Renders **Brand-Kit-styled ASS v4+ captions** using `.words.json` forced-alignment sidecars or FFmpeg `silencedetect` speech windows with syllable-weighted `\kf` pacing.
+- **Generative Video, Auto-Illustrate & Neural TTS:** Supports `gemini-veo` (Veo 2) and `fal-video` (Minimax) in `MediaProvider`, 1-click **Auto-Illustrate** B-roll pairing (`sakuei_auto_illustrate` + Studio button), offline **Piper Neural TTS** (`en_US-lessac-medium`, `en_US-amy-medium`, `en_US-ryan-medium`, `en_GB-alba-medium`), `espeak-ng`, OpenAI TTS, and Gemini TTS.
+- **Live Render Progress & MCP `notifications/progress`:** Stage-by-stage render progress via `progress.json`, SSE stream (`/api/projects/{id}/render-progress/stream`), Studio progress bar, and standard MCP `notifications/progress` when `params._meta.progressToken` is supplied.
 - **MCP Observability, Cost Estimator & Guardrails:** Persistent **`mcp_audit_log`** recording every tool invocation with status & latency, **dry-run cost estimator** (`sakuei_estimate_project_cost`), tool allow/deny lists, per-project budget caps, and **24-hour global daily spend caps** (`daily_budget_cents`).
 - **Brand Kits & Reusable Presets:** Configure custom uploaded **`.ttf`/`.otf` fonts** (or Linux/Windows/macOS system fonts), 4-color palette, corner **logo** (position/scale/opacity), typographic or image **wordmark**, and save/apply **Brand Kit Presets** across projects.
-- **Stock & Archival Media:** Keyless public-domain search and 1-click import from **NASA Image & Video Library** and **Wikimedia Commons**, plus optional **Pexels** (`PEXELS_API_KEY`).
-- **Windows, macOS, Linux, Android & Web:**
-  - **Windows:** Native `sakuei.exe`, 1-command dependency bootstrapper (`windows/setup-windows.ps1`), and chromeless Edge/WebView2 launcher (`windows/launch-sakuei.ps1`).
-  - **macOS & Linux:** Native single-file `sakuei` binaries (`arm64` & `x64`).
-  - **Android:** Touch-first Quantos PWA (`/manifest.webmanifest`) + native Kotlin companion APK (`android/`) with **adaptive launcher icon** and **NSD/mDNS LAN auto-discovery** (`DISCOVER LAN`).
+- **Zero-Config LAN & Cross-Platform Distribution:** Built-in `mdns.blood` LAN IPv4 detection and `_sakuei._tcp.` mDNS broadcast (`avahi-publish-service` / `dns-sd`), `GET /api/network/info`, **Inno Setup Windows installer script** (`windows/sakuei.iss`), `windows/setup-windows.ps1`, chromeless Edge/WebView2 launcher (`windows/launch-sakuei.ps1`), and native Android Kotlin companion APK (`0.5.0`) with adaptive launcher icon and NSD/mDNS `DISCOVER LAN`.
 
 ---
 
@@ -89,7 +86,7 @@ Editable live from **MCP Control Center** in the Studio UI, via `PUT /api/mcp/co
 
 Every MCP `tools/call` invocation (allowed, blocked, or errored) is logged in `mcp_audit_log` with arguments summary, status, detail, and execution latency (`duration_ms`), inspectable via the **MCP Audit Log** panel, `GET /api/mcp/audit`, or MCP resource `sakuei://mcp-audit`.
 
-### MCP Tool Registry (27 Tools)
+### MCP Tool Registry (29 Tools)
 
 | Tool | Purpose |
 | --- | --- |
@@ -100,35 +97,37 @@ Every MCP `tools/call` invocation (allowed, blocked, or errored) is logged in `m
 | `sakuei_list_projects` | List all projects in SQLite |
 | `sakuei_get_project` | Read full project bundle (Brand Kit, gates, shots, costs, renders) |
 | `sakuei_create_project` | Create a new project from a brief + YAML pipeline |
-| `sakuei_update_project` | Update title, brief, fps, and background music mix |
+| `sakuei_update_project` | Update title, brief, fps, music mix, `loudnorm_lufs`, and `sidechain_duck` |
 | `sakuei_set_aspect_preset` | Switch project aspect ratio (`16:9`, `9:16`, `1:1`, `1080p`, `9:16-hd`) |
 | `sakuei_delete_project` | Delete a project (guarded by `allow_destructive`) |
 | `sakuei_set_brand_kit` | Configure fonts, colors, logo, wordmark, and lower-thirds |
 | `sakuei_list_brand_presets` | List reusable saved Brand Kit presets across all projects |
 | `sakuei_save_brand_preset` | Save or update a reusable Brand Kit preset by name |
 | `sakuei_apply_brand_preset` | Apply a saved Brand Kit preset to a project |
-| `sakuei_apply_script` | Parse YAML/Markdown script into scenes with optional auto-voiceover |
-| `sakuei_add_shot` | Append a shot with narration, trim in/out, SFX, overlay graphic, and lower-third |
-| `sakuei_update_shot` | Edit any shot field including Ken Burns motion, clip trim, SFX & audio gain |
+| `sakuei_apply_script` | Parse YAML/Markdown script (including `SPEAKER:`/`VOICE:`) into scenes with optional auto-voiceover |
+| `sakuei_add_shot` | Append a shot with speaker, narration, trim in/out, SFX, overlay graphic, and lower-third |
+| `sakuei_update_shot` | Edit any shot field including speaker, Ken Burns motion, clip trim, SFX & audio gain |
 | `sakuei_reorder_shots` | Reorder shots on the `V1` timeline |
 | `sakuei_set_gate` | Approve or hold a pipeline stage gate |
-| `sakuei_generate_asset` | Generate visual asset (`local-procedural`, `gemini`, `openai`, `fal`) |
+| `sakuei_generate_asset` | Generate visual asset (`local-procedural`, `gemini`, `openai`, `fal`, `gemini-veo`, `fal-video`) |
+| `sakuei_auto_illustrate` | Automatically pair B-roll stock/archival visuals to shots lacking media |
 | `sakuei_synthesize_voiceover` | Synthesize shot voiceover (`piper`, `espeak-ng`, `openai`, `gemini`) |
 | `sakuei_install_piper_voice` | Download a curated offline Piper neural ONNX voice model |
 | `sakuei_search_stock` | Search NASA, Wikimedia Commons, or Pexels stock archives |
 | `sakuei_import_stock` | Download and attach an archival item to a shot |
 | `sakuei_estimate_project_cost` | Dry-run cost & budget cap check for missing visuals/voiceovers before spending |
-| `sakuei_render_project` | Render branded H.264/AAC MP4 (`ass` or `classic` captions, `xfade`, SFX) + synced SRT |
+| `sakuei_render_project` | Render branded H.264/AAC MP4 (word-aligned ASS or classic captions, `loudnorm`, ducking, `xfade`, SFX) + SRT |
+| `sakuei_render_batch` | Batch render multiple aspect presets (e.g. `16:9`, `9:16`, `1:1`) with dimension-tagged outputs |
 | `sakuei_get_render_progress` | Poll live render stage, percentage, and active shot (`progress.json`) |
 
-Also exposes **6 MCP resources** (`sakuei://pipelines`, `sakuei://projects`, `sakuei://mcp-config`, `sakuei://mcp-limits`, `sakuei://mcp-audit`, `sakuei://health`) and **2 prompts** (`script_template`, `direct_branded_explainer`).
+Also exposes **6 MCP resources** (`sakuei://pipelines`, `sakuei://projects`, `sakuei://mcp-config`, `sakuei://mcp-limits`, `sakuei://mcp-audit`, `sakuei://health`), **2 prompts** (`script_template`, `direct_branded_explainer`), and standard **`notifications/progress`** streaming when `params._meta.progressToken` is supplied.
 
 ---
 
 ## CLI Commands
 
 ```text
-sakuei serve [--port 7842] [--host 127.0.0.1|0.0.0.0] [--data ./sakuei-data]
+sakuei serve [--port 7842] [--host 127.0.0.1|0.0.0.0] [--mdns] [--data ./sakuei-data]
 sakuei mcp [--policy auto|gated|readonly] [--no-cloud] [--no-destructive] [--deny-tools CSV] [--allow-tools CSV] [--budget-cents N] [--daily-budget-cents N] [--data ./sakuei-data]
 sakuei new "<title>" [--brief "<text>"] [--pipeline explainer] [--data ./sakuei-data]
 sakuei script <project_id> <script.yaml|script.md> [--auto-voice] [--provider espeak-ng|piper] [--voice en-us]
@@ -137,7 +136,7 @@ sakuei pipelines [--data ./sakuei-data]
 sakuei approve <project_id> <stage_key> [--notes "<text>"] [--data ./sakuei-data]
 sakuei voice <project_id> [--provider espeak-ng|piper|openai|gemini] [--voice en-us] [--data ./sakuei-data]
 sakuei piper [list|install <voice_id>] [--data ./sakuei-data]
-sakuei render <project_id> [--strict] [--no-captions] [--data ./sakuei-data]
+sakuei render <project_id> [--batch 16:9,9:16,1:1] [--strict] [--no-captions] [--data ./sakuei-data]
 sakuei demo [--data ./sakuei-data]
 ```
 
@@ -147,17 +146,18 @@ sakuei demo [--data ./sakuei-data]
 
 | Module | Responsibility |
 | --- | --- |
-| [`model.blood`](model.blood) | Structs, Brand Kit, trim/SFX shot fields, MCP policy/limits/audit, render progress, cost estimates |
+| [`model.blood`](model.blood) | Structs, Brand Kit, speaker/mastering/batch/auto-illustrate/network types, MCP policy/limits/audit |
 | [`pipelines.blood`](pipelines.blood) | Built-in YAML pipelines, validator, sentence-boundary brief planner |
-| [`scripts.blood`](scripts.blood) | YAML & Markdown script parser (VO, captions, overlays, lower-thirds) |
-| [`store.blood`](store.blood) | Embedded SQLite schema, automatic migrations & CRUD (`projects`, `brand_kits`, `mcp_config`, `mcp_limits`, `mcp_audit_log`, `shots`, `stage_gates`, `cost_entries`, `render_jobs`) |
-| [`providers.blood`](providers.blood) | `MediaProvider` effect (`local-procedural`, Gemini, OpenAI, fal via `curl`) |
+| [`scripts.blood`](scripts.blood) | YAML & Markdown script parser (`SPEAKER:`/`VOICE:`, VO, captions, overlays, lower-thirds) |
+| [`store.blood`](store.blood) | Embedded SQLite schema, automatic migrations & CRUD |
+| [`providers.blood`](providers.blood) | `MediaProvider` effect (`local-procedural`, Gemini, OpenAI, fal, `gemini-veo`, `fal-video` via `curl`) |
 | [`tts.blood`](tts.blood) | `VoiceProvider` effect (`espeak-ng`, `piper`, OpenAI TTS, Gemini TTS) |
 | [`stock.blood`](stock.blood) | `StockProvider` effect (NASA, Wikimedia Commons, Pexels) |
-| [`renderer.blood`](renderer.blood) | FFmpeg compositor (aspect presets, safe margins, ASS word-highlight captions, clip trim, Ken Burns, SFX + VO + ducked music mix, live `progress.json`) |
-| [`mcp.blood`](mcp.blood) | JSON-RPC 2.0 MCP server (27 tools, 6 resources, 2 prompts, daily/project budget caps, audit log) |
-| [`server.blood`](server.blood) | Embedded HTTP REST API, `/mcp`, `/api/mcp/audit`, `/api/projects/{id}/estimate`, `/render-progress`, `/aspect` |
-| [`ui_html.blood`](ui_html.blood) | Quantos-styled Studio UI (Desktop, Android PWA, Web) |
+| [`renderer.blood`](renderer.blood) | FFmpeg compositor (aspect presets, word-aligned ASS karaoke, `loudnorm`, `sidechaincompress`, batch export, live `progress.json`) |
+| [`mdns.blood`](mdns.blood) | LAN IPv4 detection & zero-config `_sakuei._tcp.` mDNS broadcast (`avahi-publish-service` / `dns-sd`) |
+| [`mcp.blood`](mcp.blood) | JSON-RPC 2.0 MCP server (29 tools, 6 resources, 2 prompts, `notifications/progress`, budget caps, audit log) |
+| [`server.blood`](server.blood) | Embedded HTTP REST API, `/mcp`, `/api/network/info`, `/render-batch`, `/auto-illustrate`, `/render-progress/stream` |
+| [`ui_html.blood`](ui_html.blood) | Quantos-styled Studio UI (NLE timeline scrubbing/resize/play, mastering controls, mobile overlay scaling) |
 | [`main.blood`](main.blood) | Unified CLI, HTTP server, and MCP stdio entrypoint |
 
 ---

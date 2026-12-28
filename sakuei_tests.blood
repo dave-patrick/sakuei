@@ -833,3 +833,145 @@ test "v0.4.0 trim/SFX persistence, daily budget cap, dry-run cost estimator, and
     }
 }
 
+test "v0.5.0 audio mastering, word-aligned ASS karaoke, multi-speaker scripts, mDNS, and MCP progress" {
+    // 1. EBU R128 loudnorm + sidechaincompress ducking filters
+    assert sakuei.renderer.build_loudnorm_filter(-14) == "loudnorm=I=-14:TP=-1.5:LRA=11"
+    assert sakuei.renderer.build_loudnorm_filter(0) == ""
+    let duck_mix = sakuei.renderer.build_music_mix_filter_mastered(25, true, -14)
+    assert duck_mix.contains("sidechaincompress")
+    assert duck_mix.contains("loudnorm=I=-14:TP=-1.5:LRA=11")
+    let plain_mix = sakuei.renderer.build_music_mix_filter_mastered(25, false, 0)
+    assert !plain_mix.contains("sidechaincompress")
+    assert !plain_mix.contains("loudnorm")
+
+    // 2. Syllable-weighted & word-timestamp-aligned ASS karaoke
+    assert sakuei.renderer.estimate_syllables("production") >= 2
+    assert sakuei.renderer.estimate_syllables("hello.") > sakuei.renderer.estimate_syllables("hello")
+    let wt: Vec<sakuei.model.WordTimestamp> = [
+        sakuei.model.WordTimestamp { word: "Meet", start_ms: 100, end_ms: 350 },
+        sakuei.model.WordTimestamp { word: "Sakuei", start_ms: 420, end_ms: 900 },
+    ]
+    let k_exact = sakuei.renderer.build_aligned_karaoke_text("Meet Sakuei", 1500, 0, 1500, wt)
+    assert k_exact.contains("{\\kf25}Meet")
+    assert k_exact.contains("{\\kf48}Sakuei")
+    let k_syl = sakuei.renderer.build_aligned_karaoke_text("Go extraordinate.", 2000, 200, 1800, [])
+    assert k_syl.contains("{\\k20}")
+    assert k_syl.contains("{\\kf")
+
+    // 3. Multi-speaker Markdown script parsing
+    let md = "## Host Intro\nSPEAKER: Elena | en_US-amy-medium\nVO: Welcome to Sakuei.\n\n## Guest Reply\nSPEAKER: Ryan | en_US-ryan-medium\nVO: Thanks for having me.\n"
+    let scenes = sakuei.scripts.parse_script_text(md)?
+    assert scenes.len() == 2u64
+    assert scenes[0].speaker == "Elena"
+    assert scenes[0].voice == "en_US-amy-medium"
+    assert scenes[1].speaker == "Ryan"
+    assert scenes[1].voice == "en_US-ryan-medium"
+
+    // 4. mDNS LAN IPv4 parser filters loopback & link-local
+    let ips = sakuei.mdns.parse_lan_ipv4_output("127.0.0.1 169.254.1.2 192.168.1.42 100.64.0.9")
+    assert ips.len() == 2u64
+    assert ips[0] == "192.168.1.42"
+    assert ips[1] == "100.64.0.9"
+
+    // 5. Auto-illustrate, speaker persistence, mastering persistence, and MCP notifications/progress
+    provide {
+        std.sys.Clock.Fixed,
+        std.sys.MemFs,
+        std.sys.Process.Test,
+        sql.sqlite.Memory,
+        sakuei.providers.MediaProvider.Mock,
+        sakuei.tts.VoiceProvider.Mock,
+        sakuei.stock.StockProvider.Mock,
+    } {
+        sakuei.store.init_schema()?
+        let pl = sakuei.pipelines.parse_pipeline_yaml(sakuei.pipelines.PRODUCT_DEMO_YAML)?
+        let bundle = sakuei.store.create_project(sakuei.model.CreateProjectReq {
+            title: "v0.5 Master"
+            brief: "Nebula telescope launch."
+        }, pl, [])?
+        let pid = bundle.project.id
+
+        let p_upd = sakuei.store.update_project(pid, sakuei.model.UpdateProjectReq {
+            title: "v0.5 Master"
+            brief: "Nebula telescope launch."
+            loudnorm_lufs: -16
+            sidechain_duck: 1
+        })?
+        assert p_upd.loudnorm_lufs == -16
+        assert p_upd.sidechain_duck == 1
+
+        let shots = sakuei.store.apply_script_scenes(pid, scenes, true)?
+        assert shots.len() == 2u64
+        assert shots[0].speaker == "Elena"
+        assert shots[0].voiceover_voice == "en_US-amy-medium"
+
+        let kw = sakuei.providers.extract_visual_keywords(shots[0])
+        assert !kw.is_empty()
+
+        let p_sq = sakuei.renderer.project_with_preset(p_upd, "1:1")
+        assert p_sq.width == 1080 && p_sq.height == 1080
+
+        let ill = sakuei.mcp.auto_illustrate_project(pid, sakuei.model.AutoIllustrateReq {
+            mode: "stock"
+            stock_provider: "nasa"
+            media_provider: "local-procedural"
+            overwrite: true
+        }, "/memdata")?
+        assert ill.updated_count == 2
+
+        let (reply_opt, notes) = sakuei.mcp.handle_jsonrpc_message_with_progress(
+            "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"sakuei_estimate_project_cost\",\"arguments\":{\"project_id\":$pid},\"_meta\":{\"progressToken\":99}}}",
+            "/memdata",
+        )
+        assert notes.len() == 2u64
+        assert notes[0].contains("notifications/progress")
+        assert notes[0].contains("\"progressToken\":99")
+        assert notes[1].contains("\"progress\":100")
+        if reply_opt is .Some(r) {
+            assert !r.contains("\"isError\":true")
+        } else {
+            assert false
+        }
+    }
+}
+
+test "v0.5.0 HTTP endpoints: /api/network/info, SSE render-progress stream, and auto-illustrate" {
+    provide {
+        std.sys.Clock.Fixed,
+        std.sys.MemFs,
+        std.sys.Process.Test,
+        std.sys.Env.Empty,
+        sql.sqlite.Memory,
+        sakuei.providers.MediaProvider.Mock,
+        sakuei.tts.VoiceProvider.Mock,
+        sakuei.stock.StockProvider.Mock,
+        sakuei.server.SakueiApp("/memdata"),
+    } {
+        sakuei.store.init_schema()?
+        let net_res = http.call(.Get, "/api/network/info")
+        assert net_res.status == 200u16
+
+        let create_body = std.json.encode(sakuei.model.CreateProjectReq {
+            title: "SSE Demo"
+            brief: "Orbit earth launch."
+            pipeline_id: "explainer"
+            auto_plan: true
+        })
+        let created_res = http.call(.Post, "/api/projects", "Content-Type: application/json\r\n", create_body)
+        assert created_res.status == 201u16
+        let pid = sakuei.store.list_projects()?[0].id
+
+        let sse_res = http.call(.Get, "/api/projects/$pid/render-progress/stream")
+        assert sse_res.status == 200u16
+
+        let ill_body = std.json.encode(sakuei.model.AutoIllustrateReq {
+            mode: "stock"
+            stock_provider: "nasa"
+            overwrite: true
+        })
+        let ill_res = http.call(.Post, "/api/projects/$pid/auto-illustrate", "Content-Type: application/json\r\n", ill_body)
+        assert ill_res.status == 200u16
+    }
+}
+
+

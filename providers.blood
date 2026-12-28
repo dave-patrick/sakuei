@@ -225,6 +225,107 @@ priv fn call_gemini_image(
     }
 }
 
+/// Extracts 2-4 crisp search keywords from a shot's visual prompt, title, or narration for Auto-Illustrate B-roll.
+pub fn extract_visual_keywords(shot: sakuei.model.Shot) -> str {
+    let raw = if !shot.visual_prompt.trim().is_empty() {
+        shot.visual_prompt.trim()
+    } else if !shot.title.trim().is_empty() {
+        shot.title.trim()
+    } else {
+        shot.narration.trim()
+    }
+    let clean = std.text.ascii_lower_str(raw)
+        .replace(",", " ")
+        .replace(".", " ")
+        .replace("!", " ")
+        .replace("?", " ")
+        .replace(":", " ")
+        .replace(";", " ")
+        .replace("—", " ")
+        .replace("-", " ")
+    let stop = "|the|and|for|with|from|into|that|this|your|our|are|was|were|have|has|will|can|all|one|two|about|over|under|dark|light|clean|crisp|subtle|studio|frame|slate|shot|scene|intro|outro|opening|closing|meet|sakuei|"
+    let picked: Vec<str> = []
+    for tok in clean.split(" ") {
+        let w = tok.trim()
+        if w.len() >= 3u64 && !stop.contains("|${w}|") {
+            picked.push(w.clone())
+            if picked.len() >= 3u64 {
+                break
+            }
+        }
+    }
+    if picked.is_empty() {
+        "space nebula earth"
+    } else {
+        let out = ""
+        for i in 0..picked.len() {
+            if i > 0u64 { out.push(" ") }
+            out.push(picked[i])
+        }
+        move out
+    }
+}
+
+/// Calls Google Gemini Veo 2 video generation API (`predictLongRunning`) via system `curl`,
+/// polls the operation, and downloads the resulting MP4 clip.
+priv fn call_gemini_veo(
+    prompt: str,
+    api_key: str,
+    out_path: str,
+) needs { std.sys.Process, std.sys.Fs } fails { sakuei.model.SakueiError } {
+    let payload = std.json.encode(GeminiImgReq {
+        instances: [GeminiInstance { prompt: prompt.clone() }]
+        parameters: GeminiParams { sampleCount: 1 }
+    })
+    let url = "https://generativelanguage.googleapis.com/v1beta/models/veo-2.0-generate-001:predictLongRunning?key=${api_key}"
+    let sh_script = r##"OP_NAME=$(curl -fsSL -X POST "$1" -H 'Content-Type: application/json' -d "$2" | jq -r '.name // empty'); [ -n "$OP_NAME" ] || exit 2; for i in $(seq 1 40); do RES=$(curl -fsSL "https://generativelanguage.googleapis.com/v1beta/${OP_NAME}?key=$3"); DONE=$(echo "$RES" | jq -r '.done // false'); if [ "$DONE" = "true" ]; then URI=$(echo "$RES" | jq -r '.response.generateVideoResponse.generatedSamples[0].video.uri // .response.videos[0].uri // empty'); [ -n "$URI" ] || exit 3; curl -fsSL "${URI}&key=$3" -o "$4" || curl -fsSL "$URI" -o "$4"; exit 0; fi; sleep 5; done; exit 4"##
+    let cmd = std.sys.command("sh")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, sh_script)
+    std.sys.arg(mut cmd, "_")
+    std.sys.arg(mut cmd, url)
+    std.sys.arg(mut cmd, payload)
+    std.sys.arg(mut cmd, api_key)
+    std.sys.arg(mut cmd, out_path)
+    let res = std.sys.Process.run_status(cmd) catch {
+        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to invoke curl for Gemini Veo adapter" }
+    }
+    let ok = match res.status {
+        .Code { code } => code == 0u8
+        _ => false
+    }
+    if !ok || !(std.sys.Fs.exists(out_path) ?? false) {
+        fail sakuei.model.SakueiError.ProviderFailed { message: "Gemini Veo video API failed: ${res.stderr}" }
+    }
+}
+
+/// Calls fal.ai Minimax video generation endpoint via system `curl` and downloads the MP4 clip.
+priv fn call_fal_video(
+    prompt: str,
+    api_key: str,
+    out_path: str,
+) needs { std.sys.Process, std.sys.Fs } fails { sakuei.model.SakueiError } {
+    let payload = std.json.encode(GeminiInstance { prompt: prompt.clone() })
+    let sh_script = r##"URI=$(curl -fsSL -X POST 'https://fal.run/fal-ai/minimax-video' -H "Authorization: Key $1" -H 'Content-Type: application/json' -d "$2" | jq -r '.video.url // empty'); [ -n "$URI" ] || exit 2; curl -fsSL "$URI" -o "$3""##
+    let cmd = std.sys.command("sh")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, sh_script)
+    std.sys.arg(mut cmd, "_")
+    std.sys.arg(mut cmd, api_key)
+    std.sys.arg(mut cmd, payload)
+    std.sys.arg(mut cmd, out_path)
+    let res = std.sys.Process.run_status(cmd) catch {
+        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to invoke curl for fal-video adapter" }
+    }
+    let ok = match res.status {
+        .Code { code } => code == 0u8
+        _ => false
+    }
+    if !ok || !(std.sys.Fs.exists(out_path) ?? false) {
+        fail sakuei.model.SakueiError.ProviderFailed { message: "fal.ai video API failed: ${res.stderr}" }
+    }
+}
+
 pub layer MediaProvider.Live: MediaProvider needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     fn list_providers() -> Vec<sakuei.model.ProviderInfo> {
         [
@@ -247,6 +348,15 @@ pub layer MediaProvider.Live: MediaProvider needs { std.sys.Env, std.sys.Fs, std
                 notes: "Generates cinematic stills via system curl TLS using GEMINI_API_KEY."
             },
             sakuei.model.ProviderInfo {
+                id: "gemini-veo"
+                name: "Google Gemini Veo (Video Clip)"
+                kind: "video-api"
+                configured: env_configured("GEMINI_API_KEY")
+                env_var: "GEMINI_API_KEY"
+                est_cents_per_shot: 35
+                notes: "Generates 16:9/9:16 video clips via Veo 2 using GEMINI_API_KEY."
+            },
+            sakuei.model.ProviderInfo {
                 id: "openai"
                 name: "OpenAI (gpt-image-1)"
                 kind: "image-api"
@@ -257,12 +367,21 @@ pub layer MediaProvider.Live: MediaProvider needs { std.sys.Env, std.sys.Fs, std
             },
             sakuei.model.ProviderInfo {
                 id: "fal"
-                name: "fal.ai (Flux / Video)"
-                kind: "media-api"
+                name: "fal.ai (Flux Still)"
+                kind: "image-api"
                 configured: env_configured("FAL_KEY")
                 env_var: "FAL_KEY"
                 est_cents_per_shot: 2
-                notes: "Optional fal.ai adapter configured via FAL_KEY."
+                notes: "Optional fal.ai still adapter configured via FAL_KEY."
+            },
+            sakuei.model.ProviderInfo {
+                id: "fal-video"
+                name: "fal.ai (Minimax Video Clip)"
+                kind: "video-api"
+                configured: env_configured("FAL_KEY")
+                env_var: "FAL_KEY"
+                est_cents_per_shot: 25
+                notes: "Generates MP4 video clips via fal.ai using FAL_KEY."
             },
         ]
     }
@@ -280,7 +399,9 @@ pub layer MediaProvider.Live: MediaProvider needs { std.sys.Env, std.sys.Fs, std
             _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to create assets directory" }
         }
         let stamp = std.time.wall_ns() / 1_000_000
-        let fname = "shot_${shot.id}_${stamp}.png"
+        let is_video_prov = provider_id == "gemini-veo" || provider_id == "fal-video"
+        let ext = if is_video_prov { "mp4" } else { "png" }
+        let fname = "shot_${shot.id}_${stamp}.${ext}"
         let out_path = std.path.join(assets_dir, fname)
         let media_url = "/media/projects/${project_id}/assets/${fname}"
         let prompt = if !shot.visual_prompt.trim().is_empty() { shot.visual_prompt.clone() } else { "${shot.title}: ${shot.narration}" }
@@ -314,6 +435,26 @@ pub layer MediaProvider.Live: MediaProvider needs { std.sys.Env, std.sys.Fs, std
                 provider_used: "gemini"
                 cost_cents: 3
                 detail: "Generated via Gemini Imagen (${prompt})"
+            }
+        }
+
+        if provider_id == "gemini-veo" {
+            let .Some(key) = std.sys.Env.var("GEMINI_API_KEY") else {
+                fail sakuei.model.SakueiError.ProviderFailed {
+                    message: "GEMINI_API_KEY is not set. Export GEMINI_API_KEY to generate Veo video clips."
+                }
+            }
+            if key.trim().is_empty() {
+                fail sakuei.model.SakueiError.ProviderFailed { message: "GEMINI_API_KEY is empty." }
+            }
+            call_gemini_veo(prompt, key.trim(), out_path)?
+            return AssetOutcome {
+                media_path: move out_path
+                media_url: move media_url
+                media_kind: "video"
+                provider_used: "gemini-veo"
+                cost_cents: 35
+                detail: "Generated MP4 clip via Gemini Veo (${prompt})"
             }
         }
 
@@ -357,6 +498,26 @@ pub layer MediaProvider.Live: MediaProvider needs { std.sys.Env, std.sys.Fs, std
             }
         }
 
+        if provider_id == "fal-video" {
+            let .Some(key) = std.sys.Env.var("FAL_KEY") else {
+                fail sakuei.model.SakueiError.ProviderFailed {
+                    message: "FAL_KEY is not set. Export FAL_KEY to generate fal.ai video clips."
+                }
+            }
+            if key.trim().is_empty() {
+                fail sakuei.model.SakueiError.ProviderFailed { message: "FAL_KEY is empty." }
+            }
+            call_fal_video(prompt, key.trim(), out_path)?
+            return AssetOutcome {
+                media_path: move out_path
+                media_url: move media_url
+                media_kind: "video"
+                provider_used: "fal-video"
+                cost_cents: 25
+                detail: "Generated MP4 clip via fal.ai video (${prompt})"
+            }
+        }
+
         fail sakuei.model.SakueiError.InvalidInput { message: "Unknown provider '$provider_id'" }
     }
 }
@@ -373,6 +534,15 @@ pub layer MediaProvider.Mock: MediaProvider {
                 est_cents_per_shot: 0
                 notes: "Deterministic mock provider for tests."
             },
+            sakuei.model.ProviderInfo {
+                id: "gemini-veo"
+                name: "Mock Gemini Veo (Video Clip)"
+                kind: "video-api"
+                configured: true
+                env_var: "GEMINI_API_KEY"
+                est_cents_per_shot: 35
+                notes: "Deterministic mock video clip provider for tests."
+            },
         ]
     }
 
@@ -384,14 +554,25 @@ pub layer MediaProvider.Mock: MediaProvider {
         data_dir: str,
         provider_id: str,
     ) -> AssetOutcome fails { sakuei.model.SakueiError } {
-        let fname = "mock_shot_${shot.id}.png"
+        let is_vid = provider_id == "gemini-veo" || provider_id == "fal-video"
+        let fname = if is_vid { "mock_shot_${shot.id}.mp4" } else { "mock_shot_${shot.id}.png" }
+        let kind = if is_vid { "video" } else { "image" }
+        let cost: i64 = if provider_id == "local-procedural" {
+            0
+        } else if provider_id == "gemini-veo" {
+            35
+        } else if provider_id == "fal-video" {
+            25
+        } else {
+            3
+        }
         AssetOutcome {
             media_path: "$data_dir/projects/$project_id/assets/$fname"
             media_url: "/media/projects/$project_id/assets/$fname"
-            media_kind: "image"
+            media_kind: kind
             provider_used: provider_id.clone()
-            cost_cents: if provider_id == "local-procedural" { 0 } else { 3 }
-            detail: "Mock asset ${width}x${height} for '${shot.title}'"
+            cost_cents: cost
+            detail: "Mock ${kind} ${width}x${height} for '${shot.title}'"
         }
     }
 }

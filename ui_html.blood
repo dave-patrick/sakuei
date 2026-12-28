@@ -1,6 +1,6 @@
 namespace sakuei.ui
 
-/// Complete self-contained Quantos-styled Sakuei Studio web/desktop/Android-PWA interface (v0.4.0).
+/// Complete self-contained Quantos-styled Sakuei Studio web/desktop/Android-PWA interface (v0.5.0).
 pub const STUDIO_HTML: str = r####"<!doctype html>
 <html lang="en" data-theme="dark">
 <head>
@@ -1004,6 +1004,61 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
   .toast.show { opacity: 1; transform: translateY(0); }
   .toast.err { border-color: var(--danger); color: var(--danger); }
 
+  /* NLE Interactive Playhead, Scrubbing Ruler & Clip Edge Resize */
+  .tracks-scroll { position: relative; }
+  .timeline-ruler {
+    display: grid;
+    grid-template-columns: 70px minmax(0, 1fr);
+    align-items: center;
+    min-height: 22px;
+    border-bottom: 1px solid var(--line);
+    background: var(--bg-panel);
+    user-select: none;
+  }
+  .ruler-time {
+    padding: 0 8px;
+    font: 600 10.5px/1 var(--font-mono);
+    color: var(--accent);
+    text-align: center;
+  }
+  .ruler-lane {
+    position: relative;
+    height: 22px;
+    cursor: ew-resize;
+    background: repeating-linear-gradient(90deg, transparent, transparent 37px, var(--line) 37px, var(--line) 38px);
+  }
+  .playhead-line {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 76px;
+    width: 2px;
+    background: var(--accent);
+    pointer-events: none;
+    z-index: 12;
+    box-shadow: 0 0 8px var(--accent);
+  }
+  .playhead-line::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: -4px;
+    border-left: 5px solid transparent;
+    border-right: 5px solid transparent;
+    border-top: 7px solid var(--accent);
+  }
+  .clip { position: relative; }
+  .clip-resize {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 8px;
+    height: 100%;
+    cursor: ew-resize;
+    border-radius: 0 4px 4px 0;
+  }
+  .clip-resize:hover { background: var(--accent-wash); }
+
   /* Mobile / Android Responsive Bottom Nav */
   .mobile-nav { display: none; }
   @media (max-width: 960px) {
@@ -1020,10 +1075,19 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     .workspace[data-tab="stage"] .pane.center { display: flex; }
     .workspace[data-tab="gates"] .pane.left { display: flex; }
     .workspace[data-tab="inspector"] .pane.right { display: flex; }
-    .stage-split { grid-template-rows: minmax(0, 1fr) 216px; }
+    .stage-split { grid-template-rows: minmax(0, 1fr) 226px; }
     .monitor-wrap { padding: 8px 10px; gap: 8px; }
-    .monitor-stage { padding: 8px; }
+    .monitor-stage { padding: 6px; }
     .preview-frame { max-width: 100%; width: 100%; }
+    /* Proportional mobile scaling so overlays never crowd preview artwork at 390px */
+    .pv-wordmark { font-size: 9px; padding: 2px 6px; top: 7px; left: 8px; }
+    .pv-lower-third { left: 8px; bottom: 26px; padding: 3px 7px; max-width: 56%; }
+    .pv-lower-third .lt-title { font-size: 10px; }
+    .pv-lower-third .lt-sub { font-size: 8.5px; }
+    .pv-caption { bottom: 6px; padding: 0 8px; }
+    .pv-caption span { font-size: 9.5px; padding: 2px 7px; }
+    .pv-center-title h2 { font-size: clamp(14px, 4.5vw, 20px); }
+    .pv-center-title p { font-size: 11px; }
     .btn { min-height: 36px; padding: 0 9px; font-size: 12px; }
     .btn.sm { min-height: 32px; }
     input.input, select.input { height: 38px; }
@@ -1156,7 +1220,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
 
         <div class="section-card">
           <div class="section-head">
-            <h3>Background Music</h3>
+            <h3>Music &amp; Audio Mastering</h3>
             <span class="mono muted" id="bgVolLabel">25%</span>
           </div>
           <div class="row">
@@ -1168,6 +1232,20 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
             <button class="btn sm subtle" id="btnClearBgMusic">Clear</button>
           </div>
           <div class="muted mono" id="bgMusicStatus" style="word-break:break-all;">No music track</div>
+          <div class="grid-2" style="margin-top:4px;padding-top:6px;border-top:1px solid var(--line);align-items:center;">
+            <div class="field">
+              <label class="label" for="bgLoudnorm">Loudness</label>
+              <select class="input" id="bgLoudnorm" style="height:26px;font-size:11.5px;padding:2px 6px;">
+                <option value="-14">-14 LUFS (Web)</option>
+                <option value="-16">-16 LUFS (Pod)</option>
+                <option value="-23">-23 LUFS (TV)</option>
+                <option value="0">Off</option>
+              </select>
+            </div>
+            <label class="row" style="font-size:11.5px;color:var(--text-soft);cursor:pointer;margin-top:14px;">
+              <input type="checkbox" id="bgSidechainDuck" checked /> Sidechain Duck
+            </label>
+          </div>
         </div>
 
         <div class="section-card">
@@ -1220,6 +1298,8 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
               <label class="row" style="font-size:12px;color:var(--text-soft);cursor:pointer;white-space:nowrap;">
                 <input type="checkbox" id="chkForceDraft" checked /> Draft
               </label>
+              <button class="btn sm" id="btnAutoIllustrate" title="Auto-pair stock B-roll or generated visuals to unillustrated shots">Auto-Illustrate</button>
+              <button class="btn sm" id="btnBatchRender" title="Render 16:9, 9:16, and 1:1 masters in one batch">Batch 3-Aspect</button>
               <button class="btn sm" id="btnRenderDraft">Quick Draft</button>
             </div>
           </div>
@@ -1264,6 +1344,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
           <div class="timeline-head">
             <div class="row">
               <span class="pane-title">Timeline</span>
+              <button class="btn sm" id="btnPlayStoryboard" title="Play/pause storyboard preview">▶ Play</button>
               <span class="badge mono" id="timelineMeta">0 shots · 0.0s</span>
             </div>
             <div class="row">
@@ -1272,7 +1353,12 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
               <button class="btn sm primary" id="btnAddShot">+ Add Shot</button>
             </div>
           </div>
-          <div class="tracks-scroll">
+          <div class="tracks-scroll" id="tracksScroll">
+            <div class="playhead-line" id="playheadLine" style="left:76px;"></div>
+            <div class="timeline-ruler" id="timelineRuler">
+              <div class="ruler-time" id="rulerTime">0.0s</div>
+              <div class="ruler-lane" id="rulerLane" title="Click or drag to scrub playhead"></div>
+            </div>
             <div class="track-row">
               <div class="track-label"><strong>V1</strong><span>SHOTS</span></div>
               <div class="track-lane" id="trackV1"></div>
@@ -1375,6 +1461,10 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
               <label class="label" for="ttsVoice">Voice</label>
               <input class="input mono" id="ttsVoice" placeholder="en-us" />
             </div>
+          </div>
+          <div class="field">
+            <label class="label" for="shSpeaker">Speaker Role (optional, multi-speaker)</label>
+            <input class="input" id="shSpeaker" placeholder="Narrator, Host, Guest..." />
           </div>
           <div class="piper-strip" id="piperStrip">
             <span class="ps-info" id="piperStatusText">Checking Piper neural voices…</span>
@@ -1496,7 +1586,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
       <span id="sbResolution">1280×720 @ 30fps</span>
       <span id="sbDuration">0.0s</span>
       <span id="sbCost">$0.00</span>
-      <span>Sakuei v0.4.0 · Atomic 22</span>
+      <span>Sakuei v0.5.0 · Atomic 22</span>
     </div>
   </footer>
 
@@ -2183,6 +2273,8 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     $('bgMusicVol').value = p.bg_music_volume;
     $('bgVolLabel').textContent = `${p.bg_music_volume}%`;
     $('bgMusicStatus').textContent = p.bg_music_path ? p.bg_music_path.split('/').pop() : 'No music track';
+    $('bgLoudnorm').value = String((p.loudnorm_lufs !== undefined && p.loudnorm_lufs !== null) ? p.loudnorm_lufs : -14);
+    $('bgSidechainDuck').checked = p.sidechain_duck !== 0;
 
     // Brand summary (synced font label!)
     const resolvedFontLabel = bk.font_path
@@ -2265,6 +2357,61 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     renderMonitor();
   }
 
+  let playheadMs = 0;
+  let storyboardTimer = null;
+
+  function timelineMetrics() {
+    const b = state.bundle;
+    if (!b || !b.shots.length) return { totalMs: 0, totalPx: 0, segments: [] };
+    let t = 0;
+    let x = 0;
+    const segments = b.shots.map((sh) => {
+      const w = Math.max(118, Math.round(sh.duration_ms / 26));
+      const seg = { id: sh.id, startMs: t, endMs: t + sh.duration_ms, startX: x, width: w, durMs: sh.duration_ms };
+      t += sh.duration_ms;
+      x += w + 4;
+      return seg;
+    });
+    return { totalMs: t, totalPx: Math.max(1, x), segments };
+  }
+
+  function setPlayheadMs(ms, syncSelection = true) {
+    const m = timelineMetrics();
+    playheadMs = Math.max(0, Math.min(m.totalMs || 0, ms));
+    $('rulerTime').textContent = fmtSec(playheadMs);
+    let px = 76;
+    let hitShotId = null;
+    for (const seg of m.segments) {
+      if (playheadMs >= seg.startMs && playheadMs <= seg.endMs) {
+        const frac = seg.durMs > 0 ? (playheadMs - seg.startMs) / seg.durMs : 0;
+        px = 76 + Math.round(seg.startX + frac * seg.width);
+        hitShotId = seg.id;
+        break;
+      }
+    }
+    if (!hitShotId && m.segments.length) {
+      const last = m.segments[m.segments.length - 1];
+      px = 76 + Math.round(last.startX + last.width);
+      hitShotId = last.id;
+    }
+    $('playheadLine').style.left = px + 'px';
+    if (syncSelection && hitShotId !== null && hitShotId !== state.selectedShotId) {
+      state.selectedShotId = hitShotId;
+      document.querySelectorAll('#trackV1 .clip').forEach((c) => c.classList.toggle('selected', Number(c.dataset.id) === hitShotId));
+      renderInspector();
+      renderMonitor();
+    }
+  }
+
+  function stopStoryboardPlayback() {
+    if (storyboardTimer) {
+      clearInterval(storyboardTimer);
+      storyboardTimer = null;
+    }
+    const btn = $('btnPlayStoryboard');
+    if (btn) btn.textContent = '▶ Play';
+  }
+
   function renderTimeline() {
     const b = state.bundle;
     if (!b) return;
@@ -2292,10 +2439,38 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
           <span class="clip-swatch" style="background:${sh.accent_color || '#78b6ff'}"></span>
           <span>${fmtSec(sh.duration_ms)}</span>
           <span>${sh.transition || 'fade'}</span>
+          ${sh.speaker ? `<span>${sh.speaker}</span>` : ''}
           ${sh.overlay_style && sh.overlay_style !== 'none' ? '<span>▣</span>' : ''}
           ${sh.voiceover_url ? '<span>♪</span>' : ''}
         </div>
+        <div class="clip-resize" title="Drag edge to resize shot duration"></div>
       `;
+      const resizeHandle = el.querySelector('.clip-resize');
+      resizeHandle.addEventListener('mousedown', (ev) => {
+        ev.stopPropagation();
+        ev.preventDefault();
+        el.draggable = false;
+        const startX = ev.clientX;
+        const startDur = sh.duration_ms;
+        const onMove = (mv) => {
+          const nextMs = Math.max(500, Math.round((startDur + (mv.clientX - startX) * 26) / 100) * 100);
+          sh.duration_ms = nextMs;
+          const nw = Math.max(118, Math.round(nextMs / 26));
+          el.style.width = nw + 'px';
+        };
+        const onUp = async () => {
+          window.removeEventListener('mousemove', onMove);
+          window.removeEventListener('mouseup', onUp);
+          el.draggable = true;
+          try {
+            state.selectedShotId = sh.id;
+            await saveCurrentShot({ duration_ms: sh.duration_ms });
+            toast(`Duration resized to ${fmtSec(sh.duration_ms)}`);
+          } catch (err) { toast(err.message, true); }
+        };
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+      });
       el.addEventListener('click', () => selectShot(sh.id));
       el.addEventListener('dragstart', () => { state.dragShotId = sh.id; el.classList.add('dragging'); });
       el.addEventListener('dragend', () => { state.dragShotId = null; el.classList.remove('dragging'); });
@@ -2331,6 +2506,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
       srtEl.addEventListener('click', () => selectShot(sh.id));
       t1.appendChild(srtEl);
     });
+    setPlayheadMs(playheadMs, false);
   }
 
   function selectShot(id) {
@@ -2363,6 +2539,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     $('voBadge').className = 'badge ' + (sh.voiceover_url ? 'ok' : '');
     if (sh.voiceover_provider) $('ttsProvider').value = sh.voiceover_provider;
     $('ttsVoice').value = sh.voiceover_voice || 'en-us';
+    $('shSpeaker').value = sh.speaker || '';
     $('shVoVol').value = sh.voiceover_volume ?? 100;
     $('voVolLabel').textContent = `${sh.voiceover_volume ?? 100}%`;
     $('shSfxVol').value = sh.sfx_volume ?? 80;
@@ -2558,6 +2735,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
       sfx_path: sh.sfx_path || '',
       sfx_url: sh.sfx_url || '',
       sfx_volume: parseInt($('shSfxVol').value, 10) || 80,
+      speaker: $('shSpeaker').value.trim(),
       ...patch,
     };
     await apiJson(`/api/projects/${state.bundle.project.id}/shots/${sh.id}`, 'PUT', payload);
@@ -2598,6 +2776,8 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
         fps: parseInt($('projFps').value, 10) || 30,
         bg_music_path: p.bg_music_path,
         bg_music_volume: parseInt($('bgMusicVol').value, 10) || 25,
+        loudnorm_lufs: parseInt($('bgLoudnorm').value, 10),
+        sidechain_duck: $('bgSidechainDuck').checked ? 1 : 0,
       });
       state.projects = await api('/api/projects');
       await loadProject(p.id);
@@ -2715,6 +2895,111 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
   }
   $('btnRender').addEventListener('click', () => runRender($('chkForceDraft').checked));
   $('btnRenderDraft').addEventListener('click', () => runRender(true));
+
+  $('bgLoudnorm').addEventListener('change', () => $('btnSaveProject').click());
+  $('bgSidechainDuck').addEventListener('change', () => $('btnSaveProject').click());
+
+  $('btnAutoIllustrate').addEventListener('click', async () => {
+    if (!state.bundle) return;
+    const btn = $('btnAutoIllustrate');
+    btn.disabled = true;
+    toast('Auto-illustrating unillustrated shots with stock B-roll…');
+    try {
+      const res = await apiJson(`/api/projects/${state.bundle.project.id}/auto-illustrate`, 'POST', {
+        mode: 'stock',
+        stock_provider: 'nasa',
+        media_provider: 'local-procedural',
+        overwrite: false,
+      });
+      await loadProject(state.bundle.project.id);
+      toast(`Auto-illustrated ${res.updated_count} shot(s)`);
+    } catch (e) { toast('Auto-illustrate failed: ' + e.message, true); }
+    finally { btn.disabled = false; }
+  });
+
+  $('btnBatchRender').addEventListener('click', async () => {
+    if (!state.bundle) return;
+    const pid = state.bundle.project.id;
+    const btn = $('btnBatchRender');
+    btn.disabled = true;
+    const wrap = $('renderProgressWrap');
+    wrap.classList.add('active');
+    $('renderProgressMsg').textContent = 'Batch rendering 16:9, 9:16, 1:1 masters…';
+    $('renderProgressPct').textContent = '10%';
+    $('renderProgressFill').style.width = '10%';
+    try {
+      const res = await apiJson(`/api/projects/${pid}/render-batch`, 'POST', {
+        presets: ['16:9', '9:16', '1:1'],
+        force_draft: $('chkForceDraft').checked,
+        burn_captions: $('chkBurnCaptions').checked,
+        caption_style: $('selCaptionStyle').value || 'ass',
+      });
+      $('renderProgressMsg').textContent = `Batch complete (${res.outputs.length} masters)`;
+      $('renderProgressPct').textContent = '100%';
+      $('renderProgressFill').style.width = '100%';
+      await loadProject(pid);
+      setMonitorTab('master');
+      toast(`Batch rendered ${res.outputs.length} masters (16:9, 9:16, 1:1)`);
+    } catch (e) { toast('Batch render failed: ' + e.message, true); }
+    finally {
+      btn.disabled = false;
+      setTimeout(() => wrap.classList.remove('active'), 2200);
+    }
+  });
+
+  // Interactive NLE Playhead Scrubbing & Continuous Storyboard Playback
+  const rulerLane = $('rulerLane');
+  function scrubFromClientX(clientX) {
+    const rect = rulerLane.getBoundingClientRect();
+    const scroller = $('tracksScroll');
+    const relX = Math.max(0, (clientX - rect.left) + scroller.scrollLeft);
+    const m = timelineMetrics();
+    if (!m.segments.length) return;
+    let targetMs = m.totalMs;
+    for (const seg of m.segments) {
+      if (relX >= seg.startX && relX <= seg.startX + seg.width + 4) {
+        const frac = Math.max(0, Math.min(1, (relX - seg.startX) / seg.width));
+        targetMs = seg.startMs + frac * seg.durMs;
+        break;
+      }
+    }
+    setPlayheadMs(targetMs, true);
+  }
+  rulerLane.addEventListener('mousedown', (e) => {
+    stopStoryboardPlayback();
+    scrubFromClientX(e.clientX);
+    const onMove = (mv) => scrubFromClientX(mv.clientX);
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  });
+
+  $('btnPlayStoryboard').addEventListener('click', () => {
+    if (storyboardTimer) {
+      stopStoryboardPlayback();
+      return;
+    }
+    const m = timelineMetrics();
+    if (!m.totalMs) return;
+    if (playheadMs >= m.totalMs - 100) playheadMs = 0;
+    setMonitorTab('storyboard');
+    $('btnPlayStoryboard').textContent = '⏸ Pause';
+    let lastTs = performance.now();
+    storyboardTimer = setInterval(() => {
+      const now = performance.now();
+      const next = playheadMs + (now - lastTs);
+      lastTs = now;
+      if (next >= timelineMetrics().totalMs) {
+        setPlayheadMs(timelineMetrics().totalMs, true);
+        stopStoryboardPlayback();
+        return;
+      }
+      setPlayheadMs(next, true);
+    }, 60);
+  });
 
   // Timeline Move & Add Shot
   $('btnAddShot').addEventListener('click', async () => {
@@ -3182,7 +3467,13 @@ DURATION: 4200`;
     }, null, 2);
 
     const origin = window.location.origin;
-    $('mcpHttpSnippet').textContent = `HTTP JSON-RPC 2.0:\nPOST ${origin}/mcp\n\nAndroid / LAN Companion:\nsakuei serve --host 0.0.0.0 --port 7842\nOpen http://<desktop-ip>:7842 on Android\nor use Discover LAN in the Android app.`;
+    $('mcpHttpSnippet').textContent = `HTTP JSON-RPC 2.0:\nPOST ${origin}/mcp\n\nAndroid / LAN Companion:\nsakuei serve --host 0.0.0.0 --port 7842\nOpen http://<desktop-ip>:7842 on Android\nor tap Discover LAN in the Android app.`;
+    api('/api/network/info').then((net) => {
+      if (!net) return;
+      const urls = (net.lan_urls || []).join('\n  ');
+      const mdnsState = net.mdns_active ? `ACTIVE (${net.mdns_backend})` : `manual LAN (${net.mdns_backend || 'disabled'})`;
+      $('mcpHttpSnippet').textContent = `HTTP JSON-RPC 2.0:\nPOST ${origin}/mcp\n\nmDNS Service: ${net.mdns_service || '_sakuei._tcp.'} · ${mdnsState}\nLAN URLs:\n  ${urls}`;
+    }).catch(() => {});
 
     if (state.mcpTools && state.mcpTools.tools) {
       const cached = state.mcpTools.tools;

@@ -291,35 +291,196 @@ priv fn escape_ass_text(raw: str) -> str {
     }
 }
 
-priv fn build_karaoke_text(caption: str, duration_ms: i64) -> str {
+priv fn is_vowel_byte(b: u8) -> bool {
+    b == 'a' || b == 'e' || b == 'i' || b == 'o' || b == 'u' || b == 'y'
+        || b == 'A' || b == 'E' || b == 'I' || b == 'O' || b == 'U' || b == 'Y'
+}
+
+/// Estimates spoken syllable weight for a word (plus punctuation pause weight) for natural ASS `\kf` pacing.
+pub fn estimate_syllables(word: str) -> i64 {
+    let w = word.trim()
+    if w.is_empty() {
+        return 1
+    }
+    let bs = std.bytes.of_str(w)
+    let syl: i64 = 0
+    let prev_v = false
+    for b in bs {
+        let is_v = is_vowel_byte(b)
+        if is_v && !prev_v {
+            syl += 1
+        }
+        prev_v = is_v
+    }
+    // Silent trailing 'e' heuristic for words >= 4 chars
+    if syl > 1 && bs.len() >= 4u64 && (bs[bs.len() - 1u64] == 'e' || bs[bs.len() - 1u64] == 'E') {
+        syl -= 1
+    }
+    if syl < 1 {
+        syl = 1
+    }
+    // Add natural pause weight for terminal punctuation
+    let last = bs[bs.len() - 1u64]
+    let pause_bonus: i64 = if last == '.' || last == '!' || last == '?' {
+        2
+    } else if last == ',' || last == ';' || last == ':' {
+        1
+    } else {
+        0
+    }
+    syl + pause_bonus
+}
+
+/// Builds ASS `\kf` karaoke markup using exact word timestamps when available,
+/// or speech-window + syllable-weighted word durations otherwise.
+pub fn build_aligned_karaoke_text(
+    caption: str,
+    duration_ms: i64,
+    speech_start_ms: i64,
+    speech_end_ms: i64,
+    word_timings: Vec<sakuei.model.WordTimestamp>,
+) -> str {
+    if !word_timings.is_empty() {
+        let out = ""
+        let cursor_ms: i64 = 0
+        let idx: u64 = 0u64
+        for wt in word_timings {
+            let clean_w = escape_ass_text(wt.word)
+            if clean_w.is_empty() {
+                continue
+            }
+            if wt.start_ms > cursor_ms + 30 {
+                let gap_cs = (wt.start_ms - cursor_ms) / 10
+                if gap_cs > 0 {
+                    out.push("{\\k${gap_cs}}")
+                }
+            }
+            let span_ms = if wt.end_ms > wt.start_ms { wt.end_ms - wt.start_ms } else { 120 }
+            let cs = if span_ms / 10 < 6 { 6 } else { span_ms / 10 }
+            if idx > 0u64 {
+                out.push(" ")
+            }
+            out.push("{\\kf${cs}}${clean_w}")
+            cursor_ms = if wt.end_ms > cursor_ms { wt.end_ms } else { cursor_ms + span_ms }
+            idx += 1u64
+        }
+        if !out.is_empty() {
+            return move out
+        }
+    }
+
     let clean = escape_ass_text(caption)
     if clean.is_empty() {
         return ""
     }
     let words: Vec<str> = []
+    let weights: Vec<i64> = []
+    let total_weight: i64 = 0
     for w in clean.split(" ") {
         let tw = w.trim()
         if !tw.is_empty() {
+            let wt = estimate_syllables(tw)
             words.push(tw.clone())
+            weights.push(wt)
+            total_weight += wt
         }
     }
     if words.is_empty() {
         return ""
     }
-    let total_cs = if duration_ms > 300 { (duration_ms - 200) / 10 } else { 20 }
-    let count = words.len().to_i64()
-    let per_cs = if count > 0 { total_cs / count } else { total_cs }
-    let safe_cs = if per_cs < 8 { 8 } else { per_cs }
+
+    let lead_ms = if speech_start_ms > 0 && speech_start_ms < duration_ms - 300 { speech_start_ms } else { 0 }
+    let active_end = if speech_end_ms > lead_ms + 250 && speech_end_ms <= duration_ms {
+        speech_end_ms
+    } else if duration_ms > 250 {
+        duration_ms - 180
+    } else {
+        duration_ms
+    }
+    let active_cs = if active_end > lead_ms { (active_end - lead_ms) / 10 } else { 20 }
+    let safe_total_w = if total_weight > 0 { total_weight } else { 1 }
+
     let out = ""
-    let idx: u64 = 0u64
-    for w in words {
-        if idx > 0u64 {
+    if lead_ms >= 40 {
+        out.push("{\\k${lead_ms / 10}}")
+    }
+    for i in 0..words.len() {
+        if i > 0u64 {
             out.push(" ")
         }
-        out.push("{\\kf${safe_cs}}${w}")
-        idx += 1u64
+        let w_cs = (active_cs * weights[i]) / safe_total_w
+        let safe_cs = if w_cs < 8 { 8 } else { w_cs }
+        out.push("{\\kf${safe_cs}}${words[i]}")
     }
     move out
+}
+
+priv fn load_word_timestamps(audio_path: str) -> Vec<sakuei.model.WordTimestamp> needs { std.sys.Fs } {
+    if audio_path.trim().is_empty() {
+        return []
+    }
+    let sidecar = "${audio_path}.words.json"
+    let raw_opt: Option<str> = try std.sys.Fs.read_text(sidecar)
+    match raw_opt {
+        .Some(raw) => match (try std.json.decode<Vec<sakuei.model.WordTimestamp>>(raw)) {
+            .Ok(ws) => move ws
+            .Err(_) => []
+        }
+        .None => []
+    }
+}
+
+priv fn parse_silencedetect_window(stderr_txt: str, total_ms: i64) -> (i64, i64) {
+    let lead_ms: i64 = 0
+    let trail_ms: i64 = total_ms
+    for line in stderr_txt.lines() {
+        if line.contains("silence_end:") {
+            let parts = line.split("silence_end:")
+            if parts.len() > 1u64 {
+                let tail = parts[1].trim()
+                let toks = tail.split(" ")
+                if toks.len() > 0u64 {
+                    let ms = sakuei.tts.parse_seconds_to_ms(toks[0].trim())
+                    if lead_ms == 0 && ms > 0 && ms < 1200 {
+                        lead_ms = ms
+                    }
+                }
+            }
+        }
+        if line.contains("silence_start:") {
+            let parts = line.split("silence_start:")
+            if parts.len() > 1u64 {
+                let ms = sakuei.tts.parse_seconds_to_ms(parts[1].trim())
+                if ms > 300 && ms < total_ms {
+                    trail_ms = ms
+                }
+            }
+        }
+    }
+    if trail_ms <= lead_ms + 250 {
+        (0, total_ms)
+    } else {
+        (lead_ms, trail_ms)
+    }
+}
+
+priv fn detect_speech_window_ms(audio_path: str, total_ms: i64) -> (i64, i64) needs { std.sys.Fs, std.sys.Process } {
+    if audio_path.trim().is_empty() || !(std.sys.Fs.exists(audio_path) ?? false) {
+        return (0, total_ms)
+    }
+    let cmd = std.sys.command("ffmpeg")
+    std.sys.arg(mut cmd, "-hide_banner")
+    std.sys.arg(mut cmd, "-i")
+    std.sys.arg(mut cmd, audio_path)
+    std.sys.arg(mut cmd, "-af")
+    std.sys.arg(mut cmd, "silencedetect=noise=-38dB:d=0.08")
+    std.sys.arg(mut cmd, "-f")
+    std.sys.arg(mut cmd, "null")
+    std.sys.arg(mut cmd, "-")
+    match (try std.sys.Process.run_status(cmd)) {
+        .Ok(out) => parse_silencedetect_window(out.stderr, total_ms)
+        .Err(_) => (0, total_ms)
+    }
 }
 
 priv fn ass_font_family(brand: sakuei.model.BrandKit) -> str {
@@ -335,15 +496,7 @@ priv fn ass_font_family(brand: sakuei.model.BrandKit) -> str {
     }
 }
 
-/// Generates a Brand-Kit-styled ASS v4+ subtitle script with word-by-word accent highlight (`\kf`)
-/// and aspect-aware safe margins, synchronized to xfade transition overlaps.
-pub fn build_ass_subtitles(
-    shots: Vec<sakuei.model.Shot>,
-    brand: sakuei.model.BrandKit,
-    width: i64,
-    height: i64,
-    overlap_ms: i64,
-) -> str {
+priv fn build_ass_header(brand: sakuei.model.BrandKit, width: i64, height: i64) -> str {
     let (mx, _, mb) = safe_margins(width, height)
     let font_family = ass_font_family(brand)
     let font_size: i64 = if height > width {
@@ -362,7 +515,19 @@ pub fn build_ass_subtitles(
     out.push("Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n")
     out.push("Style: SakueiBrand,${font_family},${font_size},${accent_ass},${text_ass},&H70181A1D,&H90181A1D,-1,0,0,0,100,100,0,0,3,8,0,2,${side_margin},${side_margin},${mb},1\n\n")
     out.push("[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
+    move out
+}
 
+/// Generates a Brand-Kit-styled ASS v4+ subtitle script with syllable-weighted word highlight (`\kf`)
+/// and aspect-aware safe margins, synchronized to xfade transition overlaps.
+pub fn build_ass_subtitles(
+    shots: Vec<sakuei.model.Shot>,
+    brand: sakuei.model.BrandKit,
+    width: i64,
+    height: i64,
+    overlap_ms: i64,
+) -> str {
+    let out = build_ass_header(brand, width, height)
     let cursor_ms: i64 = 0
     let prev_dur: i64 = 0
     let idx: u64 = 0u64
@@ -373,7 +538,54 @@ pub fn build_ass_subtitles(
         let end_ms = start_ms + dur
         let cap = if sh.caption_text.trim().is_empty() { sh.narration.trim() } else { sh.caption_text.trim() }
         if !cap.is_empty() {
-            let k_text = build_karaoke_text(cap, dur)
+            let k_text = build_aligned_karaoke_text(cap, dur, 0, dur, [])
+            if !k_text.is_empty() {
+                out.push("Dialogue: 0,${format_ass_time(start_ms)},${format_ass_time(end_ms)},SakueiBrand,,0,0,0,,${k_text}\n")
+            }
+        }
+        cursor_ms = end_ms
+        prev_dur = dur
+        idx += 1u64
+    }
+    move out
+}
+
+/// Live ASS subtitle generator that probes VO speech onset/offset via FFmpeg silencedetect
+/// and loads optional `.words.json` forced-alignment timestamps when present.
+priv fn build_ass_subtitles_aligned(
+    shots: Vec<sakuei.model.Shot>,
+    brand: sakuei.model.BrandKit,
+    width: i64,
+    height: i64,
+    overlap_ms: i64,
+) -> str needs { std.sys.Fs, std.sys.Process } {
+    let any_vo = false
+    for sh in shots {
+        if !sh.voiceover_path.trim().is_empty() {
+            any_vo = true
+        }
+    }
+    if !any_vo {
+        return build_ass_subtitles(shots, brand, width, height, overlap_ms)
+    }
+    let out = build_ass_header(brand, width, height)
+    let cursor_ms: i64 = 0
+    let prev_dur: i64 = 0
+    let idx: u64 = 0u64
+    for sh in shots {
+        let dur = if sh.duration_ms >= 500 { sh.duration_ms } else { 3000 }
+        let ov = if idx > 0u64 { transition_overlap_ms(prev_dur, dur, sh.transition, overlap_ms) } else { 0 }
+        let start_ms = if cursor_ms >= ov { cursor_ms - ov } else { 0 }
+        let end_ms = start_ms + dur
+        let cap = if sh.caption_text.trim().is_empty() { sh.narration.trim() } else { sh.caption_text.trim() }
+        if !cap.is_empty() {
+            let word_ts = load_word_timestamps(sh.voiceover_path)
+            let (sp_start, sp_end): (i64, i64) = if word_ts.is_empty() {
+                detect_speech_window_ms(sh.voiceover_path, dur)
+            } else {
+                (0, dur)
+            }
+            let k_text = build_aligned_karaoke_text(cap, dur, sp_start, sp_end, word_ts)
             if !k_text.is_empty() {
                 out.push("Dialogue: 0,${format_ass_time(start_ms)},${format_ass_time(end_ms)},SakueiBrand,,0,0,0,,${k_text}\n")
             }
@@ -488,6 +700,31 @@ pub fn build_zoompan_filter(motion: str, width: i64, height: i64, fps: i64, fram
 pub fn build_music_mix_filter(bg_music_volume: i64) -> str {
     let bg_vol = format_volume_factor(bg_music_volume)
     "[0:a]aresample=44100,aformat=channel_layouts=stereo[vo];[1:a]aresample=44100,aformat=channel_layouts=stereo,volume=${bg_vol}[bg];[vo][bg]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]"
+}
+
+/// Builds an EBU R128 loudness normalization filter (e.g. -14 LUFS for YouTube/Shorts), or empty when disabled (0).
+pub fn build_loudnorm_filter(loudnorm_lufs: i64) -> str {
+    if loudnorm_lufs >= 0 {
+        return ""
+    }
+    let target = if loudnorm_lufs < -24 { -24 } else if loudnorm_lufs > -6 { -6 } else { loudnorm_lufs }
+    "loudnorm=I=${target}:TP=-1.5:LRA=11"
+}
+
+/// Builds the mastered FFmpeg audio filtergraph combining VO + BG music with optional sidechaincompress
+/// ducking and EBU R128 loudnorm normalization, outputting `[aout]`.
+pub fn build_music_mix_filter_mastered(bg_music_volume: i64, sidechain_duck: bool, loudnorm_lufs: i64) -> str {
+    let ln = build_loudnorm_filter(loudnorm_lufs)
+    if !sidechain_duck && ln.is_empty() {
+        return build_music_mix_filter(bg_music_volume)
+    }
+    let bg_vol = format_volume_factor(bg_music_volume)
+    let tail = if ln.is_empty() { "" } else { ",${ln}" }
+    if sidechain_duck {
+        "[0:a]aresample=44100,aformat=channel_layouts=stereo,asplit=2[vo_main][vo_sc];[1:a]aresample=44100,aformat=channel_layouts=stereo,volume=${bg_vol}[bg_raw];[bg_raw][vo_sc]sidechaincompress=threshold=0.02:ratio=6:attack=40:release=320[bg_duck];[vo_main][bg_duck]amix=inputs=2:duration=first:dropout_transition=2:normalize=0${tail}[aout]"
+    } else {
+        "[0:a]aresample=44100,aformat=channel_layouts=stereo[vo];[1:a]aresample=44100,aformat=channel_layouts=stereo,volume=${bg_vol}[bg];[vo][bg]amix=inputs=2:duration=first:dropout_transition=2:normalize=0${tail}[aout]"
+    }
 }
 
 pub fn list_system_fonts() -> Vec<sakuei.model.FontInfo> needs { std.sys.Fs } {
@@ -993,9 +1230,10 @@ pub fn render_project_styled(
     })
 
     let stamp = now_s
-    let mp4_name = "cut_${stamp}.mp4"
-    let srt_name = "cut_${stamp}.srt"
-    let ass_name = "cut_${stamp}.ass"
+    let dim_tag = "${project.width}x${project.height}"
+    let mp4_name = "cut_${stamp}_${dim_tag}.mp4"
+    let srt_name = "cut_${stamp}_${dim_tag}.srt"
+    let ass_name = "cut_${stamp}_${dim_tag}.ass"
     let output_path = std.path.join(renders_dir, mp4_name)
     let srt_path = std.path.join(renders_dir, srt_name)
     let ass_path = std.path.join(renders_dir, ass_name)
@@ -1024,7 +1262,7 @@ pub fn render_project_styled(
         _ => fail sakuei.model.SakueiError.RenderFailed { message: "Failed to write SRT caption file" }
     }
 
-    let ass_content = build_ass_subtitles(shots, brand, project.width, project.height, overlap_base_ms)
+    let ass_content = build_ass_subtitles_aligned(shots, brand, project.width, project.height, overlap_base_ms)
     std.sys.write_text(ass_path, ass_content) catch {
         _ => fail sakuei.model.SakueiError.RenderFailed { message: "Failed to write ASS caption file" }
     }
@@ -1159,10 +1397,20 @@ pub fn render_project_styled(
             fc.push(";[${prev_v}]ass='${ass_filter_path}'[vsub]")
             final_v = "vsub"
         }
+        let ln_filter = build_loudnorm_filter(project.loudnorm_lufs)
+        let ln_tail = if ln_filter.is_empty() { "" } else { ",${ln_filter}" }
+        let use_duck = project.sidechain_duck != 0
         let final_a = prev_a
         if has_music {
             let bg_vol = format_volume_factor(project.bg_music_volume)
-            fc.push(";[${total_shots}:a]aresample=44100,aformat=channel_layouts=stereo,volume=${bg_vol}[bg];[${prev_a}][bg]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]")
+            if use_duck {
+                fc.push(";[${prev_a}]asplit=2[vo_main][vo_sc];[${total_shots}:a]aresample=44100,aformat=channel_layouts=stereo,volume=${bg_vol}[bg_raw];[bg_raw][vo_sc]sidechaincompress=threshold=0.02:ratio=6:attack=40:release=320[bg_duck];[vo_main][bg_duck]amix=inputs=2:duration=first:dropout_transition=2:normalize=0${ln_tail}[aout]")
+            } else {
+                fc.push(";[${total_shots}:a]aresample=44100,aformat=channel_layouts=stereo,volume=${bg_vol}[bg];[${prev_a}][bg]amix=inputs=2:duration=first:dropout_transition=2:normalize=0${ln_tail}[aout]")
+            }
+            final_a = "aout"
+        } else if !ln_filter.is_empty() {
+            fc.push(";[${prev_a}]${ln_filter}[aout]")
             final_a = "aout"
         }
 
@@ -1196,15 +1444,17 @@ pub fn render_project_styled(
         args.push(output_path.clone())
 
         let _ = run_ffmpeg(args, "xfade + acrossfade master")?
-        log_buf.push("Composited ${total_shots} shots with FFmpeg xfade/acrossfade transitions (${total_ms}ms, captions=${cap_mode_label})\n")
+        log_buf.push("Composited ${total_shots} shots with xfade/acrossfade + mastering (lufs=${project.loudnorm_lufs}, duck=${use_duck}, captions=${cap_mode_label})\n")
     } else {
         let concat_list_path = std.path.join(tmp_dir, "concat.txt")
         std.sys.write_text(concat_list_path, concat_manifest) catch {
             _ => fail sakuei.model.SakueiError.RenderFailed { message: "Failed to write concat manifest" }
         }
         let total_s = format_seconds(total_ms)
+        let ln_filter = build_loudnorm_filter(project.loudnorm_lufs)
+        let use_duck = project.sidechain_duck != 0
         if has_music {
-            let mix_filter = build_music_mix_filter(project.bg_music_volume)
+            let mix_filter = build_music_mix_filter_mastered(project.bg_music_volume, use_duck, project.loudnorm_lufs)
             let args: Vec<str> = [
                 "-y",
                 "-hide_banner",
@@ -1257,8 +1507,8 @@ pub fn render_project_styled(
             args.push("-movflags")
             args.push("+faststart")
             args.push(output_path.clone())
-            let _ = run_ffmpeg(args, "concat + ducked music mix")?
-            log_buf.push("Mixed ${voiced_count} voiceover track(s) with looped music bed (${project.bg_music_volume}%)\n")
+            let _ = run_ffmpeg(args, "concat + mastered music mix")?
+            log_buf.push("Mixed ${voiced_count} voiceover track(s) with sidechain-ducked music (${project.bg_music_volume}%, lufs=${project.loudnorm_lufs})\n")
         } else {
             let args: Vec<str> = [
                 "-y",
@@ -1285,6 +1535,10 @@ pub fn render_project_styled(
                 args.push("-c:v")
                 args.push("copy")
             }
+            if !ln_filter.is_empty() {
+                args.push("-af")
+                args.push(ln_filter)
+            }
             args.push("-t")
             args.push(total_s)
             args.push("-c:a")
@@ -1299,7 +1553,7 @@ pub fn render_project_styled(
             args.push("+faststart")
             args.push(output_path.clone())
             let _ = run_ffmpeg(args, "concat voiced master")?
-            log_buf.push("Muxed master MP4 with ${voiced_count} synced voiceover track(s) + faststart (captions=${cap_mode_label})\n")
+            log_buf.push("Muxed master MP4 with ${voiced_count} synced voiceover track(s) (lufs=${project.loudnorm_lufs}, captions=${cap_mode_label})\n")
         }
     }
 
@@ -1344,4 +1598,26 @@ pub fn render_project(
     burn_captions: bool,
 ) -> RenderOutcome needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { sakuei.model.SakueiError } {
     render_project_styled(project, brand, shots, data_dir, burn_captions, "ass")?
+}
+
+/// Returns a copy of `project` resized to the given aspect-ratio preset (`16:9`, `9:16`, `1:1`, etc.)
+/// without mutating SQLite, enabling one-command multi-aspect batch exports.
+pub fn project_with_preset(project: sakuei.model.Project, preset: str) -> sakuei.model.Project {
+    let (w, h) = aspect_preset_dims(preset)
+    sakuei.model.Project {
+        id: project.id
+        title: project.title.clone()
+        brief: project.brief.clone()
+        pipeline_id: project.pipeline_id.clone()
+        status: project.status.clone()
+        width: w
+        height: h
+        fps: project.fps
+        bg_music_path: project.bg_music_path.clone()
+        bg_music_volume: project.bg_music_volume
+        loudnorm_lufs: project.loudnorm_lufs
+        sidechain_duck: project.sidechain_duck
+        created_at: project.created_at
+        updated_at: project.updated_at
+    }
 }

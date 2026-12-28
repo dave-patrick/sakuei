@@ -79,6 +79,8 @@ pub fn parse_yaml_script(source: str) -> Vec<sakuei.model.ScriptSceneSpec> fails
             let mot = yaml_str(doc, item, "motion", "zoom_in")
             let trans = yaml_str(doc, item, "transition", "fade")
             let dur = yaml_i64(doc, item, "duration_ms", 3500)
+            let spk = yaml_str(doc, item, "speaker", "")
+            let vc = yaml_str(doc, item, "voice", "")
             out.push(sakuei.model.ScriptSceneSpec {
                 title: title
                 voiceover: vo
@@ -96,6 +98,8 @@ pub fn parse_yaml_script(source: str) -> Vec<sakuei.model.ScriptSceneSpec> fails
                 motion: mot
                 transition: trans
                 duration_ms: dur
+                speaker: spk
+                voice: vc
             })
         }
     }
@@ -120,6 +124,8 @@ pub fn parse_markdown_script(source: str) -> Vec<sakuei.model.ScriptSceneSpec> f
     let cur_lt_t = ""
     let cur_lt_s = ""
     let cur_dur: i64 = 3500
+    let cur_speaker = ""
+    let cur_voice = ""
 
     for raw_line in lines {
         let line = raw_line.trim()
@@ -139,6 +145,8 @@ pub fn parse_markdown_script(source: str) -> Vec<sakuei.model.ScriptSceneSpec> f
                     lower_third_title: cur_lt_t.trim()
                     lower_third_subtitle: cur_lt_s.trim()
                     duration_ms: cur_dur
+                    speaker: cur_speaker.trim()
+                    voice: cur_voice.trim()
                 })
             }
             has_cur = true
@@ -153,6 +161,8 @@ pub fn parse_markdown_script(source: str) -> Vec<sakuei.model.ScriptSceneSpec> f
             cur_lt_t = ""
             cur_lt_s = ""
             cur_dur = 3500
+            cur_speaker = ""
+            cur_voice = ""
         } else {
             if !has_cur {
                 has_cur = true
@@ -166,6 +176,13 @@ pub fn parse_markdown_script(source: str) -> Vec<sakuei.model.ScriptSceneSpec> f
             } else if lower.starts_with("voiceover:") {
                 let val = line[10u64..line.len()].trim()
                 if cur_vo.is_empty() { cur_vo = val } else { cur_vo.push(" $val") }
+            } else if lower.starts_with("speaker:") {
+                let val = line[8u64..line.len()].trim()
+                let parts = val.split("|")
+                if parts.len() > 0u64 { cur_speaker = parts[0].trim() }
+                if parts.len() > 1u64 { cur_voice = parts[1].trim() }
+            } else if lower.starts_with("voice:") {
+                cur_voice = line[6u64..line.len()].trim()
             } else if lower.starts_with("caption:") {
                 cur_cap = line[8u64..line.len()].trim()
             } else if lower.starts_with("visual:") {
@@ -215,6 +232,8 @@ pub fn parse_markdown_script(source: str) -> Vec<sakuei.model.ScriptSceneSpec> f
             lower_third_title: cur_lt_t.trim()
             lower_third_subtitle: cur_lt_s.trim()
             duration_ms: cur_dur
+            speaker: cur_speaker.trim()
+            voice: cur_voice.trim()
         })
     }
 

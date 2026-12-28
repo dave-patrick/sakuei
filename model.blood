@@ -47,6 +47,8 @@ pub struct Project {
     pub fps: i64
     pub bg_music_path: str
     pub bg_music_volume: i64
+    pub loudnorm_lufs: i64 = -14
+    pub sidechain_duck: i64 = 1
     pub created_at: i64
     pub updated_at: i64
 }
@@ -122,6 +124,7 @@ pub struct Shot {
     pub sfx_path: str = ""
     pub sfx_url: str = ""
     pub sfx_volume: i64 = 80
+    pub speaker: str = ""
 }
 
 @derive(sql.Row, std.Json, Eq)
@@ -277,6 +280,8 @@ pub struct UpdateProjectReq {
     pub fps: i64 = 30
     pub bg_music_path: str = ""
     pub bg_music_volume: i64 = 25
+    pub loudnorm_lufs: i64 = -14
+    pub sidechain_duck: i64 = 1
 }
 
 @derive(std.Json, Eq)
@@ -483,6 +488,7 @@ pub struct CreateShotReq {
     pub sfx_path: str = ""
     pub sfx_url: str = ""
     pub sfx_volume: i64 = 80
+    pub speaker: str = ""
 }
 
 @derive(std.Json, Eq)
@@ -512,6 +518,7 @@ pub struct UpdateShotReq {
     pub sfx_path: str = ""
     pub sfx_url: str = ""
     pub sfx_volume: i64 = 80
+    pub speaker: str = ""
 }
 
 @derive(Eq)
@@ -554,6 +561,8 @@ pub struct ScriptSceneSpec {
     pub motion: str = "zoom_in"
     pub transition: str = "fade"
     pub duration_ms: i64 = 3500
+    pub speaker: str = ""
+    pub voice: str = ""
 }
 
 @derive(std.Json, Eq)
@@ -622,6 +631,70 @@ pub struct RenderReq {
     pub force_draft: bool = true
     pub burn_captions: bool = true
     pub caption_style: str = "ass"
+}
+
+@derive(std.Json, Eq)
+pub struct BatchRenderReq {
+    pub presets: Vec<str> = []
+    pub force_draft: bool = true
+    pub burn_captions: bool = true
+    pub caption_style: str = "ass"
+}
+
+@derive(std.Json, Eq)
+pub struct BatchRenderEntry {
+    pub preset: str
+    pub width: i64
+    pub height: i64
+    pub render: RenderJob
+}
+
+@derive(std.Json, Eq)
+pub struct BatchRenderResp {
+    pub project_id: i64
+    pub outputs: Vec<BatchRenderEntry>
+}
+
+@derive(std.Json, Eq)
+pub struct AutoIllustrateReq {
+    pub mode: str = "stock"
+    pub stock_provider: str = "nasa"
+    pub media_provider: str = "local-procedural"
+    pub overwrite: bool = false
+}
+
+@derive(std.Json, Eq)
+pub struct AutoIllustrateItem {
+    pub shot_id: i64
+    pub title: str
+    pub query: str
+    pub source: str
+    pub media_kind: str
+    pub status: str
+}
+
+@derive(std.Json, Eq)
+pub struct AutoIllustrateResp {
+    pub project_id: i64
+    pub updated_count: i64
+    pub items: Vec<AutoIllustrateItem>
+}
+
+@derive(std.Json, Eq)
+pub struct WordTimestamp {
+    pub word: str
+    pub start_ms: i64
+    pub end_ms: i64
+}
+
+@derive(std.Json, Eq)
+pub struct NetworkInfoResp {
+    pub host_bind: str
+    pub port: i64
+    pub lan_urls: Vec<str>
+    pub mdns_service: str
+    pub mdns_active: bool
+    pub mdns_backend: str
 }
 
 @derive(std.Json, Eq)
