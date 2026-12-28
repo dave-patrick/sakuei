@@ -225,7 +225,7 @@ priv fn run_curl_json_text(
     provider_label: str,
 ) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { sakuei.model.SakueiError } {
     let tmp_path = temp_json_path()
-    fetch_url_to_file(FetchUrlReq { url: url, auth_header: auth_header, provider_label: provider_label.clone(), tmp_path: tmp_path.clone() })?
+    fetch_url_to_file(FetchUrlReq { url: url.clone(), auth_header: auth_header.clone(), provider_label: provider_label.clone(), tmp_path: tmp_path.clone() })?
     let raw_opt: Option<str> = try std.sys.Fs.read_text(tmp_path)
     cleanup_tmp_file(tmp_path)
     match raw_opt {
