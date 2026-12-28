@@ -898,7 +898,7 @@ pub layer SakueiApp(data_dir: str): http.App needs {
             56u32 => {
                 let raw_bytes = req.body_bytes()
                 let text = std.text.from_utf8_slice(raw_bytes) catch {
-                    _ => return bad_request("Studio settings body must be valid UTF-8 JSON")
+                    err => return bad_request("Studio settings body must be valid UTF-8 JSON: ${err}")
                 }
                 let saved = sakuei.store.save_studio_settings_json(text) catch { e => return err_response(e) }
                 http.Response.text(200u16, move saved).with_content_type("application/json; charset=utf-8")
