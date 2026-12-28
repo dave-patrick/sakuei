@@ -1,6 +1,7 @@
-# Sakuei Studio — Windows Environment Bootstrapper (v0.8.1)
+# Sakuei Studio — Windows Environment Bootstrapper (v0.8.2)
 # Installs FFmpeg, eSpeak NG, and Piper neural TTS (+ en_US-lessac-medium voice),
-# refreshes PATH, logs output, and prints a clear health summary.
+# skips Microsoft Store WindowsApps Python stubs, refreshes PATH, logs output,
+# and prints a clear health summary.
 
 param(
     [switch]$SkipPiper,
@@ -36,6 +37,36 @@ function Add-UserPathIfMissing {
     }
 }
 
+function Find-RealPython {
+    # 1. Prefer py -3 launcher when available
+    if (Get-Command py -ErrorAction SilentlyContinue) {
+        try {
+            $exe = (& py -3 -c "import sys; print(sys.executable)" 2>$null).Trim()
+            if ($exe -and (Test-Path $exe) -and ($exe -notlike "*WindowsApps*")) {
+                return $exe
+            }
+        } catch { }
+    }
+    # 2. Check python / python3 on PATH, skipping WindowsApps Store stubs
+    foreach ($cmdName in @("python", "python3")) {
+        $cmds = Get-Command $cmdName -All -ErrorAction SilentlyContinue
+        foreach ($c in $cmds) {
+            if ($c.Source -and (Test-Path $c.Source) -and ($c.Source -notlike "*WindowsApps*")) {
+                return $c.Source
+            }
+        }
+    }
+    # 3. Scan common Windows install directories
+    $candidates = @()
+    $candidates += Get-ChildItem "$env:LOCALAPPDATA\Programs\Python\Python*\python.exe" -ErrorAction SilentlyContinue
+    $candidates += Get-ChildItem "C:\Python*\python.exe" -ErrorAction SilentlyContinue
+    $candidates += Get-ChildItem "$env:USERPROFILE\scoop\apps\python*\current\python.exe" -ErrorAction SilentlyContinue
+    $candidates += Get-ChildItem "$env:ProgramFiles\Python*\python.exe" -ErrorAction SilentlyContinue
+    $best = $candidates | Sort-Object FullName -Descending | Select-Object -First 1
+    if ($best) { return $best.FullName }
+    return $null
+}
+
 function Ensure-WingetPackage {
     param([string]$Id, [string]$CommandName)
     Refresh-SessionPath
@@ -54,45 +85,56 @@ function Ensure-WingetPackage {
         Write-Host "[OK] $CommandName installed successfully" -ForegroundColor Green
         return $true
     }
-    Write-Warning "$CommandName was not detected on PATH yet. A restart of Sakuei Studio (or Windows) may be required."
+    Write-Warning "$CommandName was not detected on PATH yet. Scanning install locations..."
     return $false
 }
 
-Write-Host "=== Sakuei Studio Windows Setup (v0.8.1) ===" -ForegroundColor Cyan
+Write-Host "=== Sakuei Studio Windows Setup (v0.8.2) ===" -ForegroundColor Cyan
 Write-Host "Log file: $LogFile" -ForegroundColor DarkGray
 Write-Host "Data dir: $DataAbs" -ForegroundColor DarkGray
 Write-Host ""
 
 $hasFfmpeg = Ensure-WingetPackage -Id "Gyan.FFmpeg" -CommandName "ffmpeg"
-$hasEspeak = Ensure-WingetPackage -Id "eSpeak-NG.eSpeak-NG" -CommandName "espeak-ng"
+if (-not $hasFfmpeg) {
+    $ff = Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages" -Filter "ffmpeg.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($ff) {
+        Add-UserPathIfMissing $ff.DirectoryName
+        $hasFfmpeg = $true
+        Write-Host "[OK] FFmpeg located at $($ff.DirectoryName)" -ForegroundColor Green
+    }
+}
 
-# Check standard eSpeak NG install folder if PATH hasn't propagated yet
+$hasEspeak = Ensure-WingetPackage -Id "eSpeak-NG.eSpeak-NG" -CommandName "espeak-ng"
 if (-not $hasEspeak -and (Test-Path "C:\Program Files\eSpeak NG\espeak-ng.exe")) {
     Add-UserPathIfMissing "C:\Program Files\eSpeak NG"
     $hasEspeak = $true
+    Write-Host "[OK] eSpeak NG located at C:\Program Files\eSpeak NG" -ForegroundColor Green
 }
 
 $hasPiper = $false
 if (-not $SkipPiper) {
-    $python = Get-Command python -ErrorAction SilentlyContinue
-    if (-not $python) { $python = Get-Command python3 -ErrorAction SilentlyContinue }
-    if ($python) {
+    $realPy = Find-RealPython
+    if ($realPy) {
+        Write-Host "[OK] Using Python: $realPy" -ForegroundColor Green
         if (-not (Get-Command piper -ErrorAction SilentlyContinue)) {
             Write-Host "Installing Piper neural TTS via pip..." -ForegroundColor Yellow
-            & $python.Source -m pip install --user --upgrade piper-tts
+            & $realPy -m pip install --user --upgrade piper-tts
         } else {
             Write-Host "[OK] piper already on PATH" -ForegroundColor Green
         }
-        # Locate Python user Scripts folder so piper.exe is added to User PATH automatically
+        # Locate piper.exe in user Scripts or Python installation Scripts
+        $scriptCandidates = @()
         try {
-            $userBase = (& $python.Source -m site --user-base 2>$null).Trim()
-            if ($userBase) {
-                $userScripts = Join-Path $userBase "Scripts"
-                if (Test-Path (Join-Path $userScripts "piper.exe")) {
-                    Add-UserPathIfMissing $userScripts
-                }
-            }
+            $userBase = (& $realPy -m site --user-base 2>$null).Trim()
+            if ($userBase) { $scriptCandidates += (Join-Path $userBase "Scripts") }
         } catch { }
+        $scriptCandidates += (Join-Path (Split-Path -Parent $realPy) "Scripts")
+        foreach ($dir in $scriptCandidates) {
+            if (Test-Path (Join-Path $dir "piper.exe")) {
+                Add-UserPathIfMissing $dir
+                break
+            }
+        }
         # Fallback scan of %APPDATA%\Python\Python*\Scripts
         if (-not (Get-Command piper -ErrorAction SilentlyContinue)) {
             $pyScripts = Get-ChildItem -Path "$env:APPDATA\Python\Python*\Scripts\piper.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -103,7 +145,7 @@ if (-not $SkipPiper) {
         Refresh-SessionPath
         $hasPiper = [bool](Get-Command piper -ErrorAction SilentlyContinue)
     } else {
-        Write-Warning "Python not found on PATH; skipping piper-tts install. Install Python 3.10+ from python.org or winget install Python.Python.3.12, then re-run this script."
+        Write-Warning "Real Python not found (ignored Microsoft Store WindowsApps stubs); skipping piper-tts install. Install Python 3.10+ from python.org or 'winget install Python.Python.3.12', then re-run this script."
     }
 
     # Pre-download default neural voice (en_US-lessac-medium) if sakuei.exe is present

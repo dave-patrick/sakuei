@@ -193,7 +193,7 @@ priv fn handle_health(data_dir: str) -> http.Response needs {
     http.Response.json(200u16, sakuei.model.HealthResp {
         ok: true
         app: "Sakuei Studio"
-        version: "0.8.1"
+        version: "0.8.2"
         ffmpeg_available: ff_ok
         ffmpeg_version: move ff_ver
         espeak_available: espeak_ok
