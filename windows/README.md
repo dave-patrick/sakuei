@@ -81,7 +81,7 @@ Stock media search (NASA, Wikimedia Commons, Pexels), cloud TTS/image/video adap
 
 ## Windows Installer (Inno Setup)
 
-Download the pre-built **`sakuei-setup-windows-x64.exe`** directly from GitHub Releases, or compile locally (`sakuei-setup-windows-x64-v0.9.0.exe`) with [Inno Setup](https://jrsoftware.org/isinfo.php):
+Download the pre-built **`sakuei-setup-windows-x64.exe`** directly from GitHub Releases, or compile locally (`sakuei-setup-windows-x64-v0.9.1.exe`) with [Inno Setup](https://jrsoftware.org/isinfo.php):
 
 ```powershell
 iscc .\windows\sakuei.iss
