@@ -44,7 +44,7 @@ Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\windows\launch-sakuei.ps1"""
-Name: "{group}\{#MyAppName} (LAN / Android Companion)"; Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\windows\launch-sakuei.ps1"" -LanAccess"
+Name: "{group}\{#MyAppName} (LAN - Android Companion)"; Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\windows\launch-sakuei.ps1"" -LanAccess"
 Name: "{group}\Setup Dependencies (FFmpeg + Piper)"; Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -File ""{app}\windows\setup-windows.ps1"""
 Name: "{autodesktop}\{#MyAppName}"; Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\windows\launch-sakuei.ps1"""; Tasks: desktopicon
 
