@@ -1,5 +1,5 @@
-# Sakuei Studio — Portable Edition Launcher (Zero Install)
-# Keeps all project data, SQLite DB, audio, and renders inside .\sakuei-data next to sakuei.exe.
+﻿# Sakuei Studio — Portable Edition Launcher (Zero Install)
+# Keeps all project data, SQLite DB, audio, voices, and renders inside .\sakuei-data next to sakuei.exe.
 param(
     [int]$Port = 7842,
     [switch]$LanAccess
@@ -16,6 +16,10 @@ Write-Host "Starting Sakuei Studio Portable (data: $dataDir)" -ForegroundColor C
 $launchScript = Join-Path $rootDir "launch-sakuei.ps1"
 if (-not (Test-Path $launchScript)) {
     $launchScript = Join-Path $rootDir "windows\launch-sakuei.ps1"
+}
+if (-not (Test-Path $launchScript)) {
+    Write-Error "launch-sakuei.ps1 not found under $rootDir."
+    exit 1
 }
 
 if ($LanAccess) {

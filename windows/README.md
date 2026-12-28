@@ -67,7 +67,17 @@ Point Claude Desktop, Cursor, or Antigravity to the native binary:
 
 ## Portable Edition (Zero Install)
 
-Download **`sakuei-portable-windows-x64.zip`**, extract it anywhere (USB drive, Desktop, `D:\Sakuei`), and double-click **`Sakuei-Portable.bat`** (or run `.\run-portable.ps1`). All projects, SQLite data, audio, and renders stay self-contained inside `.\sakuei-data` next to `sakuei.exe`.
+Download **`sakuei-portable-windows-x64.zip`**, extract it anywhere (USB drive, Desktop, `D:\Sakuei`), and double-click **`Sakuei-Portable.bat`** (or run `.\run-portable.ps1`).
+
+The portable archive bundles:
+- `sakuei.exe` (server, embedded SQLite DB, CLI, MCP server)
+- `bin\ffmpeg.exe` and `bin\ffprobe.exe` (static H.264/AAC rendering and audio probing)
+- `bin\espeak-ng\` (offline TTS binary, DLL, and `espeak-ng-data`)
+- `bin\piper\` (standalone Piper neural TTS binary and ONNX runtime DLLs; download voices into `sakuei-data\voices` from Studio or `sakuei piper install`)
+
+`launch-sakuei.ps1` prepends `bin\*` to its own process-local `PATH` and sets `ESPEAK_DATA_PATH` without modifying your Windows system or user `PATH`. All projects, SQLite data, audio, voices, and renders stay self-contained inside `.\sakuei-data` next to `sakuei.exe`.
+
+Stock media search (NASA, Wikimedia Commons, Pexels), cloud TTS/image/video adapters, and LAN IP discovery run without requiring `sh`, `jq`, or `base64`.
 
 ## Windows Installer (Inno Setup)
 

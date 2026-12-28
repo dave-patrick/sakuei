@@ -54,7 +54,14 @@ priv fn is_lan_ipv4(s: str) -> bool {
 }
 
 /// Detects non-loopback LAN IPv4 addresses on the local host (Linux/macOS/Windows).
-pub fn detect_lan_ipv4s() -> Vec<str> needs { std.sys.Process } {
+pub fn detect_lan_ipv4s() -> Vec<str> needs { std.sys.Process, std.sys.Env } {
+    if sakuei.updater.detect_platform() == "windows" {
+        let win_cmd = std.sys.command("ipconfig")
+        return match (try std.sys.Process.run_status(win_cmd)) {
+            .Ok(out) => parse_lan_ipv4_output(out.stdout)
+            .Err(_) => []
+        }
+    }
     let cmd1 = std.sys.command("hostname")
     std.sys.arg(mut cmd1, "-I")
     match (try std.sys.Process.run_status(cmd1)) {
@@ -77,7 +84,10 @@ pub fn detect_lan_ipv4s() -> Vec<str> needs { std.sys.Process } {
 
 /// Starts a background zero-conf mDNS `_sakuei._tcp` service advertisement when `avahi-publish-service`
 /// (Linux) or `dns-sd` (macOS) is installed on the host. Returns `(active, backend_label)`.
-pub fn try_start_mdns_broadcast(port: i64) -> (bool, str) needs { std.sys.Process } {
+pub fn try_start_mdns_broadcast(port: i64) -> (bool, str) needs { std.sys.Process, std.sys.Env } {
+    if sakuei.updater.detect_platform() == "windows" {
+        return (false, "manual-lan")
+    }
     let probe_avahi = std.sys.command("sh")
     std.sys.arg(mut probe_avahi, "-c")
     std.sys.arg(mut probe_avahi, "command -v avahi-publish-service >/dev/null 2>&1 && (nohup avahi-publish-service 'Sakuei Studio' _sakuei._tcp ${port} >/dev/null 2>&1 & echo avahi) || (command -v dns-sd >/dev/null 2>&1 && (nohup dns-sd -R 'Sakuei Studio' _sakuei._tcp local ${port} >/dev/null 2>&1 & echo dns-sd) || echo none)")
@@ -100,7 +110,7 @@ pub fn build_network_info(
     port: i64,
     mdns_active: bool,
     mdns_backend: str,
-) -> sakuei.model.NetworkInfoResp needs { std.sys.Process } {
+) -> sakuei.model.NetworkInfoResp needs { std.sys.Process, std.sys.Env } {
     let ips = detect_lan_ipv4s()
     let urls: Vec<str> = []
     for ip in ips {

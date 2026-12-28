@@ -108,12 +108,106 @@ priv struct GeminiImgReq {
     parameters: GeminiParams
 }
 
+@derive(std.Json, Eq)
+priv struct OpenAiImgItem {
+    b64_json: str = ""
+}
+
+@derive(std.Json, Eq)
+priv struct OpenAiImgResp {
+    data: Vec<OpenAiImgItem> = []
+}
+
+@derive(std.Json, Eq)
+priv struct GeminiImgPred {
+    bytesBase64Encoded: str = ""
+}
+
+@derive(std.Json, Eq)
+priv struct GeminiImgResp {
+    predictions: Vec<GeminiImgPred> = []
+}
+
+@derive(std.Json, Eq)
+priv struct FalVideoUrl {
+    url: str = ""
+}
+
+@derive(std.Json, Eq)
+priv struct FalVideoResp {
+    video: FalVideoUrl
+}
+
+/// Quotes a string for safe inclusion inside a single-quoted PowerShell literal.
+pub fn ps_single_quote(s: str) -> str {
+    let escaped = s.replace("'", "''")
+    "'${escaped}'"
+}
+
+priv fn remove_if_exists(path: str) needs { std.sys.Fs } {
+    if std.sys.Fs.exists(path) ?? false {
+        match (try std.sys.Fs.remove(path)) {
+            .Ok(_) => ()
+            .Err(_) => ()
+        }
+    }
+}
+
+/// Decodes a base64 string into a binary file without requiring `sh` or `jq` on Windows.
+pub fn decode_base64_to_file(
+    b64: str,
+    out_path: str,
+) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { sakuei.model.SakueiError } {
+    let clean = b64.trim()
+    if clean.is_empty() {
+        fail sakuei.model.SakueiError.ProviderFailed { message: "Empty base64 payload in provider response" }
+    }
+    let b64_path = "${out_path}.b64"
+    std.sys.write_text(b64_path, clean) catch {
+        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to write temporary base64 file" }
+    }
+    let dec = if sakuei.updater.detect_platform() == "windows" {
+        let cmd = std.sys.command("powershell.exe")
+        std.sys.arg(mut cmd, "-NoProfile")
+        std.sys.arg(mut cmd, "-NonInteractive")
+        std.sys.arg(mut cmd, "-Command")
+        std.sys.arg(mut cmd, "[IO.File]::WriteAllBytes(${ps_single_quote(out_path)},[Convert]::FromBase64String([IO.File]::ReadAllText(${ps_single_quote(b64_path)})))")
+        std.sys.Process.run_status(cmd) catch {
+            _ => {
+                remove_if_exists(b64_path)
+                fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to invoke powershell.exe for base64 decoding" }
+            }
+        }
+    } else {
+        let cmd = std.sys.command("sh")
+        std.sys.arg(mut cmd, "-c")
+        std.sys.arg(mut cmd, "base64 -d \"$1\" > \"$2\"")
+        std.sys.arg(mut cmd, "_")
+        std.sys.arg(mut cmd, b64_path)
+        std.sys.arg(mut cmd, out_path)
+        std.sys.Process.run_status(cmd) catch {
+            _ => {
+                remove_if_exists(b64_path)
+                fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to decode base64 payload" }
+            }
+        }
+    }
+    remove_if_exists(b64_path)
+    let dec_ok = match dec.status {
+        .Code { code } => code == 0u8
+        _ => false
+    }
+    if !dec_ok || !(std.sys.Fs.exists(out_path) ?? false) {
+        fail sakuei.model.SakueiError.ProviderFailed { message: "Base64 decode failed: ${dec.stderr}" }
+    }
+}
+
 /// Calls OpenAI Images API via system `curl` (system OpenSSL TLS).
 priv fn call_openai_image(
     prompt: str,
     api_key: str,
     out_path: str,
-) needs { std.sys.Process, std.sys.Fs } fails { sakuei.model.SakueiError } {
+) needs { std.sys.Env, std.sys.Process, std.sys.Fs } fails { sakuei.model.SakueiError } {
     let payload = std.json.encode(OpenAiImgReq {
         model: "gpt-image-1"
         prompt: prompt.clone()
@@ -143,29 +237,23 @@ priv fn call_openai_image(
         _ => false
     }
     if !ok {
+        remove_if_exists(json_out)
         fail sakuei.model.SakueiError.ProviderFailed { message: "OpenAI image API failed: ${res.stderr}" }
     }
 
-    let decode_cmd = std.sys.command("sh")
-    std.sys.arg(mut decode_cmd, "-c")
-    std.sys.arg(mut decode_cmd, "jq -r '.data[0].b64_json // empty' \"$1\" | base64 -d > \"$2\"")
-    std.sys.arg(mut decode_cmd, "_")
-    std.sys.arg(mut decode_cmd, json_out)
-    std.sys.arg(mut decode_cmd, out_path)
-    let dec = std.sys.Process.run_status(decode_cmd) catch {
-        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to decode OpenAI image response" }
+    let raw_opt: Option<str> = try std.sys.Fs.read_text(json_out)
+    remove_if_exists(json_out)
+    let raw = match raw_opt {
+        .Some(txt) => move txt
+        .None => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to read OpenAI image response" }
     }
-    match (try std.sys.Fs.remove(json_out)) {
-        .Ok(_) => ()
-        .Err(_) => ()
+    let parsed = std.json.decode<OpenAiImgResp>(raw) catch {
+        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to parse OpenAI image JSON response" }
     }
-    let dec_ok = match dec.status {
-        .Code { code } => code == 0u8
-        _ => false
+    if parsed.data.is_empty() {
+        fail sakuei.model.SakueiError.ProviderFailed { message: "OpenAI response contained no image data" }
     }
-    if !dec_ok || !(std.sys.Fs.exists(out_path) ?? false) {
-        fail sakuei.model.SakueiError.ProviderFailed { message: "OpenAI response did not yield a valid image" }
-    }
+    decode_base64_to_file(parsed.data[0].b64_json, out_path)?
 }
 
 /// Calls Google Gemini Imagen API via system `curl` (system OpenSSL TLS).
@@ -173,7 +261,7 @@ priv fn call_gemini_image(
     prompt: str,
     api_key: str,
     out_path: str,
-) needs { std.sys.Process, std.sys.Fs } fails { sakuei.model.SakueiError } {
+) needs { std.sys.Env, std.sys.Process, std.sys.Fs } fails { sakuei.model.SakueiError } {
     let payload = std.json.encode(GeminiImgReq {
         instances: [GeminiInstance { prompt: prompt.clone() }]
         parameters: GeminiParams { sampleCount: 1 }
@@ -200,29 +288,23 @@ priv fn call_gemini_image(
         _ => false
     }
     if !ok {
+        remove_if_exists(json_out)
         fail sakuei.model.SakueiError.ProviderFailed { message: "Gemini Imagen API failed: ${res.stderr}" }
     }
 
-    let decode_cmd = std.sys.command("sh")
-    std.sys.arg(mut decode_cmd, "-c")
-    std.sys.arg(mut decode_cmd, "jq -r '.predictions[0].bytesBase64Encoded // empty' \"$1\" | base64 -d > \"$2\"")
-    std.sys.arg(mut decode_cmd, "_")
-    std.sys.arg(mut decode_cmd, json_out)
-    std.sys.arg(mut decode_cmd, out_path)
-    let dec = std.sys.Process.run_status(decode_cmd) catch {
-        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to decode Gemini Imagen response" }
+    let raw_opt: Option<str> = try std.sys.Fs.read_text(json_out)
+    remove_if_exists(json_out)
+    let raw = match raw_opt {
+        .Some(txt) => move txt
+        .None => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to read Gemini Imagen response" }
     }
-    match (try std.sys.Fs.remove(json_out)) {
-        .Ok(_) => ()
-        .Err(_) => ()
+    let parsed = std.json.decode<GeminiImgResp>(raw) catch {
+        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to parse Gemini Imagen JSON response" }
     }
-    let dec_ok = match dec.status {
-        .Code { code } => code == 0u8
-        _ => false
+    if parsed.predictions.is_empty() {
+        fail sakuei.model.SakueiError.ProviderFailed { message: "Gemini response contained no image predictions" }
     }
-    if !dec_ok || !(std.sys.Fs.exists(out_path) ?? false) {
-        fail sakuei.model.SakueiError.ProviderFailed { message: "Gemini response did not yield a valid image" }
-    }
+    decode_base64_to_file(parsed.predictions[0].bytesBase64Encoded, out_path)?
 }
 
 /// Extracts 2-4 crisp search keywords from a shot's visual prompt, title, or narration for Auto-Illustrate B-roll.
@@ -266,29 +348,67 @@ pub fn extract_visual_keywords(shot: sakuei.model.Shot) -> str {
     }
 }
 
-/// Calls Google Gemini Veo 2 video generation API (`predictLongRunning`) via system `curl`,
-/// polls the operation, and downloads the resulting MP4 clip.
+/// Calls Google Gemini Veo 2 video generation API (`predictLongRunning`) via system `curl` (Linux/macOS)
+/// or built-in PowerShell (Windows), polls the operation, and downloads the resulting MP4 clip.
 priv fn call_gemini_veo(
     prompt: str,
     api_key: str,
     out_path: str,
-) needs { std.sys.Process, std.sys.Fs } fails { sakuei.model.SakueiError } {
+) needs { std.sys.Env, std.sys.Process, std.sys.Fs } fails { sakuei.model.SakueiError } {
     let payload = std.json.encode(GeminiImgReq {
         instances: [GeminiInstance { prompt: prompt.clone() }]
         parameters: GeminiParams { sampleCount: 1 }
     })
     let url = "https://generativelanguage.googleapis.com/v1beta/models/veo-2.0-generate-001:predictLongRunning?key=${api_key}"
-    let sh_script = r##"OP_NAME=$(curl -fsSL -X POST "$1" -H 'Content-Type: application/json' -d "$2" | jq -r '.name // empty'); [ -n "$OP_NAME" ] || exit 2; for i in $(seq 1 40); do RES=$(curl -fsSL "https://generativelanguage.googleapis.com/v1beta/${OP_NAME}?key=$3"); DONE=$(echo "$RES" | jq -r '.done // false'); if [ "$DONE" = "true" ]; then URI=$(echo "$RES" | jq -r '.response.generateVideoResponse.generatedSamples[0].video.uri // .response.videos[0].uri // empty'); [ -n "$URI" ] || exit 3; curl -fsSL "${URI}&key=$3" -o "$4" || curl -fsSL "$URI" -o "$4"; exit 0; fi; sleep 5; done; exit 4"##
-    let cmd = std.sys.command("sh")
-    std.sys.arg(mut cmd, "-c")
-    std.sys.arg(mut cmd, sh_script)
-    std.sys.arg(mut cmd, "_")
-    std.sys.arg(mut cmd, url)
-    std.sys.arg(mut cmd, payload)
-    std.sys.arg(mut cmd, api_key)
-    std.sys.arg(mut cmd, out_path)
-    let res = std.sys.Process.run_status(cmd) catch {
-        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to invoke curl for Gemini Veo adapter" }
+    let res = if sakuei.updater.detect_platform() == "windows" {
+        let payload_path = "${out_path}.req.json"
+        std.sys.write_text(payload_path, payload) catch {
+            _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to write Gemini Veo request payload" }
+        }
+        let q_payload = ps_single_quote(payload_path)
+        let q_url = ps_single_quote(url)
+        let q_key = ps_single_quote(api_key)
+        let q_out = ps_single_quote(out_path)
+        let ps_script = ""
+        ps_script.push(r##"$ErrorActionPreference='Stop'; $body=[IO.File]::ReadAllText("##)
+        ps_script.push(q_payload)
+        ps_script.push(r##",[Text.Encoding]::UTF8); $op=(Invoke-RestMethod -Method Post -Uri "##)
+        ps_script.push(q_url)
+        ps_script.push(r##" -ContentType 'application/json' -Body $body).name; if(-not $op){exit 2}; for($i=0;$i -lt 40;$i++){ $r=Invoke-RestMethod -Uri ('https://generativelanguage.googleapis.com/v1beta/'+$op+'?key='+"##)
+        ps_script.push(q_key)
+        ps_script.push(r##"); if($r.done){ $u=$r.response.generateVideoResponse.generatedSamples[0].video.uri; if(-not $u){$u=$r.response.videos[0].uri}; if(-not $u){exit 3}; try{Invoke-WebRequest -Uri ($u+'&key='+"##)
+        ps_script.push(q_key)
+        ps_script.push(r##") -OutFile "##)
+        ps_script.push(q_out)
+        ps_script.push(r##"}catch{Invoke-WebRequest -Uri $u -OutFile "##)
+        ps_script.push(q_out)
+        ps_script.push(r##"}; exit 0 }; Start-Sleep -Seconds 5 }; exit 4"##)
+        let cmd = std.sys.command("powershell.exe")
+        std.sys.arg(mut cmd, "-NoProfile")
+        std.sys.arg(mut cmd, "-NonInteractive")
+        std.sys.arg(mut cmd, "-Command")
+        std.sys.arg(mut cmd, ps_script)
+        let r = std.sys.Process.run_status(cmd) catch {
+            _ => {
+                remove_if_exists(payload_path)
+                fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to invoke powershell.exe for Gemini Veo adapter" }
+            }
+        }
+        remove_if_exists(payload_path)
+        move r
+    } else {
+        let sh_script = r##"OP_NAME=$(curl -fsSL -X POST "$1" -H 'Content-Type: application/json' -d "$2" | jq -r '.name // empty'); [ -n "$OP_NAME" ] || exit 2; for i in $(seq 1 40); do RES=$(curl -fsSL "https://generativelanguage.googleapis.com/v1beta/${OP_NAME}?key=$3"); DONE=$(echo "$RES" | jq -r '.done // false'); if [ "$DONE" = "true" ]; then URI=$(echo "$RES" | jq -r '.response.generateVideoResponse.generatedSamples[0].video.uri // .response.videos[0].uri // empty'); [ -n "$URI" ] || exit 3; curl -fsSL "${URI}&key=$3" -o "$4" || curl -fsSL "$URI" -o "$4"; exit 0; fi; sleep 5; done; exit 4"##
+        let cmd = std.sys.command("sh")
+        std.sys.arg(mut cmd, "-c")
+        std.sys.arg(mut cmd, sh_script)
+        std.sys.arg(mut cmd, "_")
+        std.sys.arg(mut cmd, url)
+        std.sys.arg(mut cmd, payload)
+        std.sys.arg(mut cmd, api_key)
+        std.sys.arg(mut cmd, out_path)
+        std.sys.Process.run_status(cmd) catch {
+            _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to invoke curl for Gemini Veo adapter" }
+        }
     }
     let ok = match res.status {
         .Code { code } => code == 0u8
@@ -306,14 +426,20 @@ priv fn call_fal_video(
     out_path: str,
 ) needs { std.sys.Process, std.sys.Fs } fails { sakuei.model.SakueiError } {
     let payload = std.json.encode(GeminiInstance { prompt: prompt.clone() })
-    let sh_script = r##"URI=$(curl -fsSL -X POST 'https://fal.run/fal-ai/minimax-video' -H "Authorization: Key $1" -H 'Content-Type: application/json' -d "$2" | jq -r '.video.url // empty'); [ -n "$URI" ] || exit 2; curl -fsSL "$URI" -o "$3""##
-    let cmd = std.sys.command("sh")
-    std.sys.arg(mut cmd, "-c")
-    std.sys.arg(mut cmd, sh_script)
-    std.sys.arg(mut cmd, "_")
-    std.sys.arg(mut cmd, api_key)
+    let json_out = "${out_path}.resp.json"
+    let cmd = std.sys.command("curl")
+    std.sys.arg(mut cmd, "-fsSL")
+    std.sys.arg(mut cmd, "-X")
+    std.sys.arg(mut cmd, "POST")
+    std.sys.arg(mut cmd, "https://fal.run/fal-ai/minimax-video")
+    std.sys.arg(mut cmd, "-H")
+    std.sys.arg(mut cmd, "Authorization: Key $api_key")
+    std.sys.arg(mut cmd, "-H")
+    std.sys.arg(mut cmd, "Content-Type: application/json")
+    std.sys.arg(mut cmd, "-d")
     std.sys.arg(mut cmd, payload)
-    std.sys.arg(mut cmd, out_path)
+    std.sys.arg(mut cmd, "-o")
+    std.sys.arg(mut cmd, json_out)
     let res = std.sys.Process.run_status(cmd) catch {
         _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to invoke curl for fal-video adapter" }
     }
@@ -321,8 +447,37 @@ priv fn call_fal_video(
         .Code { code } => code == 0u8
         _ => false
     }
-    if !ok || !(std.sys.Fs.exists(out_path) ?? false) {
+    if !ok {
+        remove_if_exists(json_out)
         fail sakuei.model.SakueiError.ProviderFailed { message: "fal.ai video API failed: ${res.stderr}" }
+    }
+    let raw_opt: Option<str> = try std.sys.Fs.read_text(json_out)
+    remove_if_exists(json_out)
+    let raw = match raw_opt {
+        .Some(txt) => move txt
+        .None => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to read fal.ai video response" }
+    }
+    let parsed = std.json.decode<FalVideoResp>(raw) catch {
+        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to parse fal.ai video JSON response" }
+    }
+    let video_url = parsed.video.url.trim()
+    if video_url.is_empty() {
+        fail sakuei.model.SakueiError.ProviderFailed { message: "fal.ai video response missing video.url" }
+    }
+    let dl = std.sys.command("curl")
+    std.sys.arg(mut dl, "-fsSL")
+    std.sys.arg(mut dl, video_url)
+    std.sys.arg(mut dl, "-o")
+    std.sys.arg(mut dl, out_path)
+    let dl_res = std.sys.Process.run_status(dl) catch {
+        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to download fal.ai video clip" }
+    }
+    let dl_ok = match dl_res.status {
+        .Code { code } => code == 0u8
+        _ => false
+    }
+    if !dl_ok || !(std.sys.Fs.exists(out_path) ?? false) {
+        fail sakuei.model.SakueiError.ProviderFailed { message: "fal.ai video download failed: ${dl_res.stderr}" }
     }
 }
 

@@ -331,16 +331,51 @@ priv fn synth_piper(
     text: str,
     model_path: str,
     out_path: str,
-) needs { std.sys.Process } fails { sakuei.model.SakueiError } {
-    let cmd = std.sys.command("sh")
-    std.sys.arg(mut cmd, "-c")
-    std.sys.arg(mut cmd, "if command -v piper >/dev/null 2>&1; then printf '%s' \"$1\" | piper --model \"$2\" --output_file \"$3\"; else printf '%s' \"$1\" | python3 -m piper --model \"$2\" --output_file \"$3\"; fi")
-    std.sys.arg(mut cmd, "_")
-    std.sys.arg(mut cmd, text)
-    std.sys.arg(mut cmd, model_path)
-    std.sys.arg(mut cmd, out_path)
-    let res = std.sys.Process.run_status(cmd) catch {
-        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to invoke piper neural TTS" }
+) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { sakuei.model.SakueiError } {
+    let res = if sakuei.updater.detect_platform() == "windows" {
+        let txt_path = "${out_path}.txt"
+        std.sys.write_text(txt_path, text) catch {
+            _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to write temporary Piper input text" }
+        }
+        let q_in = sakuei.providers.ps_single_quote(txt_path)
+        let q_model = sakuei.providers.ps_single_quote(model_path)
+        let q_out = sakuei.providers.ps_single_quote(out_path)
+        let ps_cmd = ""
+        ps_cmd.push(r##"[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; $t=[IO.File]::ReadAllText("##)
+        ps_cmd.push(q_in)
+        ps_cmd.push(r##",[Text.Encoding]::UTF8); if(Get-Command piper -ErrorAction SilentlyContinue){$t | & piper --model "##)
+        ps_cmd.push(q_model)
+        ps_cmd.push(r##" --output_file "##)
+        ps_cmd.push(q_out)
+        ps_cmd.push(r##"}else{$t | & python -m piper --model "##)
+        ps_cmd.push(q_model)
+        ps_cmd.push(r##" --output_file "##)
+        ps_cmd.push(q_out)
+        ps_cmd.push(r##"}"##)
+        let cmd = std.sys.command("powershell.exe")
+        std.sys.arg(mut cmd, "-NoProfile")
+        std.sys.arg(mut cmd, "-NonInteractive")
+        std.sys.arg(mut cmd, "-Command")
+        std.sys.arg(mut cmd, ps_cmd)
+        let r = std.sys.Process.run_status(cmd) catch {
+            _ => {
+                match (try std.sys.Fs.remove(txt_path)) { .Ok(_) => (), .Err(_) => () }
+                fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to invoke piper neural TTS" }
+            }
+        }
+        match (try std.sys.Fs.remove(txt_path)) { .Ok(_) => (), .Err(_) => () }
+        move r
+    } else {
+        let cmd = std.sys.command("sh")
+        std.sys.arg(mut cmd, "-c")
+        std.sys.arg(mut cmd, "if command -v piper >/dev/null 2>&1; then printf '%s' \"$1\" | piper --model \"$2\" --output_file \"$3\"; else printf '%s' \"$1\" | python3 -m piper --model \"$2\" --output_file \"$3\"; fi")
+        std.sys.arg(mut cmd, "_")
+        std.sys.arg(mut cmd, text)
+        std.sys.arg(mut cmd, model_path)
+        std.sys.arg(mut cmd, out_path)
+        std.sys.Process.run_status(cmd) catch {
+            _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to invoke piper neural TTS" }
+        }
     }
     let ok = match res.status {
         .Code { code } => code == 0u8
@@ -440,10 +475,35 @@ priv struct GeminiTtsReq {
     generationConfig: GeminiTtsGenConfig
 }
 
+@derive(std.Json, Eq)
+priv struct GeminiInlineData {
+    data: str = ""
+}
+
+@derive(std.Json, Eq)
+priv struct GeminiTtsRespPart {
+    inlineData: GeminiInlineData
+}
+
+@derive(std.Json, Eq)
+priv struct GeminiTtsRespContent {
+    parts: Vec<GeminiTtsRespPart> = []
+}
+
+@derive(std.Json, Eq)
+priv struct GeminiTtsCandidate {
+    content: GeminiTtsRespContent
+}
+
+@derive(std.Json, Eq)
+priv struct GeminiTtsResp {
+    candidates: Vec<GeminiTtsCandidate> = []
+}
+
 /// Calls Gemini TTS via system `curl` and converts raw 24kHz PCM to WAV via FFmpeg.
 priv fn synth_gemini_tts(
     req: CloudTtsReq,
-) needs { std.sys.Process, std.sys.Fs } fails { sakuei.model.SakueiError } {
+) needs { std.sys.Env, std.sys.Process, std.sys.Fs } fails { sakuei.model.SakueiError } {
     let safe_voice = sanitize_voice_name(req.voice, "Kore")
     let payload = std.json.encode(GeminiTtsReq {
         contents: [GeminiTtsContent { parts: [GeminiTtsPart { text: req.text.clone() }] }]
@@ -479,27 +539,46 @@ priv fn synth_gemini_tts(
         _ => false
     }
     if !ok {
+        match (try std.sys.Fs.remove(json_out)) { .Ok(_) => (), .Err(_) => () }
         fail sakuei.model.SakueiError.ProviderFailed { message: "Gemini TTS API failed: ${res.stderr}" }
     }
 
-    let decode_cmd = std.sys.command("sh")
-    std.sys.arg(mut decode_cmd, "-c")
-    std.sys.arg(mut decode_cmd, "jq -r '.candidates[0].content.parts[0].inlineData.data // empty' \"$1\" | base64 -d > \"$2\" && ffmpeg -y -hide_banner -loglevel error -f s16le -ar 24000 -ac 1 -i \"$2\" \"$3\"")
-    std.sys.arg(mut decode_cmd, "_")
-    std.sys.arg(mut decode_cmd, json_out)
-    std.sys.arg(mut decode_cmd, pcm_out)
-    std.sys.arg(mut decode_cmd, req.out_path)
-    let dec = std.sys.Process.run_status(decode_cmd) catch {
-        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to decode Gemini TTS audio" }
+    let raw_opt: Option<str> = try std.sys.Fs.read_text(json_out)
+    match (try std.sys.Fs.remove(json_out)) { .Ok(_) => (), .Err(_) => () }
+    let raw = match raw_opt {
+        .Some(txt) => move txt
+        .None => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to read Gemini TTS response" }
     }
-    match (try std.sys.Fs.remove(json_out)) {
-        .Ok(_) => ()
-        .Err(_) => ()
+    let parsed = std.json.decode<GeminiTtsResp>(raw) catch {
+        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to parse Gemini TTS JSON response" }
     }
-    match (try std.sys.Fs.remove(pcm_out)) {
-        .Ok(_) => ()
-        .Err(_) => ()
+    if parsed.candidates.is_empty() || parsed.candidates[0].content.parts.is_empty() {
+        fail sakuei.model.SakueiError.ProviderFailed { message: "Gemini TTS response contained no audio data" }
     }
+    let b64 = parsed.candidates[0].content.parts[0].inlineData.data.clone()
+    sakuei.providers.decode_base64_to_file(b64, pcm_out)?
+
+    let ff = std.sys.command("ffmpeg")
+    std.sys.arg(mut ff, "-y")
+    std.sys.arg(mut ff, "-hide_banner")
+    std.sys.arg(mut ff, "-loglevel")
+    std.sys.arg(mut ff, "error")
+    std.sys.arg(mut ff, "-f")
+    std.sys.arg(mut ff, "s16le")
+    std.sys.arg(mut ff, "-ar")
+    std.sys.arg(mut ff, "24000")
+    std.sys.arg(mut ff, "-ac")
+    std.sys.arg(mut ff, "1")
+    std.sys.arg(mut ff, "-i")
+    std.sys.arg(mut ff, pcm_out)
+    std.sys.arg(mut ff, req.out_path)
+    let dec = std.sys.Process.run_status(ff) catch {
+        _ => {
+            match (try std.sys.Fs.remove(pcm_out)) { .Ok(_) => (), .Err(_) => () }
+            fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to convert Gemini TTS audio via ffmpeg" }
+        }
+    }
+    match (try std.sys.Fs.remove(pcm_out)) { .Ok(_) => (), .Err(_) => () }
     let dec_ok = match dec.status {
         .Code { code } => code == 0u8
         _ => false

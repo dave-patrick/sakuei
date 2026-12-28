@@ -87,13 +87,6 @@ pub fn infer_extension(url: str, media_kind: str) -> str {
     }
 }
 
-priv struct CurlJqQuery {
-    url: str
-    auth_header: str
-    jq_filter: str
-    provider_label: str
-}
-
 priv fn cleanup_tmp_file(path: str) needs { std.sys.Fs } {
     if std.sys.Fs.exists(path) ?? false {
         match (try std.sys.Fs.remove(path)) {
@@ -103,9 +96,81 @@ priv fn cleanup_tmp_file(path: str) needs { std.sys.Fs } {
     }
 }
 
-priv fn run_curl_jq_items(
-    q: CurlJqQuery,
-) -> Vec<sakuei.model.StockItem> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { sakuei.model.SakueiError } {
+@derive(std.Json, Eq)
+priv struct NasaDataItem {
+    nasa_id: str = "nasa"
+    title: str = "NASA Archival Image"
+    center: str = "NASA"
+}
+
+@derive(std.Json, Eq)
+priv struct NasaLinkItem {
+    href: str = ""
+}
+
+@derive(std.Json, Eq)
+priv struct NasaItem {
+    data: Vec<NasaDataItem> = []
+    links: Vec<NasaLinkItem> = []
+}
+
+@derive(std.Json, Eq)
+priv struct NasaCollection {
+    items: Vec<NasaItem> = []
+}
+
+@derive(std.Json, Eq)
+priv struct NasaResp {
+    collection: NasaCollection
+}
+
+@derive(std.Json, Eq)
+priv struct PexelsSrc {
+    medium: str = ""
+    large: str = ""
+    large2x: str = ""
+    original: str = ""
+}
+
+@derive(std.Json, Eq)
+priv struct PexelsPhoto {
+    id: i64 = 0
+    alt: str = ""
+    photographer: str = "Pexels"
+    src: PexelsSrc
+}
+
+@derive(std.Json, Eq)
+priv struct PexelsPhotoResp {
+    photos: Vec<PexelsPhoto> = []
+}
+
+@derive(std.Json, Eq)
+priv struct PexelsUser {
+    name: str = "Creator"
+}
+
+@derive(std.Json, Eq)
+priv struct PexelsVideoFile {
+    file_type: str = ""
+    width: i64 = 0
+    link: str = ""
+}
+
+@derive(std.Json, Eq)
+priv struct PexelsVideo {
+    id: i64 = 0
+    image: str = ""
+    user: PexelsUser
+    video_files: Vec<PexelsVideoFile> = []
+}
+
+@derive(std.Json, Eq)
+priv struct PexelsVideoResp {
+    videos: Vec<PexelsVideo> = []
+}
+
+priv fn temp_json_path() -> str needs { std.sys.Clock, std.sys.Env } {
     let base_tmp = match std.sys.Env.var("TEMP") {
         .Some(t) => if t.trim().is_empty() { "/tmp" } else { t.trim() }
         .None => match std.sys.Env.var("TMPDIR") {
@@ -114,24 +179,31 @@ priv fn run_curl_jq_items(
         }
     }
     let stamp = std.time.wall_ns() / 1_000_000
-    let tmp_path = std.path.join(base_tmp, "sakuei_stock_${stamp}.json")
+    std.path.join(base_tmp, "sakuei_stock_${stamp}.json")
+}
 
+priv fn fetch_url_to_file(
+    url: str,
+    auth_header: str,
+    provider_label: str,
+    tmp_path: str,
+) needs { std.sys.Fs, std.sys.Process } fails { sakuei.model.SakueiError } {
     let curl_cmd = std.sys.command("curl")
     std.sys.arg(mut curl_cmd, "-fsSL")
     std.sys.arg(mut curl_cmd, "--max-time")
     std.sys.arg(mut curl_cmd, "15")
     std.sys.arg(mut curl_cmd, "-A")
-    std.sys.arg(mut curl_cmd, "SakueiStudio/0.6 (https://github.com/dave-patrick/sakuei)")
-    if !q.auth_header.is_empty() {
+    std.sys.arg(mut curl_cmd, "SakueiStudio/0.9 (https://github.com/dave-patrick/sakuei)")
+    if !auth_header.is_empty() {
         std.sys.arg(mut curl_cmd, "-H")
-        std.sys.arg(mut curl_cmd, q.auth_header)
+        std.sys.arg(mut curl_cmd, auth_header)
     }
     std.sys.arg(mut curl_cmd, "-o")
     std.sys.arg(mut curl_cmd, tmp_path)
-    std.sys.arg(mut curl_cmd, q.url)
+    std.sys.arg(mut curl_cmd, url)
 
     let curl_res = std.sys.Process.run_status(curl_cmd) catch {
-        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to run curl for ${q.provider_label} stock API" }
+        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to run curl for ${provider_label} stock API" }
     }
     let curl_ok = match curl_res.status {
         .Code { code } => code == 0u8
@@ -139,18 +211,101 @@ priv fn run_curl_jq_items(
     }
     if !curl_ok {
         cleanup_tmp_file(tmp_path)
-        fail sakuei.model.SakueiError.ProviderFailed { message: "${q.provider_label} search failed: ${curl_res.stderr}" }
+        fail sakuei.model.SakueiError.ProviderFailed { message: "${provider_label} search failed: ${curl_res.stderr}" }
     }
+}
 
-    let jq_cmd = std.sys.command("jq")
-    std.sys.arg(mut jq_cmd, "-c")
-    std.sys.arg(mut jq_cmd, q.jq_filter)
-    std.sys.arg(mut jq_cmd, tmp_path)
+priv fn run_curl_json_text(
+    url: str,
+    auth_header: str,
+    provider_label: str,
+) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { sakuei.model.SakueiError } {
+    let tmp_path = temp_json_path()
+    fetch_url_to_file(url, auth_header, provider_label, tmp_path)?
+    let raw_opt: Option<str> = try std.sys.Fs.read_text(tmp_path)
+    cleanup_tmp_file(tmp_path)
+    match raw_opt {
+        .Some(txt) => move txt
+        .None => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to read ${provider_label} search response" }
+    }
+}
 
-    let res = std.sys.Process.run_status(jq_cmd) catch {
-        _ => {
-            cleanup_tmp_file(tmp_path)
-            fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to parse ${q.provider_label} search JSON (is jq installed?)" }
+priv fn search_nasa(query: str, limit: i64) -> Vec<sakuei.model.StockItem> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { sakuei.model.SakueiError } {
+    let encoded = url_encode_query(query)
+    let url = "https://images-api.nasa.gov/search?q=${encoded}&media_type=image&page_size=${limit}"
+    let raw = run_curl_json_text(url, "", "NASA")?
+    let parsed = std.json.decode<NasaResp>(raw) catch {
+        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Could not parse NASA search results" }
+    }
+    let out: Vec<sakuei.model.StockItem> = []
+    for item in parsed.collection.items {
+        if item.links.is_empty() {
+            continue
+        }
+        let href = item.links[0].href.clone()
+        if href.is_empty() {
+            continue
+        }
+        let nasa_id = if item.data.is_empty() { "nasa" } else { item.data[0].nasa_id.clone() }
+        let title = if item.data.is_empty() { "NASA Archival Image" } else { item.data[0].title.clone() }
+        let center = if item.data.is_empty() { "NASA" } else { item.data[0].center.clone() }
+        out.push(sakuei.model.StockItem {
+            id: move nasa_id
+            provider: "nasa"
+            title: move title
+            media_kind: "image"
+            thumb_url: href.clone()
+            download_url: move href
+            attribution: "${center} / NASA Image Library"
+            license: "Public Domain (NASA)"
+        })
+    }
+    move out
+}
+
+priv fn search_wikimedia(query: str, limit: i64) -> Vec<sakuei.model.StockItem> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { sakuei.model.SakueiError } {
+    let encoded = url_encode_query(query)
+    let url = "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encoded}&gsrlimit=${limit}&prop=imageinfo&iiprop=url%7Cextmetadata%7Cmime&iiurlwidth=640&format=json&formatversion=2"
+    let tmp_path = temp_json_path()
+    fetch_url_to_file(url, "", "Wikimedia Commons", tmp_path)?
+
+    let res = if sakuei.updater.detect_platform() == "windows" {
+        let q_path = sakuei.providers.ps_single_quote(tmp_path)
+        let ps = ""
+        ps.push(r##"$ErrorActionPreference='Stop'; $j=Get-Content -Raw -Encoding UTF8 "##)
+        ps.push(q_path)
+        ps.push(r##" | ConvertFrom-Json; $items=@(); foreach($p in $j.query.pages){ if(-not $p.imageinfo -or $p.imageinfo.Count -eq 0){continue}; $ii=$p.imageinfo[0]; if(-not ($ii.mime -like 'image/*')){continue}; $dl=if($ii.thumburl){$ii.thumburl}else{$ii.url}; if(-not $dl){continue}; $title=(($p.title -replace '^File:','') -replace '\.[^.]+$',''); $artist=if($ii.extmetadata.Artist.value){([string]$ii.extmetadata.Artist.value -replace '<[^>]*>','')}else{'Wikimedia Commons'}; if($artist.Length -gt 80){$artist=$artist.Substring(0,80)}; $lic=if($ii.extmetadata.LicenseShortName.value){[string]$ii.extmetadata.LicenseShortName.value}else{'Wikimedia Commons'}; $items += [pscustomobject]@{id=[string]$p.pageid;provider='wikimedia';title=$title;media_kind='image';thumb_url=$dl;download_url=$dl;attribution=$artist;license=$lic} }; ConvertTo-Json -InputObject @($items) -Compress"##)
+        let cmd = std.sys.command("powershell.exe")
+        std.sys.arg(mut cmd, "-NoProfile")
+        std.sys.arg(mut cmd, "-NonInteractive")
+        std.sys.arg(mut cmd, "-Command")
+        std.sys.arg(mut cmd, ps)
+        std.sys.Process.run_status(cmd) catch {
+            _ => {
+                cleanup_tmp_file(tmp_path)
+                fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to parse Wikimedia Commons search JSON" }
+            }
+        }
+    } else {
+        let jq = r##"[.query.pages[]? | select(.imageinfo != null and (.imageinfo | length) > 0) | select((.imageinfo[0].mime // "") | startswith("image/")) | {
+            id: (.pageid | tostring),
+            provider: "wikimedia",
+            title: ((.title // "Wikimedia File") | sub("^File:"; "") | sub("\\.[^.]+$"; "")),
+            media_kind: "image",
+            thumb_url: (.imageinfo[0].thumburl // .imageinfo[0].url // ""),
+            download_url: (.imageinfo[0].thumburl // .imageinfo[0].url // ""),
+            attribution: ((.imageinfo[0].extmetadata.Artist.value // "Wikimedia Commons") | gsub("<[^>]*>"; "") | .[0:80]),
+            license: (.imageinfo[0].extmetadata.LicenseShortName.value // "Wikimedia Commons")
+        }]"##
+        let jq_cmd = std.sys.command("jq")
+        std.sys.arg(mut jq_cmd, "-c")
+        std.sys.arg(mut jq_cmd, jq)
+        std.sys.arg(mut jq_cmd, tmp_path)
+        std.sys.Process.run_status(jq_cmd) catch {
+            _ => {
+                cleanup_tmp_file(tmp_path)
+                fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to parse Wikimedia Commons search JSON (is jq installed?)" }
+            }
         }
     }
     cleanup_tmp_file(tmp_path)
@@ -160,47 +315,15 @@ priv fn run_curl_jq_items(
         _ => false
     }
     if !ok {
-        fail sakuei.model.SakueiError.ProviderFailed { message: "${q.provider_label} JSON parse failed: ${res.stderr}" }
+        fail sakuei.model.SakueiError.ProviderFailed { message: "Wikimedia Commons JSON parse failed: ${res.stderr}" }
     }
     let json_text = res.stdout.trim()
     if json_text.is_empty() {
         return []
     }
     std.json.decode<Vec<sakuei.model.StockItem>>(json_text) catch {
-        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Could not parse ${q.provider_label} search results" }
+        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Could not parse Wikimedia Commons search results" }
     }
-}
-
-priv fn search_nasa(query: str, limit: i64) -> Vec<sakuei.model.StockItem> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { sakuei.model.SakueiError } {
-    let encoded = url_encode_query(query)
-    let url = "https://images-api.nasa.gov/search?q=${encoded}&media_type=image&page_size=${limit}"
-    let jq = r##"[.collection.items[]? | select((.links | length) > 0) | {
-        id: (.data[0].nasa_id // "nasa"),
-        provider: "nasa",
-        title: ((.data[0].title // "NASA Archival Image") | tostring),
-        media_kind: "image",
-        thumb_url: (.links[0].href // ""),
-        download_url: (.links[0].href // ""),
-        attribution: ((.data[0].center // "NASA") + " / NASA Image Library"),
-        license: "Public Domain (NASA)"
-    }]"##
-    run_curl_jq_items(CurlJqQuery { url: url, auth_header: "", jq_filter: jq, provider_label: "NASA" })?
-}
-
-priv fn search_wikimedia(query: str, limit: i64) -> Vec<sakuei.model.StockItem> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { sakuei.model.SakueiError } {
-    let encoded = url_encode_query(query)
-    let url = "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encoded}&gsrlimit=${limit}&prop=imageinfo&iiprop=url%7Cextmetadata%7Cmime&iiurlwidth=640&format=json"
-    let jq = r##"[(.query.pages // {}) | to_entries[] | .value | select(.imageinfo != null and (.imageinfo | length) > 0) | select((.imageinfo[0].mime // "") | startswith("image/")) | {
-        id: (.pageid | tostring),
-        provider: "wikimedia",
-        title: ((.title // "Wikimedia File") | sub("^File:"; "") | sub("\\.[^.]+$"; "")),
-        media_kind: "image",
-        thumb_url: (.imageinfo[0].thumburl // .imageinfo[0].url // ""),
-        download_url: (.imageinfo[0].thumburl // .imageinfo[0].url // ""),
-        attribution: ((.imageinfo[0].extmetadata.Artist.value // "Wikimedia Commons") | gsub("<[^>]*>"; "") | .[0:80]),
-        license: (.imageinfo[0].extmetadata.LicenseShortName.value // "Wikimedia Commons")
-    }]"##
-    run_curl_jq_items(CurlJqQuery { url: url, auth_header: "", jq_filter: jq, provider_label: "Wikimedia Commons" })?
 }
 
 priv fn search_pexels(
@@ -212,30 +335,71 @@ priv fn search_pexels(
     let encoded = url_encode_query(query)
     if media_type == "video" {
         let url = "https://api.pexels.com/videos/search?query=${encoded}&per_page=${limit}"
-        let jq = r##"[.videos[]? | {
-            id: (.id | tostring),
-            provider: "pexels",
-            title: ("Pexels Video #" + (.id | tostring) + " by " + (.user.name // "Creator")),
-            media_kind: "video",
-            thumb_url: (.image // ""),
-            download_url: ((.video_files | map(select(.file_type == "video/mp4")) | sort_by(.width) | reverse | .[0].link) // ""),
-            attribution: ("Photo/Video by " + (.user.name // "Pexels")),
-            license: "Pexels License"
-        } | select(.download_url != "")]"##
-        return run_curl_jq_items(CurlJqQuery { url: url, auth_header: "Authorization: $api_key", jq_filter: jq, provider_label: "Pexels Video" })?
+        let raw = run_curl_json_text(url, "Authorization: $api_key", "Pexels Video")?
+        let parsed = std.json.decode<PexelsVideoResp>(raw) catch {
+            _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Could not parse Pexels Video search results" }
+        }
+        let out: Vec<sakuei.model.StockItem> = []
+        for v in parsed.videos {
+            let best_url = ""
+            let best_width: i64 = -1
+            for vf in v.video_files {
+                if vf.file_type == "video/mp4" && !vf.link.is_empty() && vf.width >= best_width {
+                    best_width = vf.width
+                    best_url = vf.link.clone()
+                }
+            }
+            if best_url.is_empty() {
+                continue
+            }
+            let vid_id = "${v.id}"
+            let creator = if v.user.name.is_empty() { "Creator" } else { v.user.name.clone() }
+            out.push(sakuei.model.StockItem {
+                id: vid_id.clone()
+                provider: "pexels"
+                title: "Pexels Video #${vid_id} by ${creator}"
+                media_kind: "video"
+                thumb_url: v.image.clone()
+                download_url: move best_url
+                attribution: "Photo/Video by ${creator}"
+                license: "Pexels License"
+            })
+        }
+        return move out
     }
     let url = "https://api.pexels.com/v1/search?query=${encoded}&per_page=${limit}"
-    let jq = r##"[.photos[]? | {
-        id: (.id | tostring),
-        provider: "pexels",
-        title: (if (.alt // "") != "" then .alt else ("Pexels Photo #" + (.id | tostring)) end),
-        media_kind: "image",
-        thumb_url: (.src.medium // .src.large // ""),
-        download_url: (.src.large2x // .src.large // .src.original // ""),
-        attribution: ("Photo by " + (.photographer // "Pexels")),
-        license: "Pexels License"
-    } | select(.download_url != "")]"##
-    run_curl_jq_items(CurlJqQuery { url: url, auth_header: "Authorization: $api_key", jq_filter: jq, provider_label: "Pexels" })?
+    let raw = run_curl_json_text(url, "Authorization: $api_key", "Pexels")?
+    let parsed = std.json.decode<PexelsPhotoResp>(raw) catch {
+        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Could not parse Pexels search results" }
+    }
+    let out: Vec<sakuei.model.StockItem> = []
+    for p in parsed.photos {
+        let dl = if !p.src.large2x.is_empty() {
+            p.src.large2x.clone()
+        } else if !p.src.large.is_empty() {
+            p.src.large.clone()
+        } else {
+            p.src.original.clone()
+        }
+        if dl.is_empty() {
+            continue
+        }
+        let pid = "${p.id}"
+        let title = if !p.alt.trim().is_empty() { p.alt.clone() } else { "Pexels Photo #${pid}" }
+        let thumb = if !p.src.medium.is_empty() { p.src.medium.clone() } else { p.src.large.clone() }
+        let photog = if p.photographer.is_empty() { "Pexels" } else { p.photographer.clone() }
+        out.push(sakuei.model.StockItem {
+            id: move pid
+            provider: "pexels"
+            title: move title
+            media_kind: "image"
+            thumb_url: move thumb
+            download_url: move dl
+            attribution: "Photo by ${photog}"
+            license: "Pexels License"
+        })
+    }
+    move out
 }
 
 pub layer StockProvider.Live: StockProvider needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {

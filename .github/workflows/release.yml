@@ -253,14 +253,107 @@ jobs:
               Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
             }
           }
-      - name: Package zip & build Inno Setup installer
+      - name: Bundle portable media runtimes (FFmpeg, eSpeak NG, Piper)
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
+          $bundleRoot = Join-Path $env:RUNNER_TEMP "sakuei-bundle"
+          $distBin = Join-Path (Get-Location) "dist\bin"
+          New-Item -ItemType Directory -Path $bundleRoot, $distBin -Force | Out-Null
+
+          # 1. Static FFmpeg + ffprobe (Gyan.dev release essentials)
+          Write-Host "Downloading static FFmpeg 9.1 essentials..."
+          $ffZip = Join-Path $bundleRoot "ffmpeg.zip"
+          $ffExt = Join-Path $bundleRoot "ffmpeg"
+          Invoke-WebRequest -Uri "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip" -OutFile $ffZip
+          Expand-Archive -Path $ffZip -DestinationPath $ffExt -Force
+          $ffmpegExe = Get-ChildItem -Path $ffExt -Filter "ffmpeg.exe" -Recurse | Select-Object -First 1
+          $ffprobeExe = Get-ChildItem -Path $ffExt -Filter "ffprobe.exe" -Recurse | Select-Object -First 1
+          if (-not $ffmpegExe -or -not $ffprobeExe) { throw "ffmpeg.exe/ffprobe.exe missing in archive" }
+          Copy-Item $ffmpegExe.FullName, $ffprobeExe.FullName -Destination $distBin -Force
+
+          # 2. Portable eSpeak NG 1.52.0 (MSI administrative extract — zero install)
+          Write-Host "Downloading eSpeak NG 1.52.0..."
+          $esMsi = Join-Path $bundleRoot "espeak-ng.msi"
+          $esExt = Join-Path $bundleRoot "espeak-extract"
+          $esDest = Join-Path $distBin "espeak-ng"
+          Invoke-WebRequest -Uri "https://github.com/espeak-ng/espeak-ng/releases/download/1.52.0/espeak-ng.msi" -OutFile $esMsi
+          $msiProc = Start-Process -FilePath "msiexec.exe" -ArgumentList @("/a", $esMsi, "/qn", "TARGETDIR=$esExt") -Wait -PassThru
+          if ($msiProc.ExitCode -ne 0) { throw "msiexec extract failed with exit code $($msiProc.ExitCode)" }
+          $esExe = Get-ChildItem -Path $esExt -Filter "espeak-ng.exe" -Recurse | Select-Object -First 1
+          if (-not $esExe) { throw "espeak-ng.exe not found after MSI extract" }
+          $esSrcDir = $esExe.DirectoryName
+          New-Item -ItemType Directory -Path $esDest -Force | Out-Null
+          Copy-Item "$esSrcDir\*" -Destination $esDest -Recurse -Force
+          if (-not (Test-Path (Join-Path $esDest "espeak-ng-data"))) { throw "espeak-ng-data missing after copy" }
+
+          # 3. Standalone Piper neural TTS binary + ONNX runtime DLLs (no Python needed)
+          Write-Host "Downloading Piper 2023.11.14-2 Windows x64..."
+          $piperZip = Join-Path $bundleRoot "piper.zip"
+          $piperExt = Join-Path $bundleRoot "piper"
+          $piperDest = Join-Path $distBin "piper"
+          Invoke-WebRequest -Uri "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip" -OutFile $piperZip
+          Expand-Archive -Path $piperZip -DestinationPath $piperExt -Force
+          $piperExe = Get-ChildItem -Path $piperExt -Filter "piper.exe" -Recurse | Select-Object -First 1
+          if (-not $piperExe) { throw "piper.exe missing in archive" }
+          New-Item -ItemType Directory -Path $piperDest -Force | Out-Null
+          Copy-Item "$($piperExe.DirectoryName)\*" -Destination $piperDest -Recurse -Force
+
+          Write-Host "Bundled runtimes in $distBin"
+          Get-ChildItem -Path $distBin -Depth 1 | Select-Object Name, Length
+      - name: Package zip, smoke-test extracted portable build & build Inno Setup installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Path dist -Force | Out-Null
           Copy-Item sakuei.exe, windows\launch-sakuei.ps1, windows\setup-windows.ps1, windows\run-portable.ps1, windows\Sakuei-Portable.bat, windows\sakuei.iss, windows\sakuei.ico, README.md, LICENSE dist\
           Copy-Item windows\README.md dist\README.windows.md
           Compress-Archive -Path dist\* -DestinationPath sakuei-portable-windows-x64.zip -Force
           Copy-Item sakuei-portable-windows-x64.zip sakuei-windows-x64.zip -Force
+
+          # Smoke-test the extracted portable archive with a stripped system PATH
+          $extractDir = Join-Path $env:RUNNER_TEMP "sakuei-portable-test"
+          if (Test-Path $extractDir) { Remove-Item $extractDir -Recurse -Force }
+          Expand-Archive -Path sakuei-portable-windows-x64.zip -DestinationPath $extractDir -Force
+          $origPath = $env:Path
+          $origEspeakData = $env:ESPEAK_DATA_PATH
+          try {
+            $env:Path = "$extractDir\bin;$extractDir\bin\espeak-ng;$extractDir\bin\piper;$env:SystemRoot\System32;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
+            $env:ESPEAK_DATA_PATH = "$extractDir\bin\espeak-ng\espeak-ng-data"
+            & "$extractDir\bin\ffmpeg.exe" -version | Select-Object -First 1
+            & "$extractDir\bin\ffprobe.exe" -version | Select-Object -First 1
+            & "$extractDir\bin\espeak-ng\espeak-ng.exe" --version
+            & "$extractDir\bin\piper\piper.exe" --help | Out-Null
+            $pData = Join-Path $extractDir "sakuei-data"
+            $proc = Start-Process -FilePath "$extractDir\sakuei.exe" -ArgumentList @("serve", "--port", "7897", "--data", $pData) -WorkingDirectory $extractDir -PassThru -NoNewWindow
+            try {
+              $health = $null
+              for ($i = 0; $i -lt 30; $i++) {
+                try {
+                  $health = Invoke-RestMethod -Uri "http://127.0.0.1:7897/api/health" -TimeoutSec 2
+                  break
+                } catch {
+                  Start-Sleep -Milliseconds 500
+                }
+              }
+              if (-not $health -or -not $health.ffmpeg_available -or -not $health.espeak_available) {
+                throw "Portable health check failed: $($health | ConvertTo-Json -Compress)"
+              }
+              $net = Invoke-RestMethod -Uri "http://127.0.0.1:7897/api/network/info" -TimeoutSec 5
+              if (-not $net.lan_urls -or $net.lan_urls.Count -eq 0) {
+                throw "Portable /api/network/info returned no LAN URLs"
+              }
+              Write-Host "Portable extracted zip smoke test PASSED (ffmpeg + ffprobe + espeak-ng + piper + ipconfig)!"
+            } finally {
+              if ($proc -and -not $proc.HasExited) {
+                Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+              }
+            }
+          } finally {
+            $env:Path = $origPath
+            $env:ESPEAK_DATA_PATH = $origEspeakData
+            Remove-Item $extractDir -Recurse -Force -ErrorAction SilentlyContinue
+          }
 
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
