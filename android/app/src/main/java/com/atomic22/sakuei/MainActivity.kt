@@ -135,7 +135,7 @@ class MainActivity : AppCompatActivity() {
                 mediaPlaybackRequiresUserGesture = false
                 allowFileAccess = true
                 cacheMode = WebSettings.LOAD_DEFAULT
-                userAgentString = "$userAgentString SakueiAndroid/0.8.2"
+                userAgentString = "$userAgentString SakueiAndroid/0.9.0"
             }
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(

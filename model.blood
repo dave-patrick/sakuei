@@ -709,6 +709,31 @@ pub struct ValidateYamlResp {
     pub pipeline: Option<PipelineTemplate>
 }
 
+@derive(std.Json, Eq)
+pub struct UpdateCheckResp {
+    pub current_version: str
+    pub latest_version: str
+    pub update_available: bool
+    pub release_url: str
+    pub release_name: str
+    pub asset_name: str
+    pub download_url: str
+    pub platform: str
+    pub message: str
+}
+
+@derive(std.Json, Eq)
+pub struct UpdateApplyResp {
+    pub ok: bool
+    pub status: str
+    pub previous_version: str
+    pub target_version: str
+    pub asset_path: str
+    pub release_url: str
+    pub message: str
+    pub restart_required: bool
+}
+
 pub enum SakueiError {
     NotFound { message: str }
     InvalidInput { message: str }

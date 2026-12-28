@@ -51,7 +51,7 @@ class MainActivityTest {
         assertNotNull("WebView should be mounted", webView)
         assertTrue(webView!!.settings.javaScriptEnabled)
         assertTrue(webView.settings.domStorageEnabled)
-        assertTrue(webView.settings.userAgentString.contains("SakueiAndroid/0.8.2"))
+        assertTrue(webView.settings.userAgentString.contains("SakueiAndroid/0.9.0"))
 
         val texts = collectTextViews(root)
         assertTrue("Expected DISCOVER LAN button", texts.any { it == "DISCOVER LAN" })

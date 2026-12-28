@@ -1,6 +1,6 @@
 namespace sakuei.ui
 
-/// Complete self-contained Sakuei Studio web/desktop/Android-PWA interface (v0.8.2).
+/// Complete self-contained Sakuei Studio web/desktop/Android-PWA interface (v0.9.0).
 pub const STUDIO_HTML: str = r####"<!doctype html>
 <html lang="en" data-theme="dark">
 <head>
@@ -1229,6 +1229,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
         <button data-fm="pipelines"><span>Pipelines...</span></button>
         <div class="fm-sep"></div>
         <button data-fm="settings"><span>Settings &amp; Health...</span></button>
+        <button data-fm="update"><span>Check for Updates...</span></button>
         <button data-fm="mcp"><span>MCP Control Center...</span></button>
       </div>
     </div>
@@ -1698,7 +1699,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
       <span id="sbResolution">1280×720 @ 30fps</span>
       <span id="sbDuration">0.0s</span>
       <span id="sbCost">$0.00</span>
-      <span>Sakuei v0.8.2 · Atomic 22</span>
+      <span>Sakuei v0.9.0 · Atomic 22</span>
     </div>
   </footer>
 
@@ -1935,6 +1936,21 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
       <button class="btn sm subtle" data-close="settingsModal">✕</button>
     </div>
     <div class="modal-body">
+      <div class="section-card">
+        <div class="section-head">
+          <h3>App Updates</h3>
+          <span class="badge mono" id="updateBadge">v0.9.0</span>
+        </div>
+        <div class="row-between" style="flex-wrap:wrap;gap:8px;">
+          <div style="font-size:12px;color:var(--text-soft);" id="updateStatusText">Current version: <strong>v0.9.0</strong> · Click Check for Updates to query GitHub Releases.</div>
+          <div class="row" style="gap:6px;">
+            <a class="btn sm subtle" id="updateReleaseLink" href="https://github.com/dave-patrick/sakuei/releases/latest" target="_blank" rel="noopener" style="display:none;text-decoration:none;">Release Notes</a>
+            <button class="btn sm" id="btnCheckUpdates">Check for Updates</button>
+            <button class="btn sm primary" id="btnApplyUpdate" style="display:none;">Update Now</button>
+          </div>
+        </div>
+      </div>
+
       <div class="section-card">
         <div class="section-head">
           <h3>System Health &amp; Installed Dependencies</h3>
@@ -3905,6 +3921,7 @@ DURATION: 4200`;
     else if (act === 'stock') $('btnStock').click();
     else if (act === 'pipelines') $('btnPipelines').click();
     else if (act === 'settings') openSettingsModal();
+    else if (act === 'update') { openSettingsModal(); checkForUpdates(true); }
     else if (act === 'mcp') openMcpModal();
   });
 
@@ -3940,8 +3957,54 @@ DURATION: 4200`;
       grid.innerHTML = healthCard('Health Check', false, 'Failed: ' + e.message);
     }
   }
+  async function checkForUpdates(showToast = true) {
+    const statusEl = $('updateStatusText');
+    const badgeEl = $('updateBadge');
+    const btnApply = $('btnApplyUpdate');
+    const linkEl = $('updateReleaseLink');
+    const btnChk = $('btnCheckUpdates');
+    if (btnChk) { btnChk.disabled = true; btnChk.textContent = 'Checking...'; }
+    try {
+      const info = await api('/api/update/check');
+      if (statusEl) statusEl.textContent = info.message || 'Check complete.';
+      if (badgeEl) {
+        badgeEl.textContent = info.update_available ? `${info.latest_version} available` : `v${info.current_version}`;
+        badgeEl.className = info.update_available ? 'badge accent mono' : 'badge ok mono';
+      }
+      if (btnApply) btnApply.style.display = info.update_available ? 'inline-flex' : 'none';
+      if (linkEl && info.release_url) {
+        linkEl.href = info.release_url;
+        linkEl.style.display = info.update_available ? 'inline-flex' : 'none';
+      }
+      if (showToast) toast(info.message || 'Update check complete');
+    } catch (e) {
+      if (statusEl) statusEl.textContent = 'Update check failed: ' + e.message;
+      if (showToast) toast('Update check failed: ' + e.message, true);
+    } finally {
+      if (btnChk) { btnChk.disabled = false; btnChk.textContent = 'Check for Updates'; }
+    }
+  }
+  async function applyAppUpdate() {
+    const btn = $('btnApplyUpdate');
+    const statusEl = $('updateStatusText');
+    if (btn) { btn.disabled = true; btn.textContent = 'Downloading...'; }
+    if (statusEl) statusEl.textContent = 'Downloading latest release from GitHub...';
+    try {
+      const res = await apiJson('/api/update/apply', 'POST', {});
+      if (statusEl) statusEl.textContent = res.message || res.status;
+      if (res.ok) toast(res.message || 'Update ready!');
+      else toast(res.message || 'Update failed', true);
+    } catch (e) {
+      if (statusEl) statusEl.textContent = 'Update failed: ' + e.message;
+      toast('Update failed: ' + e.message, true);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Update Now'; }
+    }
+  }
   async function openSettingsModal() {
     openModal('settingsModal');
+    refreshSystemHealth();
+    checkForUpdates(false);
     try {
       const cfg = await api('/api/mcp/config');
       state.mcpConfig = cfg;
@@ -3956,10 +4019,11 @@ DURATION: 4200`;
     $('setDefaultCaptions').value = localStorage.getItem('sakuei_default_captions') || 'ass';
     $('setDefaultLoudnorm').value = localStorage.getItem('sakuei_default_loudnorm') || '-14';
     $('setDefaultDuck').checked = (localStorage.getItem('sakuei_default_duck') || '1') !== '0';
-    refreshSystemHealth();
   }
   $('btnSettings').addEventListener('click', openSettingsModal);
   $('btnRefreshHealth').addEventListener('click', refreshSystemHealth);
+  $('btnCheckUpdates').addEventListener('click', () => checkForUpdates(true));
+  $('btnApplyUpdate').addEventListener('click', applyAppUpdate);
   $('btnSettingsInstallPiper').addEventListener('click', () => installPiperVoice($('btnSettingsInstallPiper')));
   $('btnSaveSettings').addEventListener('click', async () => {
     const tts = $('setDefaultTts').value;

@@ -995,4 +995,15 @@ test "v0.6.0 built-in .words.json forced-alignment sidecar generator" {
     }
 }
 
+test "v0.9.0 in-app updater semver comparison and platform asset selection" {
+    assert sakuei.updater.parse_semver_triple("v0.9.0") == (0, 9, 0)
+    assert sakuei.updater.parse_semver_triple("1.2.3-beta") == (1, 2, 3)
+    assert sakuei.updater.is_newer_version("0.8.2", "v0.9.0")
+    assert sakuei.updater.is_newer_version("0.9.0", "0.10.0")
+    assert !sakuei.updater.is_newer_version("0.9.0", "v0.9.0")
+    assert !sakuei.updater.is_newer_version("0.9.0", "0.8.2")
+    assert sakuei.updater.select_platform_asset_name("windows") == "sakuei-setup-windows-x64.exe"
+    assert sakuei.updater.select_platform_asset_name("linux") == "sakuei-linux-x64.tar.gz"
+}
+
 
