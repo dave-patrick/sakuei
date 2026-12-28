@@ -943,7 +943,7 @@ priv fn build_caption_overlay(
     let box_h = cap_size + 32
     let box_y = height - box_h - 28
     let txt_y = box_y + 16
-    ",drawbox=x=56:y=${box_y}:w=iw-112:h=${box_h}:color=0x0c131d@0.74:t=fill,drawtext=fontfile=${font_path}:text='${safe_cap}':fontcolor=${text_color}:fontsize=${cap_size}:x=(w-text_w)/2:y=${txt_y}"
+    ",drawbox=x=56:y=${box_y}:w=iw-112:h=${box_h}:color=0x0c131d@0.74:t=fill,drawtext=fontfile='${font_path}':text='${safe_cap}':fontcolor=${text_color}:fontsize=${cap_size}:x=(w-text_w)/2:y=${txt_y}"
 }
 
 priv fn build_lower_third_overlay(
@@ -974,17 +974,17 @@ priv fn build_lower_third_overlay(
         let x_expr = "${tx_base}-max(0,(1-(t-0.200)/0.350)*40)"
         let out = ",drawbox=x=${box_x}:y=${box_y}:w=${box_w}:h=${box_h}:color=0x202123@0.88:t=fill:enable='between(t,0.200,${end_s})'"
         out.push(",drawbox=x=${box_x}:y=${box_y}:w=6:h=${box_h}:color=${accent}:t=fill:enable='between(t,0.200,${end_s})'")
-        out.push(",drawtext=fontfile=${font_path}:text='${lt_t}':fontcolor=${txt_col}:fontsize=22:x='${x_expr}':y=${box_y + 10}:alpha='${alpha_expr}'")
+        out.push(",drawtext=fontfile='${font_path}':text='${lt_t}':fontcolor=${txt_col}:fontsize=22:x='${x_expr}':y=${box_y + 10}:alpha='${alpha_expr}'")
         if !lt_s.is_empty() {
-            out.push(",drawtext=fontfile=${font_path}:text='${lt_s}':fontcolor=0x9fb0c6:fontsize=15:x='${x_expr}':y=${box_y + 38}:alpha='${alpha_expr}'")
+            out.push(",drawtext=fontfile='${font_path}':text='${lt_s}':fontcolor=0x9fb0c6:fontsize=15:x='${x_expr}':y=${box_y + 38}:alpha='${alpha_expr}'")
         }
         return move out
     }
     let out = ",drawbox=x=${box_x}:y=${box_y}:w=${box_w}:h=${box_h}:color=0x202123@0.88:t=fill"
     out.push(",drawbox=x=${box_x}:y=${box_y}:w=6:h=${box_h}:color=${accent}:t=fill")
-    out.push(",drawtext=fontfile=${font_path}:text='${lt_t}':fontcolor=${txt_col}:fontsize=22:x=${tx_base}:y=${box_y + 10}")
+    out.push(",drawtext=fontfile='${font_path}':text='${lt_t}':fontcolor=${txt_col}:fontsize=22:x=${tx_base}:y=${box_y + 10}")
     if !lt_s.is_empty() {
-        out.push(",drawtext=fontfile=${font_path}:text='${lt_s}':fontcolor=0x9fb0c6:fontsize=15:x=${tx_base}:y=${box_y + 38}")
+        out.push(",drawtext=fontfile='${font_path}':text='${lt_s}':fontcolor=0x9fb0c6:fontsize=15:x=${tx_base}:y=${box_y + 38}")
     }
     move out
 }
@@ -1008,7 +1008,7 @@ priv fn build_wordmark_text_overlay(
     let wm = escape_drawtext(brand.wordmark_text)
     let coords = corner_text_coords_xy(if pos == "intro-outro" { "top-left" } else { pos }, mx, mt, mb)
     let col = sanitize_hex_color(brand.secondary_color, "0xedf2fa")
-    ",drawtext=fontfile=${font_path}:text='${wm}':fontcolor=${col}@0.88:fontsize=19:${coords}"
+    ",drawtext=fontfile='${font_path}':text='${wm}':fontcolor=${col}@0.88:fontsize=19:${coords}"
 }
 
 priv fn build_fade_suffix(
@@ -1120,12 +1120,12 @@ priv fn render_shot_segment(
         let center_occupied = has_overlay && (shot.overlay_style == "screenshot_frame" || shot.overlay_style == "full_graphic")
         if !font_path.is_empty() && !safe_title.is_empty() && !center_occupied {
             let title_y = if shot.media_kind == "title_card" { "(h-text_h)/2-26" } else { "(h-text_h)/2-48" }
-            base_vf.push(",drawtext=fontfile=${font_path}:text='${safe_title}':fontcolor=${txt_col}:fontsize=${title_size}:x=(w-text_w)/2:y=${title_y}")
+            base_vf.push(",drawtext=fontfile='${font_path}':text='${safe_title}':fontcolor=${txt_col}:fontsize=${title_size}:x=(w-text_w)/2:y=${title_y}")
             if !safe_sub.is_empty() && safe_sub != escape_drawtext(shot.caption_text) {
-                base_vf.push(",drawtext=fontfile=${font_path}:text='${safe_sub}':fontcolor=0x9fb0c6:fontsize=${sub_size}:x=(w-text_w)/2:y=(h-text_h)/2+32:alpha='min(1,max(0,(t-0.25)/0.35))'")
+                base_vf.push(",drawtext=fontfile='${font_path}':text='${safe_sub}':fontcolor=0x9fb0c6:fontsize=${sub_size}:x=(w-text_w)/2:y=(h-text_h)/2+32:alpha='min(1,max(0,(t-0.25)/0.35))'")
             }
         } else if !font_path.is_empty() && !safe_title.is_empty() && has_overlay && shot.overlay_style == "screenshot_frame" {
-            base_vf.push(",drawtext=fontfile=${font_path}:text='${safe_title}':fontcolor=${txt_col}:fontsize=28:x=(w-text_w)/2:y=${mt + 32}")
+            base_vf.push(",drawtext=fontfile='${font_path}':text='${safe_title}':fontcolor=${txt_col}:fontsize=28:x=(w-text_w)/2:y=${mt + 32}")
         }
         label = "branded card shot ${shot.id}"
         args.push("-f")
@@ -1358,7 +1358,7 @@ pub fn render_project_styled(
     }
     let ass_filter_path = escape_ffmpeg_filter_path(resolved_ass)
 
-    let font_path = resolve_brand_font(brand)
+    let font_path = escape_ffmpeg_filter_path(resolve_brand_font(brand))
     let concat_manifest = ""
     let seg_paths: Vec<str> = []
     let seg_durs: Vec<i64> = []
@@ -1466,11 +1466,11 @@ pub fn render_project_styled(
                 let offset_ms = if accum_ms > ov { accum_ms - ov } else { 0 }
                 let ov_s = format_seconds(ov)
                 let off_s = format_seconds(offset_ms)
-                fc.push(";[${prev_v}][v${i}]xfade=transition=${tr}:duration=${ov_s}:offset=${off_s}[${next_v}]")
+                fc.push(";[${prev_v}][v${i}]xfade=transition=${tr}:duration=${ov_s}:offset=${off_s},settb=1/${project.fps}[${next_v}]")
                 fc.push(";[${prev_a}][a${i}]acrossfade=d=${ov_s}:c1=tri:c2=tri[${next_a}]")
                 accum_ms = accum_ms + seg_durs[i] - ov
             } else {
-                fc.push(";[${prev_v}][v${i}]concat=n=2:v=1:a=0[${next_v}]")
+                fc.push(";[${prev_v}][v${i}]concat=n=2:v=1:a=0,settb=1/${project.fps}[${next_v}]")
                 fc.push(";[${prev_a}][a${i}]concat=n=2:v=0:a=1[${next_a}]")
                 accum_ms = accum_ms + seg_durs[i]
             }
