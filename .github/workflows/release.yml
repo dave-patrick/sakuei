@@ -29,7 +29,7 @@ jobs:
         run: blood test
       - name: Blood lint (zero findings)
         run: |
-          LINT_OUT=$(blood lint 2>&1)
+          LINT_OUT=$(blood lint 2>&1) || true
           echo "$LINT_OUT"
           echo "$LINT_OUT" | grep -q "ok: 0 lint findings"
       - name: Build sakuei (release)
