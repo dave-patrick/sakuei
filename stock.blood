@@ -94,33 +94,73 @@ priv struct CurlJqQuery {
     provider_label: str
 }
 
+priv fn cleanup_tmp_file(path: str) needs { std.sys.Fs } {
+    if std.sys.Fs.exists(path) ?? false {
+        match (try std.sys.Fs.remove(path)) {
+            .Ok(_) => ()
+            .Err(_) => ()
+        }
+    }
+}
+
 priv fn run_curl_jq_items(
     q: CurlJqQuery,
-) -> Vec<sakuei.model.StockItem> needs { std.sys.Process } fails { sakuei.model.SakueiError } {
-    let script = if q.auth_header.is_empty() {
-        "curl -fsSL --max-time 15 -A 'SakueiStudio/0.2 (https://github.com/dave-patrick/sakuei)' \"$1\" | jq -c \"$2\""
-    } else {
-        "curl -fsSL --max-time 15 -A 'SakueiStudio/0.2 (https://github.com/dave-patrick/sakuei)' -H \"$3\" \"$1\" | jq -c \"$2\""
+) -> Vec<sakuei.model.StockItem> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { sakuei.model.SakueiError } {
+    let base_tmp = match std.sys.Env.var("TEMP") {
+        .Some(t) => if t.trim().is_empty() { "/tmp" } else { t.trim() }
+        .None => match std.sys.Env.var("TMPDIR") {
+            .Some(t2) => if t2.trim().is_empty() { "/tmp" } else { t2.trim() }
+            .None => "/tmp"
+        }
     }
-    let cmd = std.sys.command("sh")
-    std.sys.arg(mut cmd, "-c")
-    std.sys.arg(mut cmd, script)
-    std.sys.arg(mut cmd, "_")
-    std.sys.arg(mut cmd, q.url)
-    std.sys.arg(mut cmd, q.jq_filter)
+    let stamp = std.time.wall_ns() / 1_000_000
+    let tmp_path = std.path.join(base_tmp, "sakuei_stock_${stamp}.json")
+
+    let curl_cmd = std.sys.command("curl")
+    std.sys.arg(mut curl_cmd, "-fsSL")
+    std.sys.arg(mut curl_cmd, "--max-time")
+    std.sys.arg(mut curl_cmd, "15")
+    std.sys.arg(mut curl_cmd, "-A")
+    std.sys.arg(mut curl_cmd, "SakueiStudio/0.6 (https://github.com/dave-patrick/sakuei)")
     if !q.auth_header.is_empty() {
-        std.sys.arg(mut cmd, q.auth_header)
+        std.sys.arg(mut curl_cmd, "-H")
+        std.sys.arg(mut curl_cmd, q.auth_header)
+    }
+    std.sys.arg(mut curl_cmd, "-o")
+    std.sys.arg(mut curl_cmd, tmp_path)
+    std.sys.arg(mut curl_cmd, q.url)
+
+    let curl_res = std.sys.Process.run_status(curl_cmd) catch {
+        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to run curl for ${q.provider_label} stock API" }
+    }
+    let curl_ok = match curl_res.status {
+        .Code { code } => code == 0u8
+        _ => false
+    }
+    if !curl_ok {
+        cleanup_tmp_file(tmp_path)
+        fail sakuei.model.SakueiError.ProviderFailed { message: "${q.provider_label} search failed: ${curl_res.stderr}" }
     }
 
-    let res = std.sys.Process.run_status(cmd) catch {
-        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to query ${q.provider_label} stock API" }
+    let jq_cmd = std.sys.command("jq")
+    std.sys.arg(mut jq_cmd, "-c")
+    std.sys.arg(mut jq_cmd, q.jq_filter)
+    std.sys.arg(mut jq_cmd, tmp_path)
+
+    let res = std.sys.Process.run_status(jq_cmd) catch {
+        _ => {
+            cleanup_tmp_file(tmp_path)
+            fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to parse ${q.provider_label} search JSON (is jq installed?)" }
+        }
     }
+    cleanup_tmp_file(tmp_path)
+
     let ok = match res.status {
         .Code { code } => code == 0u8
         _ => false
     }
     if !ok {
-        fail sakuei.model.SakueiError.ProviderFailed { message: "${q.provider_label} search failed: ${res.stderr}" }
+        fail sakuei.model.SakueiError.ProviderFailed { message: "${q.provider_label} JSON parse failed: ${res.stderr}" }
     }
     let json_text = res.stdout.trim()
     if json_text.is_empty() {
@@ -131,7 +171,7 @@ priv fn run_curl_jq_items(
     }
 }
 
-priv fn search_nasa(query: str, limit: i64) -> Vec<sakuei.model.StockItem> needs { std.sys.Process } fails { sakuei.model.SakueiError } {
+priv fn search_nasa(query: str, limit: i64) -> Vec<sakuei.model.StockItem> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { sakuei.model.SakueiError } {
     let encoded = url_encode_query(query)
     let url = "https://images-api.nasa.gov/search?q=${encoded}&media_type=image&page_size=${limit}"
     let jq = r##"[.collection.items[]? | select((.links | length) > 0) | {
@@ -147,7 +187,7 @@ priv fn search_nasa(query: str, limit: i64) -> Vec<sakuei.model.StockItem> needs
     run_curl_jq_items(CurlJqQuery { url: url, auth_header: "", jq_filter: jq, provider_label: "NASA" })?
 }
 
-priv fn search_wikimedia(query: str, limit: i64) -> Vec<sakuei.model.StockItem> needs { std.sys.Process } fails { sakuei.model.SakueiError } {
+priv fn search_wikimedia(query: str, limit: i64) -> Vec<sakuei.model.StockItem> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { sakuei.model.SakueiError } {
     let encoded = url_encode_query(query)
     let url = "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encoded}&gsrlimit=${limit}&prop=imageinfo&iiprop=url%7Cextmetadata%7Cmime&iiurlwidth=640&format=json"
     let jq = r##"[(.query.pages // {}) | to_entries[] | .value | select(.imageinfo != null and (.imageinfo | length) > 0) | select((.imageinfo[0].mime // "") | startswith("image/")) | {
@@ -168,7 +208,7 @@ priv fn search_pexels(
     media_type: str,
     limit: i64,
     api_key: str,
-) -> Vec<sakuei.model.StockItem> needs { std.sys.Process } fails { sakuei.model.SakueiError } {
+) -> Vec<sakuei.model.StockItem> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { sakuei.model.SakueiError } {
     let encoded = url_encode_query(query)
     if media_type == "video" {
         let url = "https://api.pexels.com/videos/search?query=${encoded}&per_page=${limit}"
