@@ -1,6 +1,6 @@
 # Sakuei Studio for Windows
 
-Run **Sakuei (作映)** as a native standalone desktop app on Windows 10/11 with Quantos charcoal styling, aspect presets, ASS word-highlight captions, custom fonts, logos, wordmarks, neural voiceovers, and MCP agentic control.
+Run **Sakuei (作映)** as a native standalone desktop app on Windows 10/11 with Sakuei charcoal styling, aspect presets, ASS word-highlight captions, custom fonts, logos, wordmarks, neural voiceovers, and MCP agentic control.
 
 ## One-Command Environment Setup
 
@@ -65,9 +65,13 @@ Point Claude Desktop, Cursor, or Antigravity to the native binary:
 }
 ```
 
+## Portable Edition (Zero Install)
+
+Download **`sakuei-portable-windows-x64.zip`**, extract it anywhere (USB drive, Desktop, `D:\Sakuei`), and double-click **`Sakuei-Portable.bat`** (or run `.\run-portable.ps1`). All projects, SQLite data, audio, and renders stay self-contained inside `.\sakuei-data` next to `sakuei.exe`.
+
 ## Windows Installer (Inno Setup)
 
-Download the pre-built **`sakuei-setup-windows-x64.exe`** directly from GitHub Releases, or compile locally (`sakuei-setup-windows-x64-v0.6.0.exe`) with [Inno Setup](https://jrsoftware.org/isinfo.php):
+Download the pre-built **`sakuei-setup-windows-x64.exe`** directly from GitHub Releases, or compile locally (`sakuei-setup-windows-x64-v0.7.0.exe`) with [Inno Setup](https://jrsoftware.org/isinfo.php):
 
 ```powershell
 iscc .\windows\sakuei.iss

@@ -308,10 +308,10 @@ test "MCP JSON-RPC 2.0 handles initialize, tools/list, tools/call, and enforces 
         let pid = projs[0].id
 
         // Set Brand Kit via MCP
-        let brand_req = "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"sakuei_set_brand_kit\",\"arguments\":{\"project_id\":$pid,\"name\":\"Quantos Pro\",\"wordmark_text\":\"QUANTOS\",\"primary_color\":\"#78b6ff\"}}}"
+        let brand_req = "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"sakuei_set_brand_kit\",\"arguments\":{\"project_id\":$pid,\"name\":\"Sakuei Pro\",\"wordmark_text\":\"SAKUEI\",\"primary_color\":\"#78b6ff\"}}}"
         let brand_rep = sakuei.mcp.handle_jsonrpc_message(brand_req, "/memdata")
         if brand_rep is .Some(txt) {
-            assert txt.contains("Quantos Pro")
+            assert txt.contains("Sakuei Pro")
             assert !txt.contains("\"isError\":true")
         } else {
             assert false
@@ -395,7 +395,7 @@ test "HTTP API end-to-end over loopback without sockets (PWA, MCP, Brand Kit, Sc
 
         // Update Brand Kit via API
         let bk_body = std.json.encode(sakuei.model.UpdateBrandKitReq {
-            name: "Quantos Studio"
+            name: "Sakuei Studio"
             primary_color: "#78b6ff"
             wordmark_text: "SAKUEI"
             show_lower_third: true
@@ -656,7 +656,7 @@ test "v0.4.0 aspect presets, safe margins, ASS word-highlight captions, and rend
 
     let bk = sakuei.model.BrandKit {
         project_id: 1
-        name: "Quantos Dark"
+        name: "Sakuei Dark"
         primary_color: "#78b6ff"
         secondary_color: "#edf2fa"
         bg_color: "#0c131d"

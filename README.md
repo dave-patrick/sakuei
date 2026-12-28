@@ -8,16 +8,16 @@
 
 # Sakuei (作映)
 
-> **Self-contained, native agentic film & montage studio written in [Blood](https://blood-lang.org), visually aligned with Quantos, with configurable MCP control, Brand Kits, voiceover scripts, ASS word-highlight captions, and FFmpeg H.264/AAC rendering.**
+> **Self-contained, native agentic film & montage studio written in [Blood](https://blood-lang.org), with configurable MCP control, Brand Kits, voiceover scripts, ASS word-highlight captions, and FFmpeg H.264/AAC rendering.**
 >
 > *Sakuei* (作映) combines Japanese *saku* (作, craft/create) and *ei* (映, film/project). Built by Atomic 22 Industries.
 
 ---
 
-## Highlights (`v0.6.0`)
+## Highlights (`v0.7.0`)
 
 - **Single Native Binary (Blood v0.0.25):** Zero Python/Node runtime dependencies for core Studio. Embedded SQLite store, embedded HTTP server, embedded Studio UI, and native MCP JSON-RPC 2.0 server in one executable for **Linux**, **macOS (arm64)**, and **Windows (x64)**.
-- **Quantos Visual Parity:** Exact charcoal design system (`#2a2b2d` / `#252628` / `#202123`, `#78b6ff` blue accent), Dark/Light theme toggle, 6 accent presets (`blue`, `teal`, `green`, `violet`, `amber`, `rose`), `Source Sans 3` + `IBM Plex Mono` + `Chakra Petch` typography, and flat geometric `SAKUEI` lockup.
+- **Charcoal Studio Design System:** Dark charcoal UI (`#2a2b2d` / `#252628` / `#202123`, `#78b6ff` blue accent), 6 accent presets (`blue`, `teal`, `green`, `violet`, `amber`, `rose`), `Source Sans 3` + `IBM Plex Mono` + `Chakra Petch` typography, and flat geometric `SAKUEI` lockup.
 - **Interactive NLE Timeline, Shortcuts & Undo/Redo:** Scrubbing time ruler, live playhead, drag-to-resize clip edges, continuous `▶ Play` storyboard preview, **Undo/Redo history** (`Ctrl+Z` / `Ctrl+Shift+Z` / `↶` `↷`), keyboard shortcuts (`Space` play/pause, `←`/`→` scrubbing), and 1-click **Batch 3-Aspect Export** (`16:9`, `9:16`, `1:1`).
 - **EBU R128 Audio Mastering & Sidechain Ducking:** Configurable loudness normalization (`-14` / `-16` / `-23 LUFS` or Off) via FFmpeg `loudnorm` and automatic **`sidechaincompress` music ducking** under voiceovers.
 - **Auto-Generated `.words.json` Karaoke & Multi-Speaker Scripts:** Author dialogue scenes with `SPEAKER: Name | voice_id` and `VOICE:` in **YAML (`scenes:`)** or **Markdown**. Automatically writes acoustic-aligned **`.words.json` forced-alignment sidecars** (via FFmpeg `silencedetect` + syllable weighting, preserving user-supplied Whisper sidecars) for Brand-Kit-styled ASS `\kf` karaoke captions.
@@ -165,7 +165,7 @@ sakuei demo [--data ./sakuei-data]
 | [`mdns.blood`](mdns.blood) | LAN IPv4 detection & zero-config `_sakuei._tcp.` mDNS broadcast (`avahi-publish-service` / `dns-sd`) |
 | [`mcp.blood`](mcp.blood) | JSON-RPC 2.0 MCP server (29 tools, 6 resources, 2 prompts, `notifications/progress`, budget caps, audit log) |
 | [`server.blood`](server.blood) | Embedded HTTP REST API, `/mcp`, `/api/network/info`, `/render-batch`, `/auto-illustrate`, `/render-progress/stream` |
-| [`ui_html.blood`](ui_html.blood) | Quantos-styled Studio UI (NLE timeline scrubbing/resize/play, mastering controls, mobile overlay scaling) |
+| [`ui_html.blood`](ui_html.blood) | Sakuei Studio UI (NLE timeline scrubbing/resize/play, mastering controls, mobile overlay scaling) |
 | [`main.blood`](main.blood) | Unified CLI, HTTP server, and MCP stdio entrypoint |
 
 ---
@@ -173,7 +173,7 @@ sakuei demo [--data ./sakuei-data]
 ## Platform Guides & CI Releases
 
 - **Windows:** See [`windows/README.md`](windows/README.md) (`setup-windows.ps1`, `build-windows.ps1`, `launch-sakuei.ps1`)
-- **Android:** See [`android/README.md`](android/README.md) (PWA + Kotlin WebView companion with adaptive Quantos launcher icon & mDNS LAN discovery)
+- **Android:** See [`android/README.md`](android/README.md) (PWA + Kotlin WebView companion with adaptive Sakuei launcher icon & mDNS LAN discovery)
 - **GitHub Actions CI & Releases:** [`.github/workflows/release.yml`](.github/workflows/release.yml) builds, smoke-tests, and uploads `sakuei-linux-x64.tar.gz`, `sakuei-macos-arm64.tar.gz`, `sakuei-windows-x64.zip`, and `sakuei-android` (unit tests + debug & release APKs) on every push to `main`, and publishes a GitHub Release with `SHA256SUMS.txt` on every `v*` tag.
 
 ## License

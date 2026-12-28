@@ -1,6 +1,6 @@
 namespace sakuei.ui
 
-/// Complete self-contained Quantos-styled Sakuei Studio web/desktop/Android-PWA interface (v0.6.0).
+/// Complete self-contained Sakuei Studio web/desktop/Android-PWA interface (v0.7.0).
 pub const STUDIO_HTML: str = r####"<!doctype html>
 <html lang="en" data-theme="dark">
 <head>
@@ -17,14 +17,14 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
 <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Source+Sans+3:wght@400;500;600;700&display=swap" rel="stylesheet" />
 <style id="brand-font-style"></style>
 <style>
-  /* Quantos Design System Tokens — Atomic 22 Industries */
+  /* Sakuei Design System Tokens — Atomic 22 Industries */
   :root {
     --font-body: 'Source Sans 3', 'Segoe UI', system-ui, -apple-system, sans-serif;
     --font-mono: 'IBM Plex Mono', 'Cascadia Mono', Consolas, monospace;
     --font-display: 'Chakra Petch', 'Source Sans 3', sans-serif;
     --brand-font: var(--font-body);
 
-    /* Dark Theme (Default — Quantos Charcoal) */
+    /* Sakuei Charcoal Dark Theme */
     --bg: #2a2b2d;
     --bg-raised: #252628;
     --bg-panel: #202123;
@@ -50,54 +50,29 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     --warn-wash: #33291a;
     --ok: #7fd8a6;
     --ok-wash: #16302a;
-    --shadow-lg: 0 18px 42px rgba(0, 0, 0, .48);
+    --shadow-card: 0 3px 10px rgba(0, 0, 0, .28), 0 1px 2px rgba(0, 0, 0, .22);
+    --shadow-lg: 0 18px 42px rgba(0, 0, 0, .52);
     --radius-sm: 6px;
     --radius: 8px;
     --radius-lg: 10px;
   }
 
-  :root[data-theme='light'] {
-    --bg: #f5f7fb;
-    --bg-raised: #ffffff;
-    --bg-panel: #eef2f8;
-    --bg-hover: #e4eaf3;
-    --bg-active: #d9e4f2;
-    --bg-select: #bcd6f5;
-    --bg-input: #ffffff;
-    --bg-glow: #e3eefc;
-    --line: #d6dde8;
-    --line-strong: #c3cddc;
-    --text: #0c131d;
-    --text-soft: #26364a;
-    --text-muted: #4f6078;
-    --text-faint: #5e6c80;
-    --accent: #1a66c4;
-    --accent-strong: #1559ad;
-    --accent-ink: #ffffff;
-    --accent-wash: #e3eefc;
-    --danger: #c43a3a;
-    --danger-wash: #fbe7e7;
-    --warn: #865a00;
-    --warn-wash: #fbf1dc;
-    --ok: #17774a;
-    --ok-wash: #e2f5eb;
-    --shadow-lg: 0 18px 42px rgba(12, 19, 29, .16);
-  }
-
-  /* Quantos Accent Presets */
+  /* Sakuei Accent Presets */
   :root[data-accent='teal'] { --accent: #5fd3c4; --accent-strong: #89e5d9; --accent-wash: #13302d; }
-  :root[data-theme='light'][data-accent='teal'] { --accent: #0d7268; --accent-strong: #0a5c54; --accent-wash: #e0f5f2; }
   :root[data-accent='green'] { --accent: #7fd8a6; --accent-strong: #a7e8c4; --accent-wash: #16302a; }
-  :root[data-theme='light'][data-accent='green'] { --accent: #17774a; --accent-strong: #12613c; --accent-wash: #e2f5eb; }
   :root[data-accent='violet'] { --accent: #b6a2ff; --accent-strong: #d0c3ff; --accent-wash: #231d3d; }
-  :root[data-theme='light'][data-accent='violet'] { --accent: #6741c9; --accent-strong: #5333a8; --accent-wash: #ede8fc; }
   :root[data-accent='amber'] { --accent: #f4c46a; --accent-strong: #f9d896; --accent-wash: #33291a; }
-  :root[data-theme='light'][data-accent='amber'] { --accent: #855a00; --accent-strong: #6c4900; --accent-wash: #fbf1dc; }
   :root[data-accent='rose'] { --accent: #ff96b5; --accent-strong: #ffb8cd; --accent-wash: #381b27; }
-  :root[data-theme='light'][data-accent='rose'] { --accent: #b3264f; --accent-strong: #921e40; --accent-wash: #fce6ed; }
 
-  * { box-sizing: border-box; scrollbar-width: none; }
-  *::-webkit-scrollbar { display: none; }
+  * {
+    box-sizing: border-box;
+    scrollbar-width: thin;
+    scrollbar-color: #4b4f56 transparent;
+  }
+  *::-webkit-scrollbar { width: 6px; height: 6px; }
+  *::-webkit-scrollbar-track { background: transparent; }
+  *::-webkit-scrollbar-thumb { background: #4b4f56; border-radius: 99px; }
+  *::-webkit-scrollbar-thumb:hover { background: #646973; }
 
   html, body {
     margin: 0;
@@ -113,7 +88,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
 
   .show-mobile { display: none; }
 
-  /* Shell Layout: Header + Workspace + 26px Quantos Statusbar */
+  /* Shell Layout: Header + Workspace + 26px Sakuei Statusbar */
   .app-shell {
     display: grid;
     grid-template-rows: 48px minmax(0, 1fr) 26px;
@@ -190,7 +165,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     flex-shrink: 0;
   }
 
-  /* Quantos Controls */
+  /* Sakuei Controls */
   .btn {
     display: inline-flex;
     align-items: center;
@@ -357,6 +332,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     flex-direction: column;
     gap: 9px;
     min-width: 0;
+    box-shadow: var(--shadow-card);
   }
   .section-head {
     display: flex;
@@ -862,7 +838,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     display: block;
   }
 
-  /* Statusbar (Quantos 26px Bottom Bar) */
+  /* Statusbar (Sakuei 26px Bottom Bar) */
   footer.statusbar {
     display: flex;
     align-items: center;
@@ -965,8 +941,10 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     padding: 10px;
     font: 400 11.5px/1.45 var(--font-mono);
     color: var(--text-soft);
+    max-width: 100%;
     overflow-x: auto;
-    white-space: pre;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
     margin: 0;
   }
   .tool-list {
@@ -979,9 +957,67 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     border: 1px solid var(--line);
     border-radius: var(--radius-sm);
     padding: 7px 9px;
+    box-shadow: var(--shadow-card);
   }
   .tool-chip .tn { font: 600 11.5px/1.2 var(--font-mono); color: var(--accent); }
   .tool-chip .td { font-size: 11px; color: var(--text-muted); margin-top: 3px; }
+
+  /* File Menu Dropdown & Settings Health Grid */
+  .file-menu-wrap { position: relative; display: inline-flex; align-items: center; }
+  .file-menu {
+    display: none;
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    min-width: 224px;
+    background: var(--bg-raised);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-lg);
+    padding: 5px;
+    z-index: 60;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .file-menu.open { display: flex; }
+  .file-menu button {
+    border: none;
+    background: transparent;
+    color: var(--text-soft);
+    font: 500 12.5px/1.3 var(--font-body);
+    text-align: left;
+    padding: 7px 10px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .file-menu button:hover { background: var(--bg-hover); color: var(--text); }
+  .file-menu .fm-sep { height: 1px; background: var(--line); margin: 4px 6px; }
+  .file-menu .fm-kbd { font: 500 10.5px/1 var(--font-mono); color: var(--text-faint); }
+  .health-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+    gap: 8px;
+  }
+  .health-item {
+    background: var(--bg-panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 9px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    box-shadow: var(--shadow-card);
+  }
+  .health-item .hi-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; font: 600 11.5px/1.2 var(--font-mono); color: var(--text); }
+  .health-item .hi-sub { font-size: 11px; color: var(--text-muted); overflow-wrap: anywhere; }
+  .hi-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .hi-dot.ok { background: var(--ok); }
+  .hi-dot.warn { background: var(--warn); }
+  .hi-dot.err { background: var(--danger); }
 
   .toast {
     position: fixed;
@@ -1141,6 +1177,25 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
       <span class="brand-sub hide-mobile">STUDIO</span>
     </div>
 
+    <div class="file-menu-wrap">
+      <button class="btn subtle sm" id="btnFileMenu" aria-haspopup="menu" aria-expanded="false">File ▾</button>
+      <div class="file-menu" id="fileMenu" role="menu">
+        <button data-fm="new"><span>New Project...</span><span class="fm-kbd"></span></button>
+        <button data-fm="script"><span>Import Script (YAML / MD)...</span></button>
+        <button data-fm="save-shot"><span>Save Current Shot</span></button>
+        <div class="fm-sep"></div>
+        <button data-fm="render"><span>Render Master MP4</span></button>
+        <button data-fm="batch"><span>Batch Render (16:9 · 9:16 · 1:1)</span></button>
+        <div class="fm-sep"></div>
+        <button data-fm="brand"><span>Brand Kit...</span></button>
+        <button data-fm="stock"><span>Stock Media...</span></button>
+        <button data-fm="pipelines"><span>Pipelines...</span></button>
+        <div class="fm-sep"></div>
+        <button data-fm="settings"><span>Settings &amp; Health...</span></button>
+        <button data-fm="mcp"><span>MCP Control Center...</span></button>
+      </div>
+    </div>
+
     <div class="divider-v hide-mobile"></div>
 
     <div class="project-select-wrap">
@@ -1153,10 +1208,11 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
       <button class="btn subtle" id="btnBrand" title="Brand Kit: Presets, Fonts, Logo, Wordmark, Colors">Brand Kit</button>
       <button class="btn subtle" id="btnStock" title="Search NASA, Wikimedia, and Pexels Stock">Stock</button>
       <button class="btn subtle hide-mobile" id="btnPipelines" title="YAML Pipelines &amp; Validator">Pipelines</button>
+      <button class="btn subtle" id="btnSettings" title="Settings, Components &amp; System Health">Settings</button>
       <button class="btn subtle" id="btnMcp" title="MCP Agentic Control Center">MCP <span id="mcpPolicyPill" class="badge accent hide-mobile" style="margin-left:2px;">auto</span></button>
       <button class="btn primary" id="btnRender" title="Render Branded Master MP4 + SRT"><span class="hide-mobile">Render MP4</span><span class="show-mobile">Render</span></button>
 
-      <div class="accent-dots" title="Quantos Accent Preset">
+      <div class="accent-dots" title="Accent Color Preset">
         <button class="accent-dot active" data-accent="blue" style="background:#78b6ff" aria-label="Blue accent"></button>
         <button class="accent-dot" data-accent="teal" style="background:#5fd3c4" aria-label="Teal accent"></button>
         <button class="accent-dot" data-accent="green" style="background:#7fd8a6" aria-label="Green accent"></button>
@@ -1164,7 +1220,6 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
         <button class="accent-dot" data-accent="amber" style="background:#f4c46a" aria-label="Amber accent"></button>
         <button class="accent-dot" data-accent="rose" style="background:#ff96b5" aria-label="Rose accent"></button>
       </div>
-      <button class="btn subtle icon-only" id="btnTheme" title="Toggle Dark / Light theme" aria-label="Toggle theme">◐</button>
     </div>
   </header>
 
@@ -1255,7 +1310,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
             <button class="btn sm" id="btnOpenBrandLeft">Configure</button>
           </div>
           <div class="row-between">
-            <span id="brandSummaryName" style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Quantos Dark</span>
+            <span id="brandSummaryName" style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Sakuei Dark</span>
             <span class="row" style="flex-wrap:nowrap;" id="brandSummarySwatches"></span>
           </div>
           <div class="muted mono" id="brandSummaryMeta">Font: System · Wordmark: SAKUEI</div>
@@ -1510,7 +1565,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
             <label class="label" for="shOverlayStyle">Overlay Presentation</label>
             <select class="input" id="shOverlayStyle">
               <option value="none">None</option>
-              <option value="screenshot_frame">Framed Screenshot (Quantos Bezel)</option>
+              <option value="screenshot_frame">Framed Screenshot (Studio Bezel)</option>
               <option value="pip_right">Picture-in-Picture (Right)</option>
               <option value="pip_left">Picture-in-Picture (Left)</option>
               <option value="full_graphic">Full Graphic Overlay</option>
@@ -1577,7 +1632,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     </aside>
   </main>
 
-  <!-- QUANTOS 26PX DESKTOP STATUS BAR -->
+  <!-- SAKUEI 26PX DESKTOP STATUS BAR -->
   <footer class="statusbar">
     <div class="status-group">
       <span><i class="status-dot" id="sbFfmpegDot"></i> <span id="sbFfmpeg">FFmpeg</span></span>
@@ -1589,7 +1644,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
       <span id="sbResolution">1280×720 @ 30fps</span>
       <span id="sbDuration">0.0s</span>
       <span id="sbCost">$0.00</span>
-      <span>Sakuei v0.6.0 · Atomic 22</span>
+      <span>Sakuei v0.7.0 · Atomic 22</span>
     </div>
   </footer>
 
@@ -1613,7 +1668,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     <div class="modal-body">
       <div class="field">
         <label class="label" for="npTitle">Project Title</label>
-        <input class="input" id="npTitle" placeholder="e.g. Quantos Q1 Launch Film" />
+        <input class="input" id="npTitle" placeholder="e.g. Sakuei Q1 Launch Film" />
       </div>
       <div class="field">
         <label class="label" for="npPipeline">Pipeline Template</label>
@@ -1697,7 +1752,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
           <input class="input" id="bkName" />
         </div>
         <div class="field" style="justify-content:flex-end;">
-          <button class="btn sm" id="btnQuantosPreset">Reset Quantos Palette</button>
+          <button class="btn sm" id="btnSakueiPreset">Reset Sakuei Palette</button>
         </div>
       </div>
 
@@ -1818,6 +1873,127 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
 </div>
 
 <!-- MODAL: MCP AGENTIC CONTROL CENTER -->
+<!-- SETTINGS & SYSTEM HEALTH MODAL -->
+<div class="modal-backdrop" id="settingsModal">
+  <div class="modal wide">
+    <div class="modal-head">
+      <h2>Settings &amp; System Health</h2>
+      <button class="btn sm subtle" data-close="settingsModal">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="section-card">
+        <div class="section-head">
+          <h3>System Health &amp; Installed Dependencies</h3>
+          <button class="btn sm" id="btnRefreshHealth">Refresh Health</button>
+        </div>
+        <div class="health-grid" id="settingsHealthGrid">
+          <div class="health-item"><div class="hi-top"><span>Checking...</span><span class="hi-dot warn"></span></div><div class="hi-sub">Querying /api/health</div></div>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <div class="section-head">
+          <h3>Default Components &amp; Engines</h3>
+          <span class="badge mono">changeable</span>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label class="label" for="setDefaultTts">Default TTS Engine</label>
+            <select class="input" id="setDefaultTts">
+              <option value="piper">Piper Neural TTS (local, $0.00)</option>
+              <option value="espeak-ng">eSpeak NG (instant offline, $0.00)</option>
+              <option value="openai">OpenAI TTS (cloud)</option>
+              <option value="gemini">Gemini TTS (cloud)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="label" for="setDefaultVoice">Default Voice ID</label>
+            <input class="input mono" id="setDefaultVoice" placeholder="en_US-lessac-medium" />
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label class="label" for="setDefaultMedia">Default Visual / Video Provider</label>
+            <select class="input" id="setDefaultMedia">
+              <option value="local-procedural">Local Procedural (offline, $0.00)</option>
+              <option value="gemini">Gemini Image (cloud)</option>
+              <option value="openai">OpenAI Image (cloud)</option>
+              <option value="fal">fal.ai Image (cloud)</option>
+              <option value="gemini-veo">Gemini Veo 2 Video (cloud)</option>
+              <option value="fal-video">fal.ai Minimax Video (cloud)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="label" for="setDefaultStock">Default Stock Archive</label>
+            <select class="input" id="setDefaultStock">
+              <option value="nasa">NASA Image &amp; Video Library (free)</option>
+              <option value="wikimedia">Wikimedia Commons (free)</option>
+              <option value="pexels">Pexels (requires PEXELS_API_KEY)</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid-3">
+          <div class="field">
+            <label class="label" for="setDefaultCaptions">Default Caption Style</label>
+            <select class="input" id="setDefaultCaptions">
+              <option value="ass">ASS Karaoke Highlight</option>
+              <option value="classic">Classic Drawtext Bar</option>
+              <option value="none">Off</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="label" for="setDefaultLoudnorm">Default Loudness Target</label>
+            <select class="input" id="setDefaultLoudnorm">
+              <option value="-14">-14 LUFS (Web / YouTube)</option>
+              <option value="-16">-16 LUFS (Podcast / Mobile)</option>
+              <option value="-23">-23 LUFS (Broadcast)</option>
+              <option value="0">Off</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="label" for="setMcpPolicy">MCP Policy Mode</label>
+            <select class="input" id="setMcpPolicy">
+              <option value="auto">auto (Full Autonomy)</option>
+              <option value="gated">gated (Require Approvals)</option>
+              <option value="readonly">readonly (Inspect Only)</option>
+            </select>
+          </div>
+        </div>
+        <div class="row" style="gap:16px;padding-top:4px;">
+          <label class="check-label"><input type="checkbox" id="setAllowCloud" /> Allow Cloud Providers</label>
+          <label class="check-label"><input type="checkbox" id="setAllowDestructive" /> Allow Destructive MCP Tools</label>
+          <label class="check-label"><input type="checkbox" id="setDefaultDuck" /> Default Sidechain Ducking</label>
+        </div>
+        <div class="row" style="gap:8px;padding-top:4px;">
+          <span class="label" style="margin:0;">Install / Update Offline Neural Voice:</span>
+          <button class="btn sm" id="btnSettingsInstallPiper">Install Piper Voice (en_US-lessac-medium)</button>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <div class="section-head">
+          <h3>Appearance (Dark Charcoal)</h3>
+        </div>
+        <div class="row" style="gap:10px;">
+          <span style="font-size:12px;color:var(--text-muted);">Accent Preset:</span>
+          <div class="accent-dots" style="display:flex;" title="Accent Color Preset">
+            <button class="accent-dot active" data-accent="blue" style="background:#78b6ff" aria-label="Blue accent"></button>
+            <button class="accent-dot" data-accent="teal" style="background:#5fd3c4" aria-label="Teal accent"></button>
+            <button class="accent-dot" data-accent="green" style="background:#7fd8a6" aria-label="Green accent"></button>
+            <button class="accent-dot" data-accent="violet" style="background:#b6a2ff" aria-label="Violet accent"></button>
+            <button class="accent-dot" data-accent="amber" style="background:#f4c46a" aria-label="Amber accent"></button>
+            <button class="accent-dot" data-accent="rose" style="background:#ff96b5" aria-label="Rose accent"></button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn subtle" data-close="settingsModal">Close</button>
+      <button class="btn primary" id="btnSaveSettings">Save Settings</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal-backdrop" id="mcpModal">
   <div class="modal">
     <div class="modal-head">
@@ -2043,23 +2219,18 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     bg.addEventListener('click', (e) => { if (e.target === bg) bg.classList.remove('open'); })
   );
 
-  // Quantos Theme + Accent Presets
-  function applyTheme(theme, accent) {
-    document.documentElement.dataset.theme = theme;
+  // Sakuei Dark Accent Presets
+  function applyAccent(accent) {
+    document.documentElement.dataset.theme = 'dark';
     document.documentElement.dataset.accent = accent;
-    localStorage.setItem('sakuei_theme', theme);
     localStorage.setItem('sakuei_accent', accent);
     document.querySelectorAll('.accent-dot').forEach((d) =>
       d.classList.toggle('active', d.dataset.accent === accent)
     );
   }
-  applyTheme(localStorage.getItem('sakuei_theme') || 'dark', localStorage.getItem('sakuei_accent') || 'blue');
-  $('btnTheme').addEventListener('click', () => {
-    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-    applyTheme(next, document.documentElement.dataset.accent || 'blue');
-  });
+  applyAccent(localStorage.getItem('sakuei_accent') || 'blue');
   document.querySelectorAll('.accent-dot').forEach((d) =>
-    d.addEventListener('click', () => applyTheme(document.documentElement.dataset.theme || 'dark', d.dataset.accent))
+    d.addEventListener('click', () => applyAccent(d.dataset.accent))
   );
 
   // Mobile Bottom Nav
@@ -2283,7 +2454,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     const resolvedFontLabel = bk.font_path
       ? (bk.font_name || bk.font_path.split('/').pop())
       : ((state.fonts[0] && state.fonts[0].name) || bk.font_name || 'System Sans');
-    $('brandSummaryName').textContent = bk.name || 'Quantos Dark';
+    $('brandSummaryName').textContent = bk.name || 'Sakuei Dark';
     $('brandSummarySwatches').innerHTML = [bk.primary_color, bk.secondary_color, bk.bg_color].map((c) =>
       `<span style="width:12px;height:12px;border-radius:3px;background:${c};border:1px solid var(--line-strong);display:inline-block;flex-shrink:0;"></span>`
     ).join('');
@@ -3249,7 +3420,7 @@ LOWER_THIRD: Sakuei Studio | Atomic 22 Industries
 DURATION: 4000
 
 ## Brand Kit & Typography
-VO: Drop in custom fonts, corner logos, typographic wordmarks, and product screenshots with Quantos precision.
+VO: Drop in custom fonts, corner logos, typographic wordmarks, and product screenshots with Sakuei precision.
 CAPTION: Custom fonts, logos & framed screenshots
 OVERLAY_STYLE: screenshot_frame
 DURATION: 4500
@@ -3289,7 +3460,7 @@ DURATION: 4200`;
   // BRAND KIT MODAL + REUSABLE PRESETS
   function populateBrandForm(bk) {
     state.draftBrand = { ...bk };
-    $('bkName').value = bk.name || 'Quantos Dark';
+    $('bkName').value = bk.name || 'Sakuei Dark';
     $('bkPrimary').value = bk.primary_color || '#78b6ff';
     $('bkSecondary').value = bk.secondary_color || '#edf2fa';
     $('bkBg').value = bk.bg_color || '#0c131d';
@@ -3312,7 +3483,7 @@ DURATION: 4200`;
 
   function buildBrandPayload() {
     return {
-      name: $('bkName').value.trim() || 'Quantos Dark',
+      name: $('bkName').value.trim() || 'Sakuei Dark',
       primary_color: $('bkPrimary').value,
       secondary_color: $('bkSecondary').value,
       bg_color: $('bkBg').value,
@@ -3344,12 +3515,12 @@ DURATION: 4200`;
   }
   $('btnBrand').addEventListener('click', openBrandModal);
   $('btnOpenBrandLeft').addEventListener('click', openBrandModal);
-  $('btnQuantosPreset').addEventListener('click', () => {
+  $('btnSakueiPreset').addEventListener('click', () => {
     $('bkPrimary').value = '#78b6ff';
     $('bkSecondary').value = '#edf2fa';
     $('bkBg').value = '#0c131d';
     $('bkText').value = '#edf2fa';
-    toast('Quantos palette loaded');
+    toast('Sakuei palette loaded');
   });
   $('btnApplyPreset').addEventListener('click', async () => {
     if (!state.bundle) return;
@@ -3590,6 +3761,124 @@ DURATION: 4200`;
     refreshMcpAudit();
   }
   $('btnMcp').addEventListener('click', openMcpModal);
+
+  // File Menu Dropdown
+  const fileMenu = $('fileMenu');
+  const btnFileMenu = $('btnFileMenu');
+  function closeFileMenu() {
+    fileMenu.classList.remove('open');
+    btnFileMenu.setAttribute('aria-expanded', 'false');
+  }
+  btnFileMenu.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const open = fileMenu.classList.toggle('open');
+    btnFileMenu.setAttribute('aria-expanded', open ? 'true' : 'false');
+  });
+  document.addEventListener('click', () => closeFileMenu());
+  fileMenu.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-fm]');
+    if (!b) return;
+    closeFileMenu();
+    const act = b.dataset.fm;
+    if (act === 'new') openModal('newProjectModal');
+    else if (act === 'script') $('btnScript').click();
+    else if (act === 'save-shot') $('btnSaveShot').click();
+    else if (act === 'render') $('btnRender').click();
+    else if (act === 'batch') $('btnBatchRender').click();
+    else if (act === 'brand') openBrandModal();
+    else if (act === 'stock') $('btnStock').click();
+    else if (act === 'pipelines') $('btnPipelines').click();
+    else if (act === 'settings') openSettingsModal();
+    else if (act === 'mcp') openMcpModal();
+  });
+
+  // Settings & System Health Modal
+  function healthCard(label, okState, detail) {
+    const cls = okState === true ? 'ok' : (okState === 'warn' ? 'warn' : 'err');
+    const txt = okState === true ? 'READY' : (okState === 'warn' ? 'OPTIONAL' : 'MISSING');
+    return `<div class="health-item"><div class="hi-top"><span>${esc(label)}</span><span style="display:inline-flex;align-items:center;gap:5px;font-size:10.5px;">${txt}<span class="hi-dot ${cls}"></span></span></div><div class="hi-sub">${esc(detail)}</div></div>`;
+  }
+  async function refreshSystemHealth() {
+    const grid = $('settingsHealthGrid');
+    grid.innerHTML = `<div class="health-item"><div class="hi-top"><span>Checking...</span><span class="hi-dot warn"></span></div><div class="hi-sub">Querying system status</div></div>`;
+    try {
+      const [h, net, ttsList] = await Promise.all([
+        api('/api/health'),
+        api('/api/network/info').catch(() => null),
+        api('/api/tts/providers').catch(() => []),
+      ]);
+      const piperRow = Array.isArray(ttsList) ? ttsList.find((x) => x.id === 'piper') : null;
+      const piperOk = piperRow ? !!piperRow.configured : false;
+      const cards = [
+        healthCard('Sakuei Engine', !!h.ok, `v${h.version || '?'} · Data: ${h.data_dir || 'local'}`),
+        healthCard('FFmpeg / libass', !!h.ffmpeg_available, h.ffmpeg_available ? (h.ffmpeg_version || 'Installed').slice(0, 64) : 'Not found on PATH — run setup-windows.ps1 or install ffmpeg'),
+        healthCard('eSpeak NG', !!h.espeak_available, h.espeak_available ? 'Offline fallback TTS ready' : 'Not found on PATH (optional if Piper or cloud TTS is configured)'),
+        healthCard('Piper Neural TTS', piperOk ? true : 'warn', piperOk ? 'Local neural ONNX voice loaded ($0.00)' : 'No Piper voice loaded — click Install Piper Voice below'),
+        healthCard('Visual Providers', (h.providers_configured || 0) > 0, `${h.providers_configured || 0} provider(s) configured (local-procedural always ready)`),
+        healthCard('Stock Archives', (h.stock_providers_configured || 0) > 0, `${h.stock_providers_configured || 0} archive(s) ready (NASA & Wikimedia free)`),
+        healthCard('MCP Policy', true, `Mode: ${h.mcp_policy_mode || 'auto'} · 29 tools registered`),
+        healthCard('LAN / mDNS', net && net.mdns_active ? true : 'warn', net ? `${net.mdns_service} · ${(net.lan_urls || []).join(', ')}` : 'Network info unavailable'),
+      ];
+      grid.innerHTML = cards.join('');
+    } catch (e) {
+      grid.innerHTML = healthCard('Health Check', false, 'Failed: ' + e.message);
+    }
+  }
+  async function openSettingsModal() {
+    openModal('settingsModal');
+    try {
+      const cfg = await api('/api/mcp/config');
+      state.mcpConfig = cfg;
+      $('setDefaultTts').value = cfg.default_tts_provider || localStorage.getItem('sakuei_default_tts') || 'piper';
+      $('setDefaultVoice').value = cfg.default_tts_voice || localStorage.getItem('sakuei_default_voice') || 'en_US-lessac-medium';
+      $('setDefaultMedia').value = cfg.default_media_provider || 'local-procedural';
+      $('setMcpPolicy').value = cfg.policy_mode || 'auto';
+      $('setAllowCloud').checked = !!cfg.allow_cloud_providers;
+      $('setAllowDestructive').checked = !!cfg.allow_destructive;
+    } catch { /* fall back to local defaults */ }
+    $('setDefaultStock').value = localStorage.getItem('sakuei_default_stock') || 'nasa';
+    $('setDefaultCaptions').value = localStorage.getItem('sakuei_default_captions') || 'ass';
+    $('setDefaultLoudnorm').value = localStorage.getItem('sakuei_default_loudnorm') || '-14';
+    $('setDefaultDuck').checked = (localStorage.getItem('sakuei_default_duck') || '1') !== '0';
+    refreshSystemHealth();
+  }
+  $('btnSettings').addEventListener('click', openSettingsModal);
+  $('btnRefreshHealth').addEventListener('click', refreshSystemHealth);
+  $('btnSettingsInstallPiper').addEventListener('click', () => installPiperVoice($('btnSettingsInstallPiper')));
+  $('btnSaveSettings').addEventListener('click', async () => {
+    const tts = $('setDefaultTts').value;
+    const voice = $('setDefaultVoice').value.trim() || 'en_US-lessac-medium';
+    const media = $('setDefaultMedia').value;
+    const stock = $('setDefaultStock').value;
+    const caps = $('setDefaultCaptions').value;
+    const lufs = $('setDefaultLoudnorm').value;
+    const duck = $('setDefaultDuck').checked ? '1' : '0';
+    localStorage.setItem('sakuei_default_tts', tts);
+    localStorage.setItem('sakuei_default_voice', voice);
+    localStorage.setItem('sakuei_default_stock', stock);
+    localStorage.setItem('sakuei_default_captions', caps);
+    localStorage.setItem('sakuei_default_loudnorm', lufs);
+    localStorage.setItem('sakuei_default_duck', duck);
+    try {
+      state.mcpConfig = await apiJson('/api/mcp/config', 'PUT', {
+        policy_mode: $('setMcpPolicy').value,
+        allow_cloud_providers: $('setAllowCloud').checked,
+        allow_destructive: $('setAllowDestructive').checked,
+        default_media_provider: media,
+        default_tts_provider: tts,
+        default_tts_voice: voice,
+      });
+      if ($('mcpPolicyPill')) $('mcpPolicyPill').textContent = state.mcpConfig.policy_mode;
+      if ($('shTtsProvider')) $('shTtsProvider').value = tts;
+      if ($('shVoice')) $('shVoice').value = voice;
+      if ($('stockProvider')) $('stockProvider').value = stock;
+      if ($('captionMode')) $('captionMode').value = caps;
+      if ($('bgLoudnorm')) $('bgLoudnorm').value = lufs;
+      if ($('bgSidechainDuck')) $('bgSidechainDuck').checked = duck === '1';
+      toast('Settings saved');
+      closeModal('settingsModal');
+    } catch (e) { toast('Save settings failed: ' + e.message, true); }
+  });
   $('btnRefreshAudit').addEventListener('click', refreshMcpAudit);
   $('btnEstimateCost').addEventListener('click', async () => {
     if (!state.bundle) return;

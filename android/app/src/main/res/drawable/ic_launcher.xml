@@ -4,7 +4,7 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Quantos charcoal rounded background -->
+    <!-- Sakuei charcoal rounded background -->
     <path
         android:fillColor="#202123"
         android:pathData="M24,6h60c9.94,0 18,8.06 18,18v60c0,9.94 -8.06,18 -18,18H24c-9.94,0 -18,-8.06 -18,-18V24C6,14.06 14.06,6 24,6z" />
@@ -14,7 +14,7 @@
         android:strokeColor="#34373c"
         android:strokeWidth="2"
         android:pathData="M24,10h60c7.73,0 14,6.27 14,14v60c0,7.73 -6.27,14 -14,14H24c-7.73,0 -14,-6.27 -14,-14V24c0,-7.73 6.27,-14 14,-14z" />
-    <!-- Aperture ring in Quantos accent -->
+    <!-- Aperture ring in Sakuei accent -->
     <path
         android:fillColor="#00000000"
         android:strokeColor="#78b6ff"

@@ -36,7 +36,7 @@ USAGE:
       Run the configurable Model Context Protocol (MCP) JSON-RPC 2.0 server over stdio (with notifications/progress).
 
   sakuei new "<title>" [--brief "<text>"] [--pipeline explainer] [--data ./sakuei-data]
-      Create a project with a Quantos Brand Kit, YAML approval gates, and drafted shots.
+      Create a project with a Sakuei Brand Kit, YAML approval gates, and drafted shots.
 
   sakuei script <project_id> <script.yaml|script.md> [--auto-voice] [--provider espeak-ng] [--voice en-us]
       Apply a YAML or Markdown screenplay script (with voiceover, multi-speaker voices, captions, overlays) to a project.
@@ -718,7 +718,7 @@ priv fn cmd_demo(data_dir: str) -> u8 needs { std.sys.Host } {
     }
     let req = sakuei.model.CreateProjectReq {
         title: "Sakuei Branded Demo"
-        brief: "Craft branded films with Quantos visual precision."
+        brief: "Craft branded films with Sakuei precision."
         pipeline_id: "explainer"
         width: 960
         height: 540

@@ -1,6 +1,6 @@
 # Sakuei Studio — Windows Standalone Desktop App Launcher
 # Starts sakuei.exe serve in the background (if not already running) and opens
-# a chromeless Edge/WebView2 or Chrome app window matching Quantos desktop UX.
+# a chromeless Edge/WebView2 or Chrome app window for native desktop UX.
 
 param(
     [int]$Port = 7842,

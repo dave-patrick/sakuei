@@ -267,7 +267,7 @@ priv const TOOLS_CATALOG_JSON: str = r####"[
   },
   {
     "name": "sakuei_list_brand_presets",
-    "description": "List reusable saved Brand Kit presets across all projects (including Quantos Charcoal, Teal Editorial, and Daylight Slate).",
+    "description": "List reusable saved Brand Kit presets across all projects (including Sakuei Charcoal, Teal Editorial, and Slate Blue).",
     "inputSchema": { "type": "object", "properties": {} }
   },
   {
@@ -748,7 +748,7 @@ priv fn dispatch_tool(
         return std.json.encode(sakuei.model.HealthResp {
             ok: true
             app: "Sakuei Studio"
-            version: "0.6.0"
+            version: "0.7.0"
             ffmpeg_available: ff_ok
             ffmpeg_version: move ff_ver
             espeak_available: espeak_ok
@@ -1257,7 +1257,7 @@ priv fn read_resource(
         return std.json.encode(sakuei.model.HealthResp {
             ok: true
             app: "Sakuei Studio"
-            version: "0.6.0"
+            version: "0.7.0"
             ffmpeg_available: ff_ok
             ffmpeg_version: move ff_ver
             espeak_available: espeak_ok

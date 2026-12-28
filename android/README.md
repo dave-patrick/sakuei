@@ -1,6 +1,6 @@
 # Sakuei Studio for Android
 
-Sakuei supports Android in two ways—matching Quantos's local-host + mobile-companion architecture so heavy FFmpeg rendering runs fast on your desktop while you direct, script, brand, and approve cuts from your phone or tablet.
+Sakuei supports Android in two ways—using a local-host + mobile-companion architecture so heavy FFmpeg rendering runs fast on your desktop while you direct, script, brand, and approve cuts from your phone or tablet.
 
 ## Option 1 — Zero-Install PWA (Recommended)
 
@@ -14,17 +14,17 @@ Sakuei supports Android in two ways—matching Quantos's local-host + mobile-com
    ```
 2. On your Android device (same Wi-Fi or Tailscale network), open Chrome and navigate to:
    `http://<desktop-ip>:7842`
-3. Tap **⋮ → Install app** (or **Add to Home screen**). Sakuei ships `/manifest.webmanifest` and `/icon.svg` and switches automatically below `960px` to a touch-first Quantos layout with 48px targets and a 5-tab bottom bar (`Stage`, `Gates`, `Shot`, `Brand`, `Script`).
+3. Tap **⋮ → Install app** (or **Add to Home screen**). Sakuei ships `/manifest.webmanifest` and `/icon.svg` and switches automatically below `960px` to a touch-first Sakuei layout with 48px targets and a 5-tab bottom bar (`Stage`, `Gates`, `Shot`, `Brand`, `Script`).
 
-## Option 2 — Native Android WebView Companion APK (`v0.6.0`)
+## Option 2 — Native Android WebView Companion APK (`v0.7.0`)
 
 This folder contains the Kotlin companion app:
 - [`app/src/main/AndroidManifest.xml`](app/src/main/AndroidManifest.xml)
 - [`app/src/main/java/com/atomic22/sakuei/MainActivity.kt`](app/src/main/java/com/atomic22/sakuei/MainActivity.kt)
-- Adaptive Quantos launcher icon (`res/mipmap-anydpi-v26/ic_launcher.xml`, `ic_launcher_background.xml`, `ic_launcher_foreground.xml`, plus API 24–25 fallback)
+- Adaptive Sakuei launcher icon (`res/mipmap-anydpi-v26/ic_launcher.xml`, `ic_launcher_background.xml`, `ic_launcher_foreground.xml`, plus API 24–25 fallback)
 
 Features:
-- Quantos `#252628` system status & navigation bars and adaptive Material You / monochrome launcher icon
+- Sakuei `#252628` system status & navigation bars and adaptive Material You / monochrome launcher icon
 - **LAN Auto-Discovery (`DISCOVER LAN`)** via Android `NsdManager` / mDNS (`_sakuei._tcp.` and `_http._tcp.`), pairing automatically with `sakuei serve --host 0.0.0.0` (`--mdns`)
 - Persistent desktop/Tailscale host switcher (`CHANGE SERVER`) with live connected-host indicator
 - Default URL `http://10.0.2.2:7842` for Android Studio Emulator

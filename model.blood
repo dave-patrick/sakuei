@@ -286,7 +286,7 @@ pub struct UpdateProjectReq {
 
 @derive(std.Json, Eq)
 pub struct UpdateBrandKitReq {
-    pub name: str = "Quantos Brand"
+    pub name: str = "Sakuei Brand"
     pub primary_color: str = "#78b6ff"
     pub secondary_color: str = "#edf2fa"
     pub bg_color: str = "#0c131d"
@@ -332,7 +332,7 @@ pub struct BrandPreset {
 
 @derive(std.Json, Eq)
 pub struct SaveBrandPresetReq {
-    pub name: str = "Quantos Brand"
+    pub name: str = "Sakuei Brand"
     pub primary_color: str = "#78b6ff"
     pub secondary_color: str = "#edf2fa"
     pub bg_color: str = "#0c131d"

@@ -4,7 +4,7 @@ pub const EXAMPLE_SCRIPT_YAML: str = r##"scenes:
   - title: Introducing Sakuei
     voiceover: Meet Sakuei — a native local-first film studio controlled by humans and MCP agents alike.
     caption: Meet Sakuei — local-first native film creation.
-    visual_prompt: Dark charcoal studio opener with crisp Quantos sky-blue rim light
+    visual_prompt: Dark charcoal studio opener with crisp sky-blue rim light
     media_kind: title_card
     motion: zoom_in
     transition: fade

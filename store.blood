@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS projects (
 
 CREATE TABLE IF NOT EXISTS brand_kits (
     project_id INTEGER PRIMARY KEY,
-    name TEXT NOT NULL DEFAULT 'Quantos Dark',
+    name TEXT NOT NULL DEFAULT 'Sakuei Dark',
     primary_color TEXT NOT NULL DEFAULT '#78b6ff',
     secondary_color TEXT NOT NULL DEFAULT '#edf2fa',
     bg_color TEXT NOT NULL DEFAULT '#0c131d',
@@ -197,7 +197,7 @@ priv fn try_alter(stmt: str) needs { sql.Db } {
 pub fn default_brand_kit(project_id: i64, now: i64) -> sakuei.model.BrandKit {
     sakuei.model.BrandKit {
         project_id: project_id
-        name: "Quantos Dark"
+        name: "Sakuei Dark"
         primary_color: "#78b6ff"
         secondary_color: "#edf2fa"
         bg_color: "#0c131d"
@@ -238,15 +238,15 @@ pub fn init_schema() needs { sql.Db } fails { sakuei.model.SakueiError } {
     ) catch { _ => fail db_err("seed mcp_config") }
     let _ = sql.exec("INSERT OR IGNORE INTO mcp_limits(id, denied_tools, allowed_tools, project_budget_cents, daily_budget_cents, updated_at) VALUES(1, '', '', 0, 0, 0)", []) catch { _ => fail db_err("seed mcp_limits") }
     let _ = sql.exec(
-        "INSERT OR IGNORE INTO brand_presets(name, primary_color, secondary_color, bg_color, text_color, font_name, wordmark_text, logo_position, logo_scale_pct, logo_opacity_pct, wordmark_position, show_lower_third, updated_at) VALUES('Quantos Charcoal', '#78b6ff', '#edf2fa', '#0c131d', '#edf2fa', 'System Sans Bold', 'SAKUEI', 'top-right', 10, 90, 'top-left', 1, 0)",
+        "INSERT OR IGNORE INTO brand_presets(name, primary_color, secondary_color, bg_color, text_color, font_name, wordmark_text, logo_position, logo_scale_pct, logo_opacity_pct, wordmark_position, show_lower_third, updated_at) VALUES('Sakuei Charcoal', '#78b6ff', '#edf2fa', '#0c131d', '#edf2fa', 'System Sans Bold', 'SAKUEI', 'top-right', 10, 90, 'top-left', 1, 0)",
         [],
     ) catch { _ => fail db_err("seed preset charcoal") }
     let _ = sql.exec(
-        "INSERT OR IGNORE INTO brand_presets(name, primary_color, secondary_color, bg_color, text_color, font_name, wordmark_text, logo_position, logo_scale_pct, logo_opacity_pct, wordmark_position, show_lower_third, updated_at) VALUES('Quantos Teal Editorial', '#5fd3c4', '#edf2fa', '#10191c', '#edf2fa', 'System Sans Bold', 'ATOMIC 22', 'top-right', 10, 90, 'top-left', 1, 0)",
+        "INSERT OR IGNORE INTO brand_presets(name, primary_color, secondary_color, bg_color, text_color, font_name, wordmark_text, logo_position, logo_scale_pct, logo_opacity_pct, wordmark_position, show_lower_third, updated_at) VALUES('Sakuei Teal Editorial', '#5fd3c4', '#edf2fa', '#10191c', '#edf2fa', 'System Sans Bold', 'ATOMIC 22', 'top-right', 10, 90, 'top-left', 1, 0)",
         [],
     ) catch { _ => fail db_err("seed preset teal") }
     let _ = sql.exec(
-        "INSERT OR IGNORE INTO brand_presets(name, primary_color, secondary_color, bg_color, text_color, font_name, wordmark_text, logo_position, logo_scale_pct, logo_opacity_pct, wordmark_position, show_lower_third, updated_at) VALUES('Quantos Daylight Slate', '#1a66c4', '#0c131d', '#eef2f8', '#0c131d', 'System Sans Bold', 'SAKUEI', 'top-right', 10, 90, 'top-left', 1, 0)",
+        "INSERT OR IGNORE INTO brand_presets(name, primary_color, secondary_color, bg_color, text_color, font_name, wordmark_text, logo_position, logo_scale_pct, logo_opacity_pct, wordmark_position, show_lower_third, updated_at) VALUES('Sakuei Slate Blue', '#1a66c4', '#0c131d', '#eef2f8', '#0c131d', 'System Sans Bold', 'SAKUEI', 'top-right', 10, 90, 'top-left', 1, 0)",
         [],
     ) catch { _ => fail db_err("seed preset daylight") }
 }
@@ -640,9 +640,9 @@ pub fn create_project(
 
     let project_id = sql.sqlite.Sqlite.last_insert_rowid() catch { _ => fail db_err("last_insert_rowid") }
 
-    // Create default Quantos-aligned Brand Kit for the project
+    // Create default Sakuei default Brand Kit for the project
     let _ = sql.exec(
-        "INSERT INTO brand_kits(project_id, name, primary_color, secondary_color, bg_color, text_color, font_name, font_path, font_url, logo_path, logo_url, logo_position, logo_scale_pct, logo_opacity_pct, wordmark_text, wordmark_path, wordmark_url, wordmark_position, show_lower_third, updated_at) VALUES(?, 'Quantos Dark', '#78b6ff', '#edf2fa', '#0c131d', '#edf2fa', 'System Sans Bold', '', '', '', '', 'top-right', 10, 90, 'SAKUEI', '', '', 'top-left', 1, ?)",
+        "INSERT INTO brand_kits(project_id, name, primary_color, secondary_color, bg_color, text_color, font_name, font_path, font_url, logo_path, logo_url, logo_position, logo_scale_pct, logo_opacity_pct, wordmark_text, wordmark_path, wordmark_url, wordmark_position, show_lower_third, updated_at) VALUES(?, 'Sakuei Dark', '#78b6ff', '#edf2fa', '#0c131d', '#edf2fa', 'System Sans Bold', '', '', '', '', 'top-right', 10, 90, 'SAKUEI', '', '', 'top-left', 1, ?)",
         [sql.int(project_id), sql.int(now)],
     ) catch { _ => fail db_err("insert default brand_kit") }
 
