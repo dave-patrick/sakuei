@@ -182,11 +182,15 @@ priv fn temp_json_path() -> str needs { std.sys.Clock, std.sys.Env } {
     std.path.join(base_tmp, "sakuei_stock_${stamp}.json")
 }
 
+priv struct FetchUrlReq {
+    url: str
+    auth_header: str
+    provider_label: str
+    tmp_path: str
+}
+
 priv fn fetch_url_to_file(
-    url: str,
-    auth_header: str,
-    provider_label: str,
-    tmp_path: str,
+    req: FetchUrlReq,
 ) needs { std.sys.Fs, std.sys.Process } fails { sakuei.model.SakueiError } {
     let curl_cmd = std.sys.command("curl")
     std.sys.arg(mut curl_cmd, "-fsSL")
@@ -194,24 +198,24 @@ priv fn fetch_url_to_file(
     std.sys.arg(mut curl_cmd, "15")
     std.sys.arg(mut curl_cmd, "-A")
     std.sys.arg(mut curl_cmd, "SakueiStudio/0.9 (https://github.com/dave-patrick/sakuei)")
-    if !auth_header.is_empty() {
+    if !req.auth_header.is_empty() {
         std.sys.arg(mut curl_cmd, "-H")
-        std.sys.arg(mut curl_cmd, auth_header)
+        std.sys.arg(mut curl_cmd, req.auth_header)
     }
     std.sys.arg(mut curl_cmd, "-o")
-    std.sys.arg(mut curl_cmd, tmp_path)
-    std.sys.arg(mut curl_cmd, url)
+    std.sys.arg(mut curl_cmd, req.tmp_path)
+    std.sys.arg(mut curl_cmd, req.url)
 
     let curl_res = std.sys.Process.run_status(curl_cmd) catch {
-        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to run curl for ${provider_label} stock API" }
+        _ => fail sakuei.model.SakueiError.ProviderFailed { message: "Failed to run curl for ${req.provider_label} stock API" }
     }
     let curl_ok = match curl_res.status {
         .Code { code } => code == 0u8
         _ => false
     }
     if !curl_ok {
-        cleanup_tmp_file(tmp_path)
-        fail sakuei.model.SakueiError.ProviderFailed { message: "${provider_label} search failed: ${curl_res.stderr}" }
+        cleanup_tmp_file(req.tmp_path)
+        fail sakuei.model.SakueiError.ProviderFailed { message: "${req.provider_label} search failed: ${curl_res.stderr}" }
     }
 }
 
@@ -221,7 +225,7 @@ priv fn run_curl_json_text(
     provider_label: str,
 ) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { sakuei.model.SakueiError } {
     let tmp_path = temp_json_path()
-    fetch_url_to_file(url, auth_header, provider_label, tmp_path)?
+    fetch_url_to_file(FetchUrlReq { url: url, auth_header: auth_header, provider_label: provider_label.clone(), tmp_path: tmp_path.clone() })?
     let raw_opt: Option<str> = try std.sys.Fs.read_text(tmp_path)
     cleanup_tmp_file(tmp_path)
     match raw_opt {
@@ -267,7 +271,7 @@ priv fn search_wikimedia(query: str, limit: i64) -> Vec<sakuei.model.StockItem> 
     let encoded = url_encode_query(query)
     let url = "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encoded}&gsrlimit=${limit}&prop=imageinfo&iiprop=url%7Cextmetadata%7Cmime&iiurlwidth=640&format=json&formatversion=2"
     let tmp_path = temp_json_path()
-    fetch_url_to_file(url, "", "Wikimedia Commons", tmp_path)?
+    fetch_url_to_file(FetchUrlReq { url: url, auth_header: "", provider_label: "Wikimedia Commons", tmp_path: tmp_path.clone() })?
 
     let res = if sakuei.updater.detect_platform() == "windows" {
         let q_path = sakuei.providers.ps_single_quote(tmp_path)
