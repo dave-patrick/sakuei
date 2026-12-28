@@ -748,7 +748,7 @@ priv fn dispatch_tool(
         return std.json.encode(sakuei.model.HealthResp {
             ok: true
             app: "Sakuei Studio"
-            version: "0.8.0"
+            version: "0.8.1"
             ffmpeg_available: ff_ok
             ffmpeg_version: move ff_ver
             espeak_available: espeak_ok
@@ -1257,7 +1257,7 @@ priv fn read_resource(
         return std.json.encode(sakuei.model.HealthResp {
             ok: true
             app: "Sakuei Studio"
-            version: "0.8.0"
+            version: "0.8.1"
             ffmpeg_available: ff_ok
             ffmpeg_version: move ff_ver
             espeak_available: espeak_ok
@@ -1358,7 +1358,7 @@ pub fn handle_jsonrpc_message_with_progress(
     }
 
     if method == "initialize" {
-        let init_res = "{\"protocolVersion\":\"${PROTOCOL_VERSION}\",\"capabilities\":{\"tools\":{\"listChanged\":false},\"resources\":{\"subscribe\":false,\"listChanged\":false},\"prompts\":{\"listChanged\":false}},\"serverInfo\":{\"name\":\"sakuei\",\"version\":\"0.8.0\"}}"
+        let init_res = "{\"protocolVersion\":\"${PROTOCOL_VERSION}\",\"capabilities\":{\"tools\":{\"listChanged\":false},\"resources\":{\"subscribe\":false,\"listChanged\":false},\"prompts\":{\"listChanged\":false}},\"serverInfo\":{\"name\":\"sakuei\",\"version\":\"0.8.1\"}}"
         return (.Some(ok_envelope(id_raw, init_res)), move notes)
     }
 

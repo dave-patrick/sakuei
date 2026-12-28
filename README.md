@@ -14,7 +14,7 @@
 
 ---
 
-## Highlights (`v0.8.0`)
+## Highlights (`v0.8.1`)
 
 - **Single Native Binary (Blood v0.0.25):** Zero Python/Node runtime dependencies for core Studio. Embedded SQLite store, embedded HTTP server, embedded Studio UI, and native MCP JSON-RPC 2.0 server in one executable for **Linux**, **macOS (arm64)**, and **Windows (x64)**.
 - **Charcoal Studio Design System:** Dark charcoal UI (`#2a2b2d` / `#252628` / `#202123`, `#78b6ff` blue accent), 6 accent presets (`blue`, `teal`, `green`, `violet`, `amber`, `rose`), `Source Sans 3` + `IBM Plex Mono` + `Chakra Petch` typography, and flat geometric `SAKUEI` lockup.

@@ -1,9 +1,9 @@
-; Sakuei Studio — Inno Setup Windows Installer Script (v0.8.0)
+; Sakuei Studio — Inno Setup Windows Installer Script (v0.8.1)
 ; Atomic 22 Industries (MIT License)
 ; Build with: iscc windows\sakuei.iss
 
 #define MyAppName "Sakuei Studio"
-#define MyAppVersion "0.8.0"
+#define MyAppVersion "0.8.1"
 #define MyAppPublisher "Atomic 22 Industries"
 #define MyAppURL "https://github.com/dave-patrick/sakuei"
 #define MyAppExeName "sakuei.exe"
@@ -52,5 +52,5 @@ Name: "{group}\Setup Dependencies (FFmpeg + Piper)"; Filename: "powershell.exe";
 Name: "{autodesktop}\{#MyAppName}"; Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\windows\launch-sakuei.ps1"""; IconFilename: "{app}\windows\sakuei.ico"; Tasks: desktopicon
 
 [Run]
-Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -File ""{app}\windows\setup-windows.ps1"""; StatusMsg: "Installing FFmpeg, eSpeak NG, and Piper neural voice..."; Tasks: installdeps; Flags: runhidden waituntilterminated
-Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\windows\launch-sakuei.ps1"""; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\windows\setup-windows.ps1"""; StatusMsg: "Installing FFmpeg, eSpeak NG, and Piper neural voice..."; Tasks: installdeps; Flags: waituntilterminated
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\windows\launch-sakuei.ps1"""; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent

@@ -71,7 +71,7 @@ Download **`sakuei-portable-windows-x64.zip`**, extract it anywhere (USB drive, 
 
 ## Windows Installer (Inno Setup)
 
-Download the pre-built **`sakuei-setup-windows-x64.exe`** directly from GitHub Releases, or compile locally (`sakuei-setup-windows-x64-v0.8.0.exe`) with [Inno Setup](https://jrsoftware.org/isinfo.php):
+Download the pre-built **`sakuei-setup-windows-x64.exe`** directly from GitHub Releases, or compile locally (`sakuei-setup-windows-x64-v0.8.1.exe`) with [Inno Setup](https://jrsoftware.org/isinfo.php):
 
 ```powershell
 iscc .\windows\sakuei.iss
