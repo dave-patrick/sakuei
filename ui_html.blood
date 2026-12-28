@@ -1,6 +1,6 @@
 namespace sakuei.ui
 
-/// Complete self-contained Sakuei Studio web/desktop/Android-PWA interface (v0.7.0).
+/// Complete self-contained Sakuei Studio web/desktop/Android-PWA interface (v0.8.0).
 pub const STUDIO_HTML: str = r####"<!doctype html>
 <html lang="en" data-theme="dark">
 <head>
@@ -272,13 +272,50 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
   .badge.danger { background: var(--danger-wash); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
   .badge.accent { background: var(--accent-wash); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
 
-  /* 3-Column Studio Workspace (strict min-width: 0 prevents overflow/clipping!) */
+  /* Workspace Layout: Simple (calm default) vs Studio (full 3-column) */
   .workspace {
     display: grid;
     grid-template-columns: 276px minmax(0, 1fr) 336px;
     min-height: 0;
     min-width: 0;
     overflow: hidden;
+  }
+  .workspace[data-mode="simple"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .workspace[data-mode="simple"] .pane.left,
+  .workspace[data-mode="simple"] .pane.right {
+    display: none;
+  }
+  .workspace[data-mode="simple"].show-left {
+    grid-template-columns: 276px minmax(0, 1fr);
+  }
+  .workspace[data-mode="simple"].show-left .pane.left { display: flex; }
+  .workspace[data-mode="simple"].show-right {
+    grid-template-columns: minmax(0, 1fr) 336px;
+  }
+  .workspace[data-mode="simple"].show-right .pane.right { display: flex; }
+  .workspace[data-mode="simple"].show-left.show-right {
+    grid-template-columns: 276px minmax(0, 1fr) 336px;
+  }
+  /* Progressive disclosure: hide secondary controls in Simple mode unless toggled */
+  body[data-mode="simple"] .adv-only { display: none !important; }
+  body[data-mode="simple"].show-monitor-tools .monitor-adv-row { display: flex !important; }
+  body[data-mode="simple"] .monitor-adv-row { display: none; }
+  body[data-mode="studio"] .simple-only { display: none !important; }
+  @media (min-width: 961px) {
+    body[data-mode="simple"] #btnScript,
+    body[data-mode="simple"] #btnBrand,
+    body[data-mode="simple"] #btnStock,
+    body[data-mode="simple"] #btnPipelines,
+    body[data-mode="simple"] #btnNewProject,
+    body[data-mode="simple"] header .accent-dots,
+    body[data-mode="simple"] #btnUndo,
+    body[data-mode="simple"] #btnRedo,
+    body[data-mode="simple"] #btnMoveLeft,
+    body[data-mode="simple"] #btnMoveRight {
+      display: none !important;
+    }
   }
 
   .pane {
@@ -1163,7 +1200,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
   }
 </style>
 </head>
-<body>
+<body data-mode="simple">
 <div class="app-shell">
   <!-- TOP CHROME -->
   <header class="topbar">
@@ -1196,6 +1233,18 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
       </div>
     </div>
 
+    <div class="file-menu-wrap hide-mobile">
+      <button class="btn subtle sm" id="btnViewMenu" aria-haspopup="menu" aria-expanded="false">View ▾</button>
+      <div class="file-menu" id="viewMenu" role="menu">
+        <button data-vm="mode-simple"><span>Simple Mode (Default)</span><span class="fm-kbd" id="vmSimpleChk">✓</span></button>
+        <button data-vm="mode-studio"><span>Full Studio Layout</span><span class="fm-kbd" id="vmStudioChk"></span></button>
+        <div class="fm-sep"></div>
+        <button data-vm="toggle-left"><span>Toggle Gates &amp; Project Panel</span></button>
+        <button data-vm="toggle-right"><span>Toggle Shot Inspector Panel</span></button>
+        <button data-vm="toggle-tools"><span>Toggle Monitor Tools</span></button>
+      </div>
+    </div>
+
     <div class="divider-v hide-mobile"></div>
 
     <div class="project-select-wrap">
@@ -1209,7 +1258,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
       <button class="btn subtle" id="btnStock" title="Search NASA, Wikimedia, and Pexels Stock">Stock</button>
       <button class="btn subtle hide-mobile" id="btnPipelines" title="YAML Pipelines &amp; Validator">Pipelines</button>
       <button class="btn subtle" id="btnSettings" title="Settings, Components &amp; System Health">Settings</button>
-      <button class="btn subtle" id="btnMcp" title="MCP Agentic Control Center">MCP <span id="mcpPolicyPill" class="badge accent hide-mobile" style="margin-left:2px;">auto</span></button>
+      <button class="btn subtle" id="btnMcp" title="Connect AI Agents via MCP (Stdio / HTTP JSON-RPC 2.0)">Connect AI <span id="mcpPolicyPill" class="badge accent hide-mobile" style="margin-left:3px;">auto</span></button>
       <button class="btn primary" id="btnRender" title="Render Branded Master MP4 + SRT"><span class="hide-mobile">Render MP4</span><span class="show-mobile">Render</span></button>
 
       <div class="accent-dots" title="Accent Color Preset">
@@ -1223,8 +1272,8 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     </div>
   </header>
 
-  <!-- 3-COLUMN STUDIO WORKSPACE -->
-  <main class="workspace" id="workspace" data-tab="stage">
+  <!-- WORKSPACE (Simple default; Full Studio via View menu) -->
+  <main class="workspace" id="workspace" data-tab="stage" data-mode="simple">
     <!-- LEFT PANE: PROJECT, BRAND SUMMARY, GATES & COST LEDGER -->
     <aside class="pane left">
       <div class="pane-head">
@@ -1344,19 +1393,24 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
               <button id="tabMaster">Master MP4</button>
             </div>
             <div class="row">
-              <label class="row" style="font-size:12px;color:var(--text-soft);cursor:pointer;white-space:nowrap;">
-                <input type="checkbox" id="chkBurnCaptions" checked /> Captions
-              </label>
-              <select class="input" id="selCaptionStyle" style="width:auto;padding:2px 6px;height:26px;font-size:11.5px;" title="Caption burn-in style">
-                <option value="ass">ASS Highlight</option>
-                <option value="classic">Classic Bar</option>
-              </select>
-              <label class="row" style="font-size:12px;color:var(--text-soft);cursor:pointer;white-space:nowrap;">
-                <input type="checkbox" id="chkForceDraft" checked /> Draft
-              </label>
-              <button class="btn sm" id="btnAutoIllustrate" title="Auto-pair stock B-roll or generated visuals to unillustrated shots">Auto-Illustrate</button>
-              <button class="btn sm" id="btnBatchRender" title="Render 16:9, 9:16, and 1:1 masters in one batch">Batch 3-Aspect</button>
-              <button class="btn sm" id="btnRenderDraft">Quick Draft</button>
+              <button class="btn sm subtle simple-only hide-mobile" id="btnToggleLeftDrawer" title="Show/hide Production &amp; Gates panel">Gates ▸</button>
+              <button class="btn sm subtle simple-only hide-mobile" id="btnToggleRightDrawer" title="Show/hide Shot Inspector panel">◂ Inspector</button>
+              <button class="btn sm simple-only" id="btnToggleMonitorTools" title="Show/hide Captions, Auto-Illustrate, Batch &amp; Draft tools">Tools ▾</button>
+              <div class="row monitor-adv-row">
+                <label class="row" style="font-size:12px;color:var(--text-soft);cursor:pointer;white-space:nowrap;">
+                  <input type="checkbox" id="chkBurnCaptions" checked /> Captions
+                </label>
+                <select class="input" id="selCaptionStyle" style="width:auto;padding:2px 6px;height:26px;font-size:11.5px;" title="Caption burn-in style">
+                  <option value="ass">ASS Highlight</option>
+                  <option value="classic">Classic Bar</option>
+                </select>
+                <label class="row" style="font-size:12px;color:var(--text-soft);cursor:pointer;white-space:nowrap;">
+                  <input type="checkbox" id="chkForceDraft" checked /> Draft
+                </label>
+                <button class="btn sm" id="btnAutoIllustrate" title="Auto-pair stock B-roll or generated visuals to unillustrated shots">Auto-Illustrate</button>
+                <button class="btn sm" id="btnBatchRender" title="Render 16:9, 9:16, and 1:1 masters in one batch">Batch 3-Aspect</button>
+                <button class="btn sm" id="btnRenderDraft">Quick Draft</button>
+              </div>
             </div>
           </div>
 
@@ -1644,7 +1698,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
       <span id="sbResolution">1280×720 @ 30fps</span>
       <span id="sbDuration">0.0s</span>
       <span id="sbCost">$0.00</span>
-      <span>Sakuei v0.7.0 · Atomic 22</span>
+      <span>Sakuei v0.8.0 · Atomic 22</span>
     </div>
   </footer>
 
@@ -3774,7 +3828,69 @@ DURATION: 4200`;
     const open = fileMenu.classList.toggle('open');
     btnFileMenu.setAttribute('aria-expanded', open ? 'true' : 'false');
   });
-  document.addEventListener('click', () => closeFileMenu());
+  document.addEventListener('click', () => { closeFileMenu(); closeViewMenu(); });
+
+  // View Menu & Simple (Default) vs Studio Mode
+  const viewMenu = $('viewMenu');
+  const btnViewMenu = $('btnViewMenu');
+  const wsEl = $('workspace');
+  function closeViewMenu() {
+    if (!viewMenu || !btnViewMenu) return;
+    viewMenu.classList.remove('open');
+    btnViewMenu.setAttribute('aria-expanded', 'false');
+  }
+  function applyUiMode(mode) {
+    const m = mode === 'studio' ? 'studio' : 'simple';
+    document.body.dataset.mode = m;
+    wsEl.dataset.mode = m;
+    localStorage.setItem('sakuei_ui_mode', m);
+    if ($('vmSimpleChk')) $('vmSimpleChk').textContent = m === 'simple' ? '✓' : '';
+    if ($('vmStudioChk')) $('vmStudioChk').textContent = m === 'studio' ? '✓' : '';
+    if (m === 'studio') {
+      wsEl.classList.remove('show-left', 'show-right');
+      document.body.classList.remove('show-monitor-tools');
+    }
+  }
+  applyUiMode(localStorage.getItem('sakuei_ui_mode') || 'simple');
+  if (btnViewMenu) {
+    btnViewMenu.addEventListener('click', (e) => {
+      e.stopPropagation();
+      closeFileMenu();
+      const open = viewMenu.classList.toggle('open');
+      btnViewMenu.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+  }
+  if (viewMenu) {
+    viewMenu.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-vm]');
+      if (!b) return;
+      closeViewMenu();
+      const act = b.dataset.vm;
+      if (act === 'mode-simple') applyUiMode('simple');
+      else if (act === 'mode-studio') applyUiMode('studio');
+      else if (act === 'toggle-left') { applyUiMode('simple'); wsEl.classList.toggle('show-left'); }
+      else if (act === 'toggle-right') { applyUiMode('simple'); wsEl.classList.toggle('show-right'); }
+      else if (act === 'toggle-tools') { applyUiMode('simple'); document.body.classList.toggle('show-monitor-tools'); }
+    });
+  }
+  if ($('btnToggleLeftDrawer')) {
+    $('btnToggleLeftDrawer').addEventListener('click', () => {
+      const open = wsEl.classList.toggle('show-left');
+      $('btnToggleLeftDrawer').textContent = open ? '◂ Gates' : 'Gates ▸';
+    });
+  }
+  if ($('btnToggleRightDrawer')) {
+    $('btnToggleRightDrawer').addEventListener('click', () => {
+      const open = wsEl.classList.toggle('show-right');
+      $('btnToggleRightDrawer').textContent = open ? 'Inspector ▸' : '◂ Inspector';
+    });
+  }
+  if ($('btnToggleMonitorTools')) {
+    $('btnToggleMonitorTools').addEventListener('click', () => {
+      const open = document.body.classList.toggle('show-monitor-tools');
+      $('btnToggleMonitorTools').textContent = open ? 'Tools ▴' : 'Tools ▾';
+    });
+  }
   fileMenu.addEventListener('click', (e) => {
     const b = e.target.closest('button[data-fm]');
     if (!b) return;
