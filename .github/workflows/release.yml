@@ -78,59 +78,6 @@ jobs:
           name: sakuei-linux
           path: sakuei-linux-x64.tar.gz
 
-  macos:
-    runs-on: macos-15
-    continue-on-error: true
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v6
-      - name: Install Blood v0.0.25 (macOS arm64)
-        run: |
-          mkdir -p "$RUNNER_TEMP/blood"
-          curl -fsSL "https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-macos-arm64.tar.gz" \
-            | tar -xzf - -C "$RUNNER_TEMP/blood"
-          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
-      - name: Check Blood version
-        run: blood --version
-      - name: Fetch Blood packages
-        run: blood pkg fetch
-      - name: Blood check
-        run: blood check
-      - name: Blood test
-        run: blood test
-      - name: Build sakuei (release)
-        run: blood build --release -o sakuei
-      - name: Smoke test macOS binary (CLI, MCP stdio, HTTP API)
-        run: |
-          set -euo pipefail
-          ./sakuei --help | grep -q -- "--batch"
-          ./sakuei new "macOS Smoke" --brief "Beat one. Beat two." --data ./smoke-macos
-          MCP_OUT=$(printf '%s\n%s\n%s\n' \
-            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
-            '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' \
-            '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"sakuei_estimate_project_cost","arguments":{"project_id":1}}}' \
-            | ./sakuei mcp --data ./smoke-macos)
-          echo "$MCP_OUT" | grep -q '"version":"0.6.0"'
-          echo "$MCP_OUT" | grep -q 'sakuei_render_batch'
-          ./sakuei serve --port 7897 --data ./smoke-macos &
-          SRV_PID=$!
-          trap 'kill $SRV_PID 2>/dev/null || true' EXIT
-          for i in $(seq 1 20); do
-            if curl -fsS http://127.0.0.1:7897/api/health > /tmp/health-mac.json; then break; fi
-            sleep 0.5
-          done
-          grep -q '"version":"0.6.0"' /tmp/health-mac.json
-          rm -rf ./smoke-macos
-      - name: Package macOS archive
-        run: |
-          mkdir -p dist-macos
-          cp sakuei README.md LICENSE dist-macos/
-          tar -czf sakuei-macos-arm64.tar.gz -C dist-macos .
-      - uses: actions/upload-artifact@v7
-        with:
-          name: sakuei-macos
-          path: sakuei-macos-arm64.tar.gz
-
   android:
     runs-on: ubuntu-latest
     steps:
@@ -310,7 +257,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path dist -Force | Out-Null
-          Copy-Item sakuei.exe, windows\launch-sakuei.ps1, windows\setup-windows.ps1, windows\sakuei.iss, README.md, LICENSE dist\
+          Copy-Item sakuei.exe, windows\launch-sakuei.ps1, windows\setup-windows.ps1, windows\sakuei.iss, windows\sakuei.ico, README.md, LICENSE dist\
           Copy-Item windows\README.md dist\README.windows.md
           Compress-Archive -Path dist\* -DestinationPath sakuei-windows-x64.zip -Force
 
@@ -337,7 +284,7 @@ jobs:
           if-no-files-found: warn
 
   release:
-    needs: [linux, macos, windows, android]
+    needs: [linux, windows, android]
     if: always() && startsWith(github.ref, 'refs/tags/v') && needs.linux.result == 'success' && needs.windows.result == 'success' && needs.android.result == 'success'
     runs-on: ubuntu-latest
     steps:
@@ -354,11 +301,6 @@ jobs:
           ASSETS=(sakuei-windows-x64.zip sakuei-linux-x64.tar.gz sakuei-android-debug.apk sakuei-android-release.apk)
           if [ -f sakuei-setup-windows-x64.exe ]; then
             ASSETS+=(sakuei-setup-windows-x64.exe)
-          fi
-          if [ -f sakuei-macos-arm64.tar.gz ]; then
-            ASSETS+=(sakuei-macos-arm64.tar.gz)
-          else
-            echo "Notice: sakuei-macos-arm64.tar.gz not built in this run (GitHub macOS runner capacity); publishing remaining assets."
           fi
           sha256sum "${ASSETS[@]}" > SHA256SUMS.txt
           cat SHA256SUMS.txt

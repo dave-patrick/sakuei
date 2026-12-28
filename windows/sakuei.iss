@@ -20,6 +20,8 @@ DefaultDirName={localappdata}\Programs\Sakuei
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 LicenseFile=..\LICENSE
+SetupIconFile=sakuei.ico
+UninstallDisplayIcon={app}\windows\sakuei.ico
 OutputDir=..\dist
 OutputBaseFilename=sakuei-setup-windows-x64-v{#MyAppVersion}
 Compression=lzma2
@@ -38,15 +40,16 @@ Name: "installdeps"; Description: "Install FFmpeg, eSpeak NG, and Piper neural v
 Source: "..\sakuei.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "launch-sakuei.ps1"; DestDir: "{app}\windows"; Flags: ignoreversion
 Source: "setup-windows.ps1"; DestDir: "{app}\windows"; Flags: ignoreversion
+Source: "sakuei.ico"; DestDir: "{app}\windows"; Flags: ignoreversion
 Source: "README.md"; DestDir: "{app}"; DestName: "README.windows.md"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\{#MyAppName}"; Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\windows\launch-sakuei.ps1"""
-Name: "{group}\{#MyAppName} (LAN - Android Companion)"; Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\windows\launch-sakuei.ps1"" -LanAccess"
-Name: "{group}\Setup Dependencies (FFmpeg + Piper)"; Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -File ""{app}\windows\setup-windows.ps1"""
-Name: "{autodesktop}\{#MyAppName}"; Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\windows\launch-sakuei.ps1"""; Tasks: desktopicon
+Name: "{group}\{#MyAppName}"; Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\windows\launch-sakuei.ps1"""; IconFilename: "{app}\windows\sakuei.ico"
+Name: "{group}\{#MyAppName} (LAN - Android Companion)"; Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\windows\launch-sakuei.ps1"" -LanAccess"; IconFilename: "{app}\windows\sakuei.ico"
+Name: "{group}\Setup Dependencies (FFmpeg + Piper)"; Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -File ""{app}\windows\setup-windows.ps1"""; IconFilename: "{app}\windows\sakuei.ico"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\windows\launch-sakuei.ps1"""; IconFilename: "{app}\windows\sakuei.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -File ""{app}\windows\setup-windows.ps1"""; StatusMsg: "Installing FFmpeg, eSpeak NG, and Piper neural voice..."; Tasks: installdeps; Flags: runhidden waituntilterminated

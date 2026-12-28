@@ -1,3 +1,11 @@
+<p align="center">
+  <img src="branding/sakuei-wordmark.jpg" alt="Sakuei Studio" width="420" />
+</p>
+
+<p align="center">
+  <img src="branding/sakuei-hero.jpg" alt="Sakuei Studio — Agentic Film & Montage Studio" width="900" />
+</p>
+
 # Sakuei (作映)
 
 > **Self-contained, native agentic film & montage studio written in [Blood](https://blood-lang.org), visually aligned with Quantos, with configurable MCP control, Brand Kits, voiceover scripts, ASS word-highlight captions, and FFmpeg H.264/AAC rendering.**
