@@ -125,6 +125,8 @@ pub struct Shot {
     pub sfx_url: str = ""
     pub sfx_volume: i64 = 80
     pub speaker: str = ""
+    pub lock_visual: i64 = 0
+    pub lock_audio: i64 = 0
 }
 
 @derive(sql.Row, std.Json, Eq)
@@ -489,6 +491,8 @@ pub struct CreateShotReq {
     pub sfx_url: str = ""
     pub sfx_volume: i64 = 80
     pub speaker: str = ""
+    pub lock_visual: i64 = 0
+    pub lock_audio: i64 = 0
 }
 
 @derive(std.Json, Eq)
@@ -519,6 +523,15 @@ pub struct UpdateShotReq {
     pub sfx_url: str = ""
     pub sfx_volume: i64 = 80
     pub speaker: str = ""
+    pub lock_visual: i64 = 0
+    pub lock_audio: i64 = 0
+}
+
+@derive(sql.Row, std.Json, Eq)
+pub struct StudioSettingsRow {
+    pub id: i64
+    pub json_data: str
+    pub updated_at: i64
 }
 
 @derive(Eq)

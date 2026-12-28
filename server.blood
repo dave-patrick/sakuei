@@ -54,6 +54,8 @@ priv const R_PROJECT_RENDER_STREAM: u32 = 51u32
 priv const R_NETWORK_INFO: u32 = 52u32
 priv const R_UPDATE_CHECK: u32 = 53u32
 priv const R_UPDATE_APPLY: u32 = 54u32
+priv const R_STUDIO_SETTINGS_GET: u32 = 55u32
+priv const R_STUDIO_SETTINGS_PUT: u32 = 56u32
 
 priv const MAX_UPLOAD_BYTES: u64 = 52_428_800u64
 
@@ -680,6 +682,8 @@ pub layer SakueiApp(data_dir: str): http.App needs {
         b.add(.Get, "/api/network/info", R_NETWORK_INFO)?
         b.add(.Get, "/api/update/check", R_UPDATE_CHECK)?
         b.add(.Post, "/api/update/apply", R_UPDATE_APPLY)?
+        b.add(.Get, "/api/studio/settings", R_STUDIO_SETTINGS_GET)?
+        b.add(.Put, "/api/studio/settings", R_STUDIO_SETTINGS_PUT)?
         b.add(.Post, "/api/projects/{id}/plan", R_PROJECT_PLAN)?
         b.add(.Post, "/api/projects/{id}/script", R_PROJECT_SCRIPT)?
         b.add(.Get, "/api/projects/{id}/brand", R_PROJECT_BRAND_GET)?
@@ -886,7 +890,19 @@ pub layer SakueiApp(data_dir: str): http.App needs {
                 }
             }
             53u32 => http.Response.json(200u16, sakuei.updater.check_latest_release("0.9.1")),
-            54u32 => http.Response.json(200u16, sakuei.updater.apply_update("0.9.1", data_dir)),
+            54u32 => http.Response.json(200u16, sakuei.updater.apply_update("0.9.1", data_dir))
+            55u32 => {
+                let raw = sakuei.store.get_studio_settings_json() catch { e => return err_response(e) }
+                http.Response.text(200u16, move raw).with_content_type("application/json; charset=utf-8")
+            }
+            56u32 => {
+                let raw_bytes = req.body_bytes()
+                let text = std.text.from_utf8_slice(raw_bytes) catch {
+                    _ => return bad_request("Studio settings body must be valid UTF-8 JSON")
+                }
+                let saved = sakuei.store.save_studio_settings_json(text) catch { e => return err_response(e) }
+                http.Response.text(200u16, move saved).with_content_type("application/json; charset=utf-8")
+            },
             _ => http.Response.json(404u16, sakuei.model.ErrorResp { error: "Not found" })
         }
     }
