@@ -558,6 +558,9 @@ pub struct DirectorReq {
     pub model_id: str = "h66"
     pub model_endpoint: str = ""
     pub model_name: str = ""
+    pub api_key_env: str = ""
+    pub temperature: f64 = 0.4
+    pub timeout_s: i64 = 120
     pub house_style: str = ""
     pub pacing: str = "hype"
     pub style: str = "cyan"

@@ -489,17 +489,19 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
         <div class="card-title">Available Options (shown in each video)</div>
         <small style="color:var(--muted); font-size:11px;">Check the harnesses, models, voices, presets, and resolutions you want available when creating or editing videos.</small>
         <div class="field">
-          <label>Harnesses</label>
+          <label>Harnesses <small style="color:var(--muted); font-weight:400;">(click Configure to edit command/args)</small></label>
           <div class="chips" id="cfgHarnesses"></div>
+          <div id="harnessCfgEditor" class="card hidden" style="padding:9px; gap:6px; margin-top:4px; background:var(--bg);"></div>
           <div class="row" style="gap:6px; margin-top:4px;">
             <input class="ctrl" id="addHarnessLabel" placeholder="New harness name (e.g. Goose)" style="flex:1;" />
-            <input class="ctrl" id="addHarnessCmd" placeholder="Command / note (optional)" style="flex:1;" />
+            <input class="ctrl" id="addHarnessCmd" placeholder="CLI command (e.g. goose)" style="flex:1;" />
             <button class="btn" id="btnAddHarness" type="button" style="padding:5px 10px; font-size:11px;">+ Add</button>
           </div>
         </div>
         <div class="field">
-          <label>Models / Providers</label>
+          <label>Models / Providers <small style="color:var(--muted); font-weight:400;">(click Configure to edit URL, model, API key env, timeout)</small></label>
           <div class="chips" id="cfgModels"></div>
+          <div id="modelCfgEditor" class="card hidden" style="padding:9px; gap:6px; margin-top:4px; background:var(--bg);"></div>
           <div class="row" style="gap:6px; margin-top:4px; flex-wrap:wrap;">
             <input class="ctrl" id="addModelLabel" placeholder="Label (e.g. Groq Llama)" style="flex:1; min-width:120px;" />
             <input class="ctrl" id="addModelName" placeholder="Model ID (e.g. llama-3.3-70b)" style="flex:1; min-width:130px;" />
@@ -1317,14 +1319,102 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
   };
 
   // Catalog + Settings
+  function openHarnessEditor(idx) {
+    const item = catalog.harnesses[idx];
+    const box = $("harnessCfgEditor");
+    if (!item) { box.classList.add("hidden"); return; }
+    box.classList.remove("hidden");
+    box.innerHTML = `
+      <div class="row" style="justify-content:space-between;"><strong style="font-size:11px; color:var(--accent);">Configure Harness: ${esc(item.label)}</strong><button type="button" class="att-x" id="closeHarnessEd">×</button></div>
+      <div class="grid-2">
+        <div class="field"><label>Label</label><input class="ctrl" id="hEdLabel" value="${esc(item.label || "")}" /></div>
+        <div class="field"><label>CLI Command</label><input class="ctrl" id="hEdCmd" placeholder="hermes / claude / goose" value="${esc(item.cmd || "")}" /></div>
+        <div class="field"><label>Args</label><input class="ctrl" id="hEdArgs" placeholder="--mcp" value="${esc(item.args || "")}" /></div>
+        <div class="field"><label>MCP URL / Notes</label><input class="ctrl" id="hEdUrl" placeholder="http://127.0.0.1:7842/mcp" value="${esc(item.mcp_url || "")}" /></div>
+      </div>
+      <div class="row" style="justify-content:flex-end; gap:6px;">
+        <button type="button" class="btn primary" id="hEdSave" style="padding:4px 10px; font-size:11px;">Apply</button>
+      </div>
+    `;
+    $("closeHarnessEd").onclick = () => box.classList.add("hidden");
+    $("hEdSave").onclick = () => {
+      item.label = $("hEdLabel").value.trim() || item.label;
+      item.cmd = $("hEdCmd").value.trim();
+      item.args = $("hEdArgs").value.trim();
+      item.mcp_url = $("hEdUrl").value.trim();
+      box.classList.add("hidden");
+      renderCatalogChecks();
+      populateVideoDropdowns();
+      toast(`Updated harness: ${item.label} (click Save Settings to persist)`);
+    };
+  }
+
+  function openModelEditor(idx) {
+    const item = catalog.models[idx];
+    const box = $("modelCfgEditor");
+    if (!item) { box.classList.add("hidden"); return; }
+    box.classList.remove("hidden");
+    box.innerHTML = `
+      <div class="row" style="justify-content:space-between;"><strong style="font-size:11px; color:var(--accent);">Configure Model / Provider: ${esc(item.label)}</strong><button type="button" class="att-x" id="closeModelEd">×</button></div>
+      <div class="grid-2">
+        <div class="field"><label>Label</label><input class="ctrl" id="mEdLabel" value="${esc(item.label || "")}" /></div>
+        <div class="field"><label>Model ID</label><input class="ctrl" id="mEdModel" placeholder="qwen4:35b-a3b" value="${esc(item.model_name || "")}" /></div>
+        <div class="field" style="grid-column:1/-1;"><label>OpenAI-compat Endpoint URL</label><input class="ctrl" id="mEdUrl" placeholder="http://100.112.198.119:8090/v1/chat/completions" value="${esc(item.endpoint || "")}" /></div>
+        <div class="field"><label>API Key Env Var (optional)</label><input class="ctrl" id="mEdKeyEnv" placeholder="OPENROUTER_API_KEY" value="${esc(item.api_key_env || "")}" /></div>
+        <div class="field"><label>Timeout (seconds)</label><input class="ctrl" id="mEdTimeout" type="number" min="10" max="300" value="${esc(item.timeout_s != null ? item.timeout_s : 120)}" /></div>
+        <div class="field"><label>Temperature</label><input class="ctrl" id="mEdTemp" type="number" step="0.1" min="0" max="2" value="${esc(item.temperature != null ? item.temperature : 0.4)}" /></div>
+      </div>
+      <div class="row" style="justify-content:space-between; gap:6px; align-items:center;">
+        <span id="mEdTestOut" style="font-size:10.5px; color:var(--muted);"></span>
+        <div class="row" style="gap:6px;">
+          <button type="button" class="btn" id="mEdTest" style="padding:4px 10px; font-size:11px;">Test</button>
+          <button type="button" class="btn primary" id="mEdSave" style="padding:4px 10px; font-size:11px;">Apply</button>
+        </div>
+      </div>
+    `;
+    $("closeModelEd").onclick = () => box.classList.add("hidden");
+    $("mEdTest").onclick = async () => {
+      const out = $("mEdTestOut");
+      out.style.color = "var(--muted)";
+      out.textContent = "Testing…";
+      try {
+        const res = await api("/api/studio/test-model", "POST", {
+          model_id: item.id,
+          model_endpoint: $("mEdUrl").value.trim(),
+          model_name: $("mEdModel").value.trim(),
+          api_key_env: $("mEdKeyEnv").value.trim(),
+        });
+        out.style.color = res.ok ? "var(--green)" : "var(--danger)";
+        out.textContent = res.message || (res.ok ? "OK" : "Failed");
+      } catch (err) {
+        out.style.color = "var(--danger)";
+        out.textContent = err.message;
+      }
+    };
+    $("mEdSave").onclick = () => {
+      item.label = $("mEdLabel").value.trim() || item.label;
+      item.model_name = $("mEdModel").value.trim();
+      item.endpoint = $("mEdUrl").value.trim();
+      item.api_key_env = $("mEdKeyEnv").value.trim();
+      item.timeout_s = Math.max(10, Math.min(300, parseInt($("mEdTimeout").value, 10) || 120));
+      item.temperature = Math.max(0, Math.min(2, parseFloat($("mEdTemp").value) || 0.4));
+      box.classList.add("hidden");
+      renderCatalogChecks();
+      populateVideoDropdowns();
+      toast(`Updated model: ${item.label} (click Save Settings to persist)`);
+    };
+  }
+
   function renderCatalogChecks() {
     const map = { harnesses: "cfgHarnesses", models: "cfgModels", voices: "cfgVoices", pacing: "cfgPacing", styles: "cfgStyles", res: "cfgRes", fps: "cfgFps" };
     Object.entries(map).forEach(([key, elId]) => {
       const el = $(elId);
+      const editable = key === "harnesses" || key === "models";
       el.innerHTML = (catalog[key] || []).map((item, idx) => `
         <label class="chip" style="display:inline-flex; align-items:center; gap:5px;" title="${esc(item.endpoint || item.cmd || '')}">
           <input type="checkbox" ${item.on ? "checked" : ""} data-cat="${key}" data-idx="${idx}" />
           <span>${esc(item.label)}</span>
+          ${editable ? `<button type="button" class="att-x" data-ed-cat="${key}" data-ed-idx="${idx}" title="Configure" style="font-size:10px; opacity:0.85;">⚙</button>` : ""}
           ${item.custom ? `<button type="button" class="att-x" data-rm-cat="${key}" data-rm-idx="${idx}" title="Remove custom item">×</button>` : ""}
         </label>
       `).join("");
@@ -1332,6 +1422,14 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
         cb.onchange = () => {
           catalog[cb.dataset.cat][+cb.dataset.idx].on = cb.checked;
           populateVideoDropdowns();
+        };
+      });
+      el.querySelectorAll("[data-ed-cat]").forEach((btn) => {
+        btn.onclick = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (btn.dataset.edCat === "harnesses") openHarnessEditor(+btn.dataset.edIdx);
+          else openModelEditor(+btn.dataset.edIdx);
         };
       });
       el.querySelectorAll("[data-rm-cat]").forEach((btn) => {
@@ -1632,6 +1730,9 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
         model_id: isCustomModel ? "custom" : selModelId,
         model_endpoint: (modelObj && modelObj.endpoint) || "",
         model_name: (modelObj && modelObj.model_name) || "",
+        api_key_env: (modelObj && modelObj.api_key_env) || "",
+        temperature: (modelObj && typeof modelObj.temperature === "number") ? modelObj.temperature : 0.4,
+        timeout_s: (modelObj && typeof modelObj.timeout_s === "number") ? modelObj.timeout_s : 120,
         house_style: $("houseStyle").value || "",
         pacing: $("vPacing").value || "hype",
         style: $("vStyle").value || "cyan",

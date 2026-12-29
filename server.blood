@@ -62,6 +62,7 @@ priv const R_SHOT_TAKE_RESTORE: u32 = 59u32
 priv const R_PROJECT_EXPORT_FCPXML: u32 = 60u32
 priv const R_SHOT_MEDIA_GET: u32 = 61u32
 priv const R_SHOT_MEDIA_HEAD: u32 = 62u32
+priv const R_STUDIO_TEST_MODEL: u32 = 63u32
 
 priv const MAX_UPLOAD_BYTES: u64 = 52_428_800u64
 
@@ -744,32 +745,35 @@ priv fn env_or_empty(key: str) -> str needs { std.sys.Env } {
 }
 
 priv fn resolve_director_endpoint(
-    model_id: str,
-    custom_ep: str,
-    custom_model: str,
+    req: sakuei.model.DirectorReq,
 ) -> (str, str, str) needs { std.sys.Env } {
-    if model_id == "h66" {
+    let custom_key = if !req.api_key_env.trim().is_empty() { env_or_empty(req.api_key_env.trim()) } else { "" }
+    if !req.model_endpoint.trim().is_empty() {
+        let ep = req.model_endpoint.trim()
+        let url = if ep.ends_with("/chat/completions") { ep } else { "${ep}/chat/completions" }
+        let m = if !req.model_name.trim().is_empty() { req.model_name.trim() } else { "qwen4:35b-a3b" }
+        let k = if !custom_key.is_empty() { custom_key } else { env_or_empty("OPENAI_API_KEY") }
+        return (url, m, k)
+    }
+    if req.model_id == "h66" {
         let custom_h66 = env_or_empty("SAKUEI_H66_URL")
         let ep = if !custom_h66.is_empty() { custom_h66 } else { "http://192.168.0.3:8090/v1/chat/completions" }
-        return (ep, "qwen4:35b-a3b", "")
+        let m = if !req.model_name.trim().is_empty() { req.model_name.trim() } else { "qwen4:35b-a3b" }
+        return (ep, m, custom_key)
     }
-    if model_id == "ollama" {
-        let m = if !custom_model.trim().is_empty() { custom_model.trim() } else { "qwen3:8b" }
-        return ("http://127.0.0.1:11434/v1/chat/completions", m, "")
+    if req.model_id == "ollama" {
+        let m = if !req.model_name.trim().is_empty() { req.model_name.trim() } else { "qwen3:8b" }
+        return ("http://127.0.0.1:11434/v1/chat/completions", m, custom_key)
     }
-    if model_id == "openrouter" {
-        let m = if !custom_model.trim().is_empty() { custom_model.trim() } else { "google/gemini-2.5-flash" }
-        return ("https://openrouter.ai/api/v1/chat/completions", m, env_or_empty("OPENROUTER_API_KEY"))
+    if req.model_id == "openrouter" {
+        let m = if !req.model_name.trim().is_empty() { req.model_name.trim() } else { "google/gemini-2.5-flash" }
+        let k = if !custom_key.is_empty() { custom_key } else { env_or_empty("OPENROUTER_API_KEY") }
+        return ("https://openrouter.ai/api/v1/chat/completions", m, k)
     }
-    if model_id == "gemini" {
-        let m = if !custom_model.trim().is_empty() { custom_model.trim() } else { "gemini-2.5-flash" }
-        return ("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", m, env_or_empty("GEMINI_API_KEY"))
-    }
-    if model_id == "custom" && !custom_ep.trim().is_empty() {
-        let ep = custom_ep.trim()
-        let url = if ep.ends_with("/chat/completions") { ep } else { "${ep}/chat/completions" }
-        let m = if !custom_model.trim().is_empty() { custom_model.trim() } else { "qwen4:35b-a3b" }
-        return (url, m, env_or_empty("OPENAI_API_KEY"))
+    if req.model_id == "gemini" {
+        let m = if !req.model_name.trim().is_empty() { req.model_name.trim() } else { "gemini-2.5-flash" }
+        let k = if !custom_key.is_empty() { custom_key } else { env_or_empty("GEMINI_API_KEY") }
+        return ("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", m, k)
     }
     ("", "", "")
 }
@@ -801,23 +805,26 @@ priv struct DirectorLlmCall {
     sys_prompt: str
     user_prompt: str
     tmp_path: str
+    temperature: f64
+    timeout_s: i64
 }
 
 priv fn call_director_llm(
     call: DirectorLlmCall,
 ) -> str needs { std.sys.Process, std.sys.Fs } fails { sakuei.model.SakueiError } {
+    let eff_timeout = if call.timeout_s >= 10 && call.timeout_s <= 300 { call.timeout_s } else { 120 }
     let body = std.json.encode(ChatReq {
         model: call.model_name.clone()
         messages: [
             ChatMsg { role: "system", content: call.sys_prompt.clone() },
             ChatMsg { role: "user", content: call.user_prompt.clone() },
         ]
-        temperature: 0.4
+        temperature: call.temperature
     })
     let cmd = std.sys.command("curl")
     std.sys.arg(mut cmd, "-fsSL")
     std.sys.arg(mut cmd, "--max-time")
-    std.sys.arg(mut cmd, "45")
+    std.sys.arg(mut cmd, "${eff_timeout}")
     std.sys.arg(mut cmd, "-X")
     std.sys.arg(mut cmd, "POST")
     std.sys.arg(mut cmd, call.url)
@@ -881,7 +888,7 @@ priv fn handle_direct_project(
         }
     }
 
-    let (ep_url, ep_model, api_key) = resolve_director_endpoint(body.model_id, body.model_endpoint, body.model_name)
+    let (ep_url, ep_model, api_key) = resolve_director_endpoint(body.clone())
     let att_note = if body.attachments.is_empty() { "" } else { "Attachments: ${std.json.encode(body.attachments)}" }
     let sys_prompt = "You are Sakuei AI Director. Return ONLY a JSON array of shot objects with keys: title, voiceover, visual_prompt, motion (zoom_in|zoom_out|pan_left|pan_right|static), transition (cut|fade|wipeleft|wiperight|smoothleft|smoothright|slideup|circleopen), duration_ms (integer 1500..10000). House style: ${body.house_style}. Pacing: ${body.pacing}. Style: ${body.style}."
     let user_prompt = "Project: ${proj.title}\nMode: ${body.mode}\nPrompt: ${body.prompt}\n${att_note}"
@@ -889,7 +896,7 @@ priv fn handle_direct_project(
     let summary = ""
     let scenes: Vec<sakuei.model.ScriptSceneSpec> = []
 
-    if !ep_url.is_empty() && (body.model_id == "h66" || body.model_id == "ollama" || body.model_id == "custom" || !api_key.is_empty()) {
+    if !ep_url.is_empty() && (body.model_id == "h66" || body.model_id == "ollama" || body.model_id == "custom" || !body.model_endpoint.trim().is_empty() || !api_key.is_empty()) {
         let tmp_path = std.path.join(data_dir, "director_resp_${id}.json")
         match (try call_director_llm(DirectorLlmCall {
             url: ep_url
@@ -898,6 +905,8 @@ priv fn handle_direct_project(
             sys_prompt: sys_prompt
             user_prompt: user_prompt
             tmp_path: tmp_path
+            temperature: body.temperature
+            timeout_s: body.timeout_s
         })) {
             .Ok(content) => {
                 let arr_txt = extract_json_array(content)
@@ -1002,6 +1011,38 @@ priv fn handle_direct_project(
     })
 }
 
+priv fn handle_test_model(
+    req: http.Request,
+) -> http.Response needs { std.sys.Process, std.sys.Env } {
+    let body = decode_json_body<sakuei.model.DirectorReq>(req) catch { e => return err_response(e) }
+    let (ep_url, ep_model, api_key) = resolve_director_endpoint(body)
+    if ep_url.is_empty() {
+        return http.Response.json(400u16, sakuei.model.OkResp { ok: false, message: "No endpoint URL configured for this model/provider." })
+    }
+    let models_url = ep_url.replace("/chat/completions", "/models")
+    let cmd = std.sys.command("curl")
+    std.sys.arg(mut cmd, "-fsSL")
+    std.sys.arg(mut cmd, "--max-time")
+    std.sys.arg(mut cmd, "8")
+    std.sys.arg(mut cmd, models_url)
+    if !api_key.is_empty() {
+        std.sys.arg(mut cmd, "-H")
+        std.sys.arg(mut cmd, "Authorization: Bearer ${api_key}")
+    }
+    let res = std.sys.Process.run_status(cmd) catch {
+        err => return http.Response.json(200u16, sakuei.model.OkResp { ok: false, message: "curl failed: ${err}" })
+    }
+    let ok = match res.status {
+        .Code { code } => code == 0u8
+        _ => false
+    }
+    if ok {
+        http.Response.json(200u16, sakuei.model.OkResp { ok: true, message: "Reachable: ${models_url} (model: ${ep_model})" })
+    } else {
+        http.Response.json(200u16, sakuei.model.OkResp { ok: false, message: "Unreachable: ${res.stderr.trim()}" })
+    }
+}
+
 /// Main HTTP application layer serving Sakuei Studio (Desktop, Android PWA, Web),
 /// JSON REST API, MCP HTTP endpoint (`/mcp`), binary uploads, Brand Kits/Presets, Piper voices, and media files.
 pub layer SakueiApp(data_dir: str): http.App needs {
@@ -1061,6 +1102,7 @@ pub layer SakueiApp(data_dir: str): http.App needs {
         b.add(.Get, "/api/projects/{id}/export/fcpxml", R_PROJECT_EXPORT_FCPXML)?
         b.add(.Get, "/api/projects/{id}/shots/{shot_id}/media", R_SHOT_MEDIA_GET)?
         b.add(.Head, "/api/projects/{id}/shots/{shot_id}/media", R_SHOT_MEDIA_HEAD)?
+        b.add(.Post, "/api/studio/test-model", R_STUDIO_TEST_MODEL)?
         b.add(.Post, "/api/projects/{id}/plan", R_PROJECT_PLAN)?
         b.add(.Post, "/api/projects/{id}/script", R_PROJECT_SCRIPT)?
         b.add(.Get, "/api/projects/{id}/brand", R_PROJECT_BRAND_GET)?
@@ -1301,7 +1343,8 @@ pub layer SakueiApp(data_dir: str): http.App needs {
                 http.Response.text(200u16, move xml).with_content_type("application/xml; charset=utf-8")
             }
             61u32 => handle_shot_media(req, data_dir)
-            62u32 => handle_shot_media(req, data_dir),
+            62u32 => handle_shot_media(req, data_dir)
+            63u32 => handle_test_model(req),
             _ => http.Response.json(404u16, sakuei.model.ErrorResp { error: "Not found" })
         }
     }
