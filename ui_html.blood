@@ -65,12 +65,15 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
   .btn.ghost:hover { color: var(--text); background: var(--panel-2); }
 
   /* Workspace */
-  .workspace { flex: 1; display: grid; grid-template-columns: 1fr 390px; min-height: 0; }
+  .workspace { flex: 1; display: grid; grid-template-columns: 1fr 390px; min-height: 0; transition: grid-template-columns 0.16s ease; }
+  .workspace.dock-collapsed { grid-template-columns: 1fr 0px; }
+  .workspace.dock-collapsed .dock { display: none; }
   .stage { display: flex; flex-direction: column; padding: 14px 16px; gap: 12px; min-width: 0; min-height: 0; overflow-y: auto; }
 
-  /* 1. Main Preview Window */
+  /* 1. Main Preview Window (vertically resizable) */
   .preview-wrap {
-    flex: 1;
+    flex: 0 0 auto;
+    height: 300px;
     background: #070b12;
     border: 1px solid var(--border);
     border-radius: 14px;
@@ -80,8 +83,13 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     justify-content: center;
     position: relative;
     overflow: hidden;
-    min-height: 220px;
+    resize: vertical;
+    min-height: 150px;
+    max-height: 75vh;
   }
+  .collapse-btn { border: 1px solid var(--border); background: var(--panel-2); color: var(--muted); font-size: 10px; line-height: 1; padding: 3px 6px; border-radius: 5px; cursor: pointer; }
+  .collapse-btn:hover { color: var(--text); border-color: var(--accent); }
+  .panel-collapsed > :not(.tl-head):not(.shots-head) { display: none !important; }
   .preview-glow { position: absolute; width: 420px; height: 420px; border-radius: 50%; background: radial-gradient(circle, rgba(120,182,255,0.22), transparent 68%); pointer-events: none; }
   .preview-media { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; z-index: 1; transform-origin: center center; }
   .preview-media.motion-zoom_in { animation: pvZoomIn 6s ease-out infinite alternate; }
@@ -282,11 +290,22 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
   .toast.show { opacity: 1; }
   .toast.err { background: #3b101d; border-color: var(--danger); }
 
+  @media (max-width: 1180px) {
+    .workspace { grid-template-columns: 1fr 330px; }
+    .shots { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
   @media (max-width: 980px) {
     body { overflow-y: auto; height: auto; }
-    .workspace { grid-template-columns: 1fr; }
+    .topbar { flex-wrap: wrap; height: auto; padding: 8px 12px; gap: 6px; }
+    .workspace, .workspace.dock-collapsed { grid-template-columns: 1fr; }
     .shots { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .dock { border-left: none; border-top: 1px solid var(--border); }
+    .preview-wrap { height: 240px; }
+  }
+  @media (max-width: 600px) {
+    .shots { grid-template-columns: 1fr; }
+    .grid-2 { grid-template-columns: 1fr; }
+    .proj-select { max-width: 100%; flex: 1; }
   }
 </style>
 </head>
@@ -299,11 +318,12 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
   <button class="btn ghost" id="btnSaveTemplate" title="Save this video's style, pacing, transitions &amp; resolution as a reusable template">Save Template</button>
   <button class="btn ghost" id="btnExportFcpxml" title="Export timeline as Final Cut Pro XML (.fcpxml) for DaVinci Resolve / Premiere">Export FCPXML</button>
   <div class="spacer"></div>
+  <button class="btn ghost" id="btnToggleDock" title="Show/hide AI Director panel">AI Director ›</button>
   <button class="btn ghost" id="btnOpenSettings">Settings</button>
   <button class="btn primary" id="btnRender">Render MP4</button>
 </header>
 
-<main class="workspace">
+<main class="workspace" id="workspace">
   <section class="stage">
     <!-- 1. MAIN PREVIEW WINDOW -->
     <div class="preview-wrap">
@@ -324,9 +344,10 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     </div>
 
     <!-- 2. TIMELINE (BELOW MAIN WINDOW, ABOVE SHOTS) -->
-    <div class="timeline-bar">
+    <div class="timeline-bar" id="timelinePanel">
       <div class="tl-head">
         <div class="tl-controls">
+          <button class="collapse-btn" id="btnCollapseTl" title="Collapse/expand Timeline">▾</button>
           <button class="tl-play" id="btnPlay">▶ Play</button>
           <strong>Timeline</strong>
           <span id="tlTime">0.0s / 0.0s</span>
@@ -352,9 +373,12 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     </div>
 
     <!-- 3. STORYBOARD SHOTS -->
-    <div class="shots-panel">
+    <div class="shots-panel" id="shotsPanel">
       <div class="shots-head">
-        <strong>Storyboard Shots</strong>
+        <div class="row" style="gap:6px;">
+          <button class="collapse-btn" id="btnCollapseShots" title="Collapse/expand Storyboard Shots">▾</button>
+          <strong>Storyboard Shots</strong>
+        </div>
         <div class="row" style="gap:8px;">
           <span id="shotsSummary">0 shots · 0.0s</span>
           <button class="btn" id="btnAddShot" type="button" style="padding:3px 9px; font-size:11px;">+ Add Shot</button>
@@ -2223,6 +2247,31 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     populateVideoDropdowns();
     await loadProjects();
   }
+
+  // Collapsible panels (persisted in localStorage)
+  function initCollapse(btnId, panelId, key, isDock) {
+    const btn = $(btnId);
+    const panel = $(panelId);
+    const apply = (collapsed) => {
+      if (isDock) {
+        panel.classList.toggle("dock-collapsed", collapsed);
+        btn.textContent = collapsed ? "‹ AI Director" : "AI Director ›";
+      } else {
+        panel.classList.toggle("panel-collapsed", collapsed);
+        btn.textContent = collapsed ? "▸" : "▾";
+      }
+    };
+    const saved = localStorage.getItem(key) === "1";
+    apply(saved);
+    btn.onclick = () => {
+      const next = isDock ? !panel.classList.contains("dock-collapsed") : !panel.classList.contains("panel-collapsed");
+      localStorage.setItem(key, next ? "1" : "0");
+      apply(next);
+    };
+  }
+  initCollapse("btnCollapseTl", "timelinePanel", "sakuei_col_tl", false);
+  initCollapse("btnCollapseShots", "shotsPanel", "sakuei_col_shots", false);
+  initCollapse("btnToggleDock", "workspace", "sakuei_col_dock", true);
 
   bootstrap();
 })();
