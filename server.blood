@@ -201,7 +201,7 @@ priv fn handle_health(data_dir: str) -> http.Response needs {
     http.Response.json(200u16, sakuei.model.HealthResp {
         ok: true
         app: "Sakuei Studio"
-        version: "0.9.2"
+        version: "0.9.3"
         ffmpeg_available: ff_ok
         ffmpeg_version: move ff_ver
         espeak_available: espeak_ok
@@ -1238,8 +1238,8 @@ pub layer SakueiApp(data_dir: str): http.App needs {
                     .None => http.Response.json(200u16, sakuei.mdns.build_network_info("127.0.0.1", 7842, false, "manual-lan"))
                 }
             }
-            53u32 => http.Response.json(200u16, sakuei.updater.check_latest_release("0.9.2")),
-            54u32 => http.Response.json(200u16, sakuei.updater.apply_update("0.9.2", data_dir))
+            53u32 => http.Response.json(200u16, sakuei.updater.check_latest_release("0.9.3")),
+            54u32 => http.Response.json(200u16, sakuei.updater.apply_update("0.9.3", data_dir))
             55u32 => {
                 let raw = sakuei.store.get_studio_settings_json() catch { e => return err_response(e) }
                 http.Response.text(200u16, move raw).with_content_type("application/json; charset=utf-8")

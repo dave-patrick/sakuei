@@ -14,8 +14,8 @@ android {
         applicationId = "com.atomic22.sakuei"
         minSdk = 24
         targetSdk = 34
-        versionCode = 13
-        versionName = "0.9.2"
+        versionCode = 14
+        versionName = "0.9.3"
     }
 
     signingConfigs {
