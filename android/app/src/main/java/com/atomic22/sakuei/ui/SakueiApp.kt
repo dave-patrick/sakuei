@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.DragIndicator
@@ -40,13 +41,13 @@ import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -97,6 +98,7 @@ import java.util.Locale
 fun SakueiApp(
     holder: SakueiStateHolder,
     onPickFile: () -> Unit,
+    onToggleRecordVo: () -> Unit,
     onOpenLanDiscovery: () -> Unit,
     onSaveServerUrl: (String) -> Unit
 ) {
@@ -207,7 +209,7 @@ fun SakueiApp(
                 SakueiTab.Shots -> ShotsTabContent(state, holder)
                 SakueiTab.Preview -> PreviewTabContent(state, holder)
                 SakueiTab.Director -> DirectorTabContent(state, holder) { showModelDialog = true }
-                SakueiTab.Files -> FilesTabContent(state, holder, onPickFile)
+                SakueiTab.Files -> FilesTabContent(state, holder, onPickFile, onToggleRecordVo)
             }
         }
     }
@@ -224,6 +226,8 @@ fun SakueiApp(
                 showSettingsDialog = false
                 onOpenLanDiscovery()
             },
+            onTogglePro = { holder.setProMode(it) },
+            onResetSignature = { holder.resetSignature() },
             onSaveStudio = { settings, mcp ->
                 holder.saveSettings(settings, mcp)
                 showSettingsDialog = false
@@ -740,7 +744,7 @@ private fun ShotStoryboardCard(
                         text = "AUD",
                         bg = if (shot.lockAudio != 0) SakueiColors.VoEmeraldBg else SakueiColors.SurfaceElevated,
                         fg = if (shot.lockAudio != 0) SakueiColors.VoEmerald else SakueiColors.TextSecondary,
-                        icon = Icons.Default.VolumeUp,
+                        icon = Icons.AutoMirrored.Filled.VolumeUp,
                         onClick = onToggleAudLock
                     )
                     ChipPill(shot.transition.replaceFirstChar { it.uppercase() }, SakueiColors.SurfaceElevated, SakueiColors.TextSecondary)
@@ -839,6 +843,46 @@ private fun PreviewTabContent(state: SakueiUiState, holder: SakueiStateHolder) {
                     Text("FCPXML")
                 }
             }
+            if (state.proMode) {
+                OutlinedButton(onClick = { holder.trimActiveShotSilence() }) {
+                    Text("Trim Silence")
+                }
+                OutlinedButton(onClick = { holder.loadTranscript() }) {
+                    Text("Load Transcript")
+                }
+                if (state.transcript.isNotEmpty()) {
+                    Card(
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = SakueiColors.Surface),
+                        border = BorderStroke(1.dp, SakueiColors.Outline)
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Transcript (tap to mark cut)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            state.transcript.forEach { seg ->
+                                val marked = state.markedRemoveShots.contains(seg.shotId)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { holder.toggleRemoveShotInTranscript(seg.shotId) }
+                                ) {
+                                    Checkbox(checked = marked, onCheckedChange = { holder.toggleRemoveShotInTranscript(seg.shotId) })
+                                    Text(
+                                        "[${formatTimecode(seg.startMs)}] ${seg.title}: ${seg.text}",
+                                        fontSize = 11.sp,
+                                        color = if (marked) Color(0xFFF87171) else SakueiColors.TextPrimary
+                                    )
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = { holder.applyTranscriptCut(stripFillers = true) }) {
+                                    Text("Cut + Strip Fillers", fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -890,6 +934,22 @@ private fun DirectorTabContent(
             }
         }
 
+        if (state.availableSkills.isNotEmpty()) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                state.availableSkills.forEach { sk ->
+                    val active = state.selectedSkills.contains(sk.slug)
+                    FilterChip(
+                        selected = active,
+                        onClick = { holder.toggleSkill(sk.slug) },
+                        label = { Text("/${sk.slug}", fontSize = 11.sp) }
+                    )
+                }
+            }
+        }
+
         if (state.attachedFiles.isNotEmpty()) {
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -913,6 +973,11 @@ private fun DirectorTabContent(
             modifier = Modifier.fillMaxWidth(),
             minLines = 4
         )
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = state.reviewDiff, onCheckedChange = { holder.setReviewDiff(it) })
+            Text("Review diff before applying", fontSize = 12.sp, color = SakueiColors.TextSecondary)
+        }
 
         Button(
             onClick = { holder.runDirector() },
@@ -939,12 +1004,41 @@ private fun DirectorTabContent(
             ) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     ChipPill("✓ ${res.usedModel}", SakueiColors.VoEmeraldBg, SakueiColors.VoEmerald)
-                    Text(res.summary, fontSize = 13.sp, color = SakueiColors.TextPrimary)
-                    Text(
-                        "Updated ${res.updatedShots} shot(s), skipped ${res.skippedLocked} locked.",
-                        fontSize = 11.sp,
-                        color = SakueiColors.TextSecondary
-                    )
+                    if (res.dryRun && res.proposed.isNotEmpty()) {
+                        Text("Review ${res.proposed.size} proposed shot(s):", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        res.proposed.forEachIndexed { idx, sc ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { holder.toggleProposalIndex(idx) }
+                            ) {
+                                Checkbox(
+                                    checked = state.selectedProposalIndices.contains(idx),
+                                    onCheckedChange = { holder.toggleProposalIndex(idx) }
+                                )
+                                Column {
+                                    Text("${idx + 1}. ${sc.title} (${formatSec(sc.durationMs)} · ${sc.transition})", fontSize = 12.sp)
+                                    Text(sc.voiceover, fontSize = 11.sp, color = SakueiColors.TextSecondary, maxLines = 2)
+                                }
+                            }
+                        }
+                        Button(onClick = { holder.applyProposedBatch() }) {
+                            Text("Apply Selected")
+                        }
+                    } else {
+                        Text(res.summary, fontSize = 13.sp, color = SakueiColors.TextPrimary)
+                        Text(
+                            "Updated ${res.updatedShots} shot(s), skipped ${res.skippedLocked} locked.",
+                            fontSize = 11.sp,
+                            color = SakueiColors.TextSecondary
+                        )
+                        if (state.lastBatchId > 0L) {
+                            OutlinedButton(onClick = { holder.undoLastBatch() }) {
+                                Text("Undo Last Batch")
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -955,7 +1049,8 @@ private fun DirectorTabContent(
 private fun FilesTabContent(
     state: SakueiUiState,
     holder: SakueiStateHolder,
-    onPickFile: () -> Unit
+    onPickFile: () -> Unit,
+    onToggleRecordVo: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -963,6 +1058,57 @@ private fun FilesTabContent(
             .padding(bottom = 86.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            FilterChip(
+                selected = state.filesSubTab == "project",
+                onClick = { holder.setFilesSubTab("project") },
+                label = { Text("Project") }
+            )
+            FilterChip(
+                selected = state.filesSubTab == "library",
+                onClick = { holder.setFilesSubTab("library") },
+                label = { Text("Library") }
+            )
+            Spacer(Modifier.weight(1f))
+            OutlinedButton(onClick = onToggleRecordVo) {
+                Text(if (state.isRecordingVo) "■ Stop" else "● Rec VO", color = Color(0xFFFCA5A5))
+            }
+        }
+
+        if (state.filesSubTab == "library") {
+            OutlinedTextField(
+                value = state.libraryQuery,
+                onValueChange = { holder.searchLibrary(it) },
+                label = { Text("Search past projects...") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                itemsIndexed(state.mediaLibrary) { _, item ->
+                    val attached = state.attachedFiles.contains(item.path)
+                    Card(
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = SakueiColors.Surface),
+                        border = BorderStroke(1.dp, if (attached) SakueiColors.PrimaryBlue else SakueiColors.Outline),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { holder.toggleAttachFile(item.path) }
+                    ) {
+                        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Folder, contentDescription = null, tint = Color(0xFFA78BFA))
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(item.filename, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                Text("${item.projectTitle} · ${item.mediaKind}", fontSize = 11.sp, color = SakueiColors.TextSecondary)
+                            }
+                            Text(if (attached) "Attached" else "Attach", fontSize = 11.sp, color = SakueiColors.PrimaryBlue)
+                        }
+                    }
+                }
+            }
+            return@Column
+        }
+
         Button(
             onClick = onPickFile,
             colors = ButtonDefaults.buttonColors(containerColor = SakueiColors.PrimaryBlue, contentColor = SakueiColors.OnPrimaryDark),
@@ -975,7 +1121,7 @@ private fun FilesTabContent(
 
         if (state.uploadedFiles.isEmpty()) {
             Text(
-                "No files uploaded in this session. Tap Add File to upload media to the active project.",
+                "No files uploaded in this session. Tap Add File or Rec VO.",
                 color = SakueiColors.TextSecondary,
                 fontSize = 13.sp
             )
@@ -1020,6 +1166,8 @@ private fun ServerAndSettingsDialog(
     onDismiss: () -> Unit,
     onSaveServer: (String) -> Unit,
     onScanLan: () -> Unit,
+    onTogglePro: (Boolean) -> Unit,
+    onResetSignature: () -> Unit,
     onSaveStudio: (com.atomic22.sakuei.data.StudioSettingsState, com.atomic22.sakuei.data.McpConfig) -> Unit
 ) {
     var url by remember { mutableStateOf(state.serverUrl) }
@@ -1041,6 +1189,10 @@ private fun ServerAndSettingsDialog(
                     OutlinedButton(onClick = onScanLan) { Text("Discover LAN") }
                     Button(onClick = { onSaveServer(url) }) { Text("Connect") }
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Pro Mode (Transcript + Trim)", modifier = Modifier.weight(1f), fontSize = 13.sp)
+                    Switch(checked = state.proMode, onCheckedChange = onTogglePro)
+                }
                 OutlinedTextField(value = houseStyle, onValueChange = { houseStyle = it }, label = { Text("House Style") }, minLines = 2)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Allow Cloud Providers", modifier = Modifier.weight(1f), fontSize = 13.sp)
@@ -1049,6 +1201,23 @@ private fun ServerAndSettingsDialog(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Allow Destructive MCP", modifier = Modifier.weight(1f), fontSize = 13.sp)
                     Switch(checked = allowDestructive, onCheckedChange = { allowDestructive = it })
+                }
+                Text("Editing Signature", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Text(
+                    "${state.editingSignature.approvedCount} approved · ${state.editingSignature.preferredTransition} · ${state.editingSignature.preferredMotion} · ${state.editingSignature.avgDurationMs}ms",
+                    fontSize = 11.sp,
+                    color = SakueiColors.TextSecondary
+                )
+                OutlinedButton(onClick = onResetSignature) { Text("Reset Signature") }
+                if (state.localModels.isNotEmpty()) {
+                    Text("Local Models", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    state.localModels.forEach { m ->
+                        Text(
+                            "${if (m.available) "✓" else "○"} ${m.name} (${m.kind})",
+                            fontSize = 11.sp,
+                            color = if (m.available) SakueiColors.VoEmerald else SakueiColors.TextSecondary
+                        )
+                    }
                 }
             }
         },

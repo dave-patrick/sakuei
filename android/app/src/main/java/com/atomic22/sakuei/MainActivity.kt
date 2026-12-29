@@ -1,11 +1,15 @@
 package com.atomic22.sakuei
 
+import android.Manifest
 import android.app.AlertDialog
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Color
+import android.media.MediaRecorder
 import android.net.Uri
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.widget.ArrayAdapter
@@ -13,12 +17,14 @@ import android.widget.ListView
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import com.atomic22.sakuei.data.SakueiApiClient
 import com.atomic22.sakuei.ui.SakueiApp
 import com.atomic22.sakuei.ui.SakueiStateHolder
 import com.atomic22.sakuei.ui.theme.SakueiTheme
+import java.io.File
 
 /**
  * Native Jetpack Compose (Material 3 Dark) Android companion app for Sakuei Studio (v0.9.3).
@@ -28,6 +34,14 @@ class MainActivity : AppCompatActivity() {
 
     private var nsdManager: NsdManager? = null
     private val activeDiscoveryListeners: MutableList<NsdManager.DiscoveryListener> = mutableListOf()
+    private var mediaRecorder: MediaRecorder? = null
+    private var recordingFile: File? = null
+
+    private val audioPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) startVoiceRecording()
+    }
 
     private lateinit var apiClient: SakueiApiClient
     private lateinit var stateHolder: SakueiStateHolder
@@ -63,6 +77,7 @@ class MainActivity : AppCompatActivity() {
                 SakueiApp(
                     holder = stateHolder,
                     onPickFile = { filePickerLauncher.launch(arrayOf("*/*")) },
+                    onToggleRecordVo = { toggleVoiceRecording() },
                     onOpenLanDiscovery = { showLanDiscoveryDialog() },
                     onSaveServerUrl = { raw -> connectToUrl(raw) }
                 )
@@ -74,7 +89,56 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         stopLanDiscovery()
+        runCatching { mediaRecorder?.release() }
         super.onDestroy()
+    }
+
+    private fun toggleVoiceRecording() {
+        if (mediaRecorder != null) {
+            stopAndUploadVoiceRecording()
+            return
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        startVoiceRecording()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun startVoiceRecording() {
+        try {
+            val out = File(cacheDir, "sakuei_vo_${System.currentTimeMillis()}.m4a")
+            val rec = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(this) else MediaRecorder()
+            rec.setAudioSource(MediaRecorder.AudioSource.MIC)
+            rec.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            rec.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            rec.setOutputFile(out.absolutePath)
+            rec.prepare()
+            rec.start()
+            mediaRecorder = rec
+            recordingFile = out
+            stateHolder.setRecordingVo(true)
+        } catch (_: Exception) {
+            mediaRecorder = null
+            recordingFile = null
+            stateHolder.setRecordingVo(false)
+        }
+    }
+
+    private fun stopAndUploadVoiceRecording() {
+        val file = recordingFile
+        try {
+            mediaRecorder?.stop()
+        } catch (_: Exception) {
+        }
+        runCatching { mediaRecorder?.release() }
+        mediaRecorder = null
+        recordingFile = null
+        stateHolder.setRecordingVo(false)
+        if (file != null && file.exists() && file.length() > 0) {
+            stateHolder.uploadFile(file.name, file.readBytes())
+        }
     }
 
     private fun connectToUrl(rawUrl: String) {

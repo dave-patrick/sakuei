@@ -2,14 +2,19 @@ package com.atomic22.sakuei.ui
 
 import com.atomic22.sakuei.data.DirectorRequest
 import com.atomic22.sakuei.data.DirectorResponse
+import com.atomic22.sakuei.data.EditingSignature
+import com.atomic22.sakuei.data.LocalModelStatus
 import com.atomic22.sakuei.data.McpConfig
+import com.atomic22.sakuei.data.MediaLibraryItem
 import com.atomic22.sakuei.data.ProjectBundle
 import com.atomic22.sakuei.data.ProjectSummary
 import com.atomic22.sakuei.data.RenderProgress
 import com.atomic22.sakuei.data.SakueiApiClient
 import com.atomic22.sakuei.data.ShotItem
 import com.atomic22.sakuei.data.ShotTake
+import com.atomic22.sakuei.data.SkillInfo
 import com.atomic22.sakuei.data.StudioSettingsState
+import com.atomic22.sakuei.data.TranscriptSegment
 import com.atomic22.sakuei.data.UploadedFileItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -46,6 +51,20 @@ data class SakueiUiState(
     val directorConfig: DirectorRequest = DirectorRequest(),
     val directorBusy: Boolean = false,
     val lastDirectorResult: DirectorResponse? = null,
+    val reviewDiff: Boolean = false,
+    val selectedProposalIndices: Set<Int> = emptySet(),
+    val lastBatchId: Long = 0L,
+    val availableSkills: List<SkillInfo> = emptyList(),
+    val selectedSkills: List<String> = emptyList(),
+    val editingSignature: EditingSignature = EditingSignature(),
+    val localModels: List<LocalModelStatus> = emptyList(),
+    val mediaLibrary: List<MediaLibraryItem> = emptyList(),
+    val libraryQuery: String = "",
+    val filesSubTab: String = "project",
+    val transcript: List<TranscriptSegment> = emptyList(),
+    val markedRemoveShots: Set<Long> = emptySet(),
+    val isRecordingVo: Boolean = false,
+    val proMode: Boolean = false,
     val attachedFiles: List<String> = emptyList(),
     val uploadedFiles: List<UploadedFileItem> = emptyList(),
     val shotTakes: List<ShotTake> = emptyList(),
@@ -98,6 +117,15 @@ class SakueiStateHolder(
                 }
                 runCatching { api.getMcpConfig() }.onSuccess { m ->
                     _state.update { it.copy(mcpConfig = m) }
+                }
+                runCatching { api.listSkills() }.onSuccess { sk ->
+                    _state.update { it.copy(availableSkills = sk) }
+                }
+                runCatching { api.getSignature() }.onSuccess { sig ->
+                    _state.update { it.copy(editingSignature = sig) }
+                }
+                runCatching { api.getLocalModels() }.onSuccess { lm ->
+                    _state.update { it.copy(localModels = lm) }
                 }
             } catch (e: Exception) {
                 _state.update {
@@ -323,7 +351,9 @@ class SakueiStateHolder(
             mode = _state.value.directorMode,
             prompt = prompt,
             houseStyle = _state.value.studioSettings.houseStyle,
-            attachments = _state.value.attachedFiles
+            attachments = _state.value.attachedFiles,
+            skills = _state.value.selectedSkills,
+            dryRun = _state.value.reviewDiff
         )
         scope.launch {
             _state.update { it.copy(directorBusy = true) }
@@ -333,8 +363,10 @@ class SakueiStateHolder(
                         it.copy(
                             directorBusy = false,
                             lastDirectorResult = resp,
-                            activeBundle = resp.bundle ?: it.activeBundle,
-                            statusMessage = "Updated ${resp.updatedShots} shot(s) via ${resp.usedModel}"
+                            lastBatchId = resp.batchId,
+                            selectedProposalIndices = resp.proposed.indices.toSet(),
+                            activeBundle = if (resp.dryRun) it.activeBundle else (resp.bundle ?: it.activeBundle),
+                            statusMessage = if (resp.dryRun) "Review ${resp.proposed.size} proposed shot(s)" else "Updated ${resp.updatedShots} shot(s) via ${resp.usedModel}"
                         )
                     }
                 }
@@ -469,5 +501,135 @@ class SakueiStateHolder(
     fun shotMediaUrl(shot: ShotItem): String {
         val pid = _state.value.activeBundle?.project?.id ?: return ""
         return api.shotMediaUrl(pid, shot.id)
+    }
+
+    fun setReviewDiff(enabled: Boolean) {
+        _state.update { it.copy(reviewDiff = enabled) }
+    }
+
+    fun toggleProposalIndex(index: Int) {
+        _state.update {
+            val next = if (it.selectedProposalIndices.contains(index)) {
+                it.selectedProposalIndices - index
+            } else {
+                it.selectedProposalIndices + index
+            }
+            it.copy(selectedProposalIndices = next)
+        }
+    }
+
+    fun applyProposedBatch() {
+        val pid = _state.value.activeBundle?.project?.id ?: return
+        val batchId = _state.value.lastBatchId
+        if (batchId <= 0L) return
+        val selected = _state.value.selectedProposalIndices.sorted()
+        val cfg = _state.value.directorConfig
+        scope.launch {
+            _state.update { it.copy(directorBusy = true) }
+            runCatching {
+                api.applyDirectorBatch(pid, batchId, selected, cfg.autoVoice, cfg.voiceProvider, cfg.voice)
+            }.onSuccess { resp ->
+                _state.update {
+                    it.copy(
+                        directorBusy = false,
+                        lastDirectorResult = resp,
+                        activeBundle = resp.bundle ?: it.activeBundle,
+                        statusMessage = resp.summary
+                    )
+                }
+            }.onFailure { e ->
+                _state.update { it.copy(directorBusy = false, statusMessage = "Apply failed: ${e.message}") }
+            }
+        }
+    }
+
+    fun undoLastBatch() {
+        val pid = _state.value.activeBundle?.project?.id ?: return
+        scope.launch {
+            runCatching { api.undoDirectorBatch(pid, _state.value.lastBatchId) }
+                .onSuccess { bundle ->
+                    _state.update {
+                        it.copy(activeBundle = bundle, lastBatchId = 0L, statusMessage = "Reverted last batch")
+                    }
+                }
+                .onFailure { e -> _state.update { it.copy(statusMessage = "Undo failed: ${e.message}") } }
+        }
+    }
+
+    fun toggleSkill(slug: String) {
+        _state.update {
+            val next = if (it.selectedSkills.contains(slug)) it.selectedSkills - slug else it.selectedSkills + slug
+            it.copy(selectedSkills = next)
+        }
+    }
+
+    fun resetSignature() {
+        scope.launch {
+            runCatching { api.resetSignature() }
+                .onSuccess { sig ->
+                    _state.update { it.copy(editingSignature = sig, statusMessage = "Signature reset") }
+                }
+        }
+    }
+
+    fun setProMode(enabled: Boolean) {
+        _state.update { it.copy(proMode = enabled) }
+    }
+
+    fun setFilesSubTab(tab: String) {
+        _state.update { it.copy(filesSubTab = tab) }
+        if (tab == "library") searchLibrary(_state.value.libraryQuery)
+    }
+
+    fun searchLibrary(query: String) {
+        _state.update { it.copy(libraryQuery = query) }
+        scope.launch {
+            runCatching { api.searchMediaLibrary(query) }
+                .onSuccess { items -> _state.update { it.copy(mediaLibrary = items) } }
+        }
+    }
+
+    fun loadTranscript() {
+        val pid = _state.value.activeBundle?.project?.id ?: return
+        scope.launch {
+            runCatching { api.getTranscript(pid) }
+                .onSuccess { segs -> _state.update { it.copy(transcript = segs, markedRemoveShots = emptySet()) } }
+        }
+    }
+
+    fun toggleRemoveShotInTranscript(shotId: Long) {
+        _state.update {
+            val next = if (it.markedRemoveShots.contains(shotId)) it.markedRemoveShots - shotId else it.markedRemoveShots + shotId
+            it.copy(markedRemoveShots = next)
+        }
+    }
+
+    fun applyTranscriptCut(stripFillers: Boolean) {
+        val pid = _state.value.activeBundle?.project?.id ?: return
+        scope.launch {
+            runCatching { api.editTranscript(pid, _state.value.markedRemoveShots.toList(), stripFillers) }
+                .onSuccess { bundle ->
+                    _state.update { it.copy(activeBundle = bundle, markedRemoveShots = emptySet(), statusMessage = "Transcript cut applied") }
+                    loadTranscript()
+                }
+                .onFailure { e -> _state.update { it.copy(statusMessage = "Transcript edit failed: ${e.message}") } }
+        }
+    }
+
+    fun trimActiveShotSilence() {
+        val pid = _state.value.activeBundle?.project?.id ?: return
+        val shot = _state.value.activeShot ?: return
+        scope.launch {
+            runCatching { api.trimShotSilence(pid, shot.id) }
+                .onSuccess {
+                    loadProject(pid)
+                    _state.update { it.copy(statusMessage = "Trimmed silence on ${shot.title}") }
+                }
+                .onFailure { e -> _state.update { it.copy(statusMessage = "Trim failed: ${e.message}") } }
+        }
+    }
+
+    fun setRecordingVo(recording: Boolean) {
+        _state.update { it.copy(isRecordingVo = recording) }
     }
 }

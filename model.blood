@@ -568,6 +568,9 @@ pub struct DirectorReq {
     pub auto_voice: bool = true
     pub voice_provider: str = "espeak-ng"
     pub voice: str = ""
+    pub dry_run: bool = false
+    pub skills: Vec<str> = []
+    pub use_signature: bool = true
 }
 
 @derive(std.Json, Eq)
@@ -578,6 +581,133 @@ pub struct DirectorResp {
     pub updated_shots: i64
     pub skipped_locked: i64
     pub bundle: ProjectBundle
+    pub batch_id: i64 = 0
+    pub dry_run: bool = false
+    pub proposed: Vec<ScriptSceneSpec> = []
+}
+
+@derive(sql.Row, std.Json, Eq)
+pub struct DirectorBatch {
+    pub id: i64
+    pub project_id: i64
+    pub used_model: str
+    pub summary: str
+    pub prev_shots_json: str
+    pub proposed_scenes_json: str
+    pub applied: i64
+    pub created_at: i64
+}
+
+@derive(std.Json, Eq)
+pub struct ApplyDirectorBatchReq {
+    pub batch_id: i64
+    pub selected_indices: Vec<i64> = []
+    pub auto_voice: bool = true
+    pub voice_provider: str = "espeak-ng"
+    pub voice: str = ""
+}
+
+@derive(Copy, std.Json, Eq)
+pub struct UndoDirectorBatchReq {
+    pub batch_id: i64 = 0
+}
+
+@derive(std.Json, Eq)
+pub struct SkillInfo {
+    pub slug: str
+    pub name: str
+    pub description: str
+    pub body: str
+    pub source: str
+}
+
+@derive(std.Json, Eq)
+pub struct SaveSkillReq {
+    pub slug: str
+    pub name: str = ""
+    pub description: str = ""
+    pub body: str
+}
+
+@derive(sql.Row, std.Json, Eq)
+pub struct EditingSignature {
+    pub preferred_transition: str = "cut"
+    pub preferred_motion: str = "zoom_in"
+    pub avg_duration_ms: i64 = 3500
+    pub preferred_voice: str = "en-us"
+    pub notes: str = ""
+    pub approved_count: i64 = 0
+    pub updated_at: i64 = 0
+}
+
+@derive(sql.Row, std.Json, Eq)
+pub struct MediaLibraryItem {
+    pub id: i64
+    pub project_id: i64
+    pub project_title: str
+    pub filename: str
+    pub media_kind: str
+    pub path: str
+    pub url: str
+    pub tags: str
+    pub transcript: str
+    pub duration_ms: i64
+    pub size_bytes: i64
+    pub created_at: i64
+}
+
+@derive(std.Json, Eq)
+pub struct TagMediaReq {
+    pub tags: str = ""
+    pub transcript: str = ""
+}
+
+@derive(Eq)
+pub struct IndexMediaReq {
+    pub project_id: i64
+    pub filename: str
+    pub media_kind: str
+    pub path: str
+    pub url: str
+    pub duration_ms: i64
+    pub size_bytes: i64
+}
+
+@derive(std.Json, Eq)
+pub struct TranscriptSegment {
+    pub shot_id: i64
+    pub order_index: i64
+    pub title: str
+    pub text: str
+    pub start_ms: i64
+    pub end_ms: i64
+    pub duration_ms: i64
+    pub has_audio: bool
+}
+
+@derive(std.Json, Eq)
+pub struct TranscriptEditReq {
+    pub remove_shot_ids: Vec<i64> = []
+    pub strip_fillers: bool = false
+}
+
+@derive(std.Json, Eq)
+pub struct LocalModelStatus {
+    pub id: str
+    pub name: str
+    pub kind: str
+    pub available: bool
+    pub detail: str
+}
+
+@derive(std.Json, Eq)
+pub struct ActiveJobInfo {
+    pub project_id: i64
+    pub project_title: str
+    pub stage: str
+    pub percent: i64
+    pub message: str
+    pub updated_at: i64
 }
 
 @derive(Eq)

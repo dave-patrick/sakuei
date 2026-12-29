@@ -83,7 +83,19 @@ data class DirectorRequest(
     val attachments: List<String> = emptyList(),
     val autoVoice: Boolean = true,
     val voiceProvider: String = "espeak-ng",
-    val voice: String = "en-us"
+    val voice: String = "en-us",
+    val dryRun: Boolean = false,
+    val skills: List<String> = emptyList(),
+    val useSignature: Boolean = true
+)
+
+data class ProposedScene(
+    val title: String = "",
+    val voiceover: String = "",
+    val caption: String = "",
+    val motion: String = "zoom_in",
+    val transition: String = "fade",
+    val durationMs: Long = 3500L
 )
 
 data class DirectorResponse(
@@ -92,7 +104,65 @@ data class DirectorResponse(
     val summary: String,
     val updatedShots: Int,
     val skippedLocked: Int,
-    val bundle: ProjectBundle? = null
+    val bundle: ProjectBundle? = null,
+    val batchId: Long = 0L,
+    val dryRun: Boolean = false,
+    val proposed: List<ProposedScene> = emptyList()
+)
+
+data class SkillInfo(
+    val slug: String,
+    val name: String,
+    val description: String = "",
+    val body: String = "",
+    val source: String = "builtin"
+)
+
+data class EditingSignature(
+    val preferredTransition: String = "cut",
+    val preferredMotion: String = "zoom_in",
+    val avgDurationMs: Long = 3500L,
+    val preferredVoice: String = "en-us",
+    val approvedCount: Int = 0
+)
+
+data class MediaLibraryItem(
+    val id: Long,
+    val projectId: Long,
+    val projectTitle: String,
+    val filename: String,
+    val mediaKind: String,
+    val path: String,
+    val tags: String = "",
+    val durationMs: Long = 0L,
+    val sizeBytes: Long = 0L
+)
+
+data class TranscriptSegment(
+    val shotId: Long,
+    val orderIndex: Int,
+    val title: String,
+    val text: String,
+    val startMs: Long,
+    val endMs: Long,
+    val durationMs: Long,
+    val hasAudio: Boolean
+)
+
+data class LocalModelStatus(
+    val id: String,
+    val name: String,
+    val kind: String,
+    val available: Boolean,
+    val detail: String
+)
+
+data class ActiveJobInfo(
+    val projectId: Long,
+    val projectTitle: String,
+    val stage: String,
+    val percent: Int,
+    val message: String
 )
 
 data class RenderProgress(

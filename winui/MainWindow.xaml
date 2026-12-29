@@ -49,7 +49,18 @@
                 </Button>
             </StackPanel>
 
-            <TextBlock x:Name="BackendStatusText" Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,12,0" FontSize="11" Foreground="#94A3B8" TextTrimming="CharacterEllipsis" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" VerticalAlignment="Center" Margin="0,0,12,0">
+                <Button x:Name="JobsPillButton" Click="JobsPillButton_Click" Visibility="Collapsed" Background="#1E293B" BorderBrush="#38BDF8" BorderThickness="1" CornerRadius="10" Padding="8,2">
+                    <TextBlock x:Name="JobsPillText" Text="1 job" FontSize="11" Foreground="#7DD3FC" />
+                </Button>
+                <Border Background="#0E1218" BorderBrush="#263042" BorderThickness="1" CornerRadius="7" Padding="2">
+                    <StackPanel Orientation="Horizontal" Spacing="2">
+                        <Button x:Name="SimpleModeButton" Content="Simple" Click="WorkspaceModeButton_Click" Tag="simple" FontSize="11" Padding="9,3" Background="#253145" Foreground="#F8FAFC" CornerRadius="5" BorderThickness="0" />
+                        <Button x:Name="ProModeButton" Content="Pro" Click="WorkspaceModeButton_Click" Tag="pro" FontSize="11" Padding="9,3" Background="Transparent" Foreground="#94A3B8" CornerRadius="5" BorderThickness="0" />
+                    </StackPanel>
+                </Border>
+                <TextBlock x:Name="BackendStatusText" VerticalAlignment="Center" FontSize="11" Foreground="#94A3B8" TextTrimming="CharacterEllipsis" MaxWidth="150" />
+            </StackPanel>
 
             <Button x:Name="RenderMp4Button" Grid.Column="2" Click="RenderMp4Button_Click" Background="#38BDF8" Foreground="#062033" FontWeight="SemiBold" CornerRadius="8" Padding="14,6" VerticalAlignment="Center">
                 <StackPanel Orientation="Horizontal" Spacing="6">
@@ -120,11 +131,21 @@
                         </Grid>
 
                         <!-- Metadata Strip -->
-                        <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="14">
-                            <TextBlock x:Name="MetaResolutionText" Text="1280×720" FontSize="11" Foreground="#94A3B8" />
-                            <TextBlock x:Name="MetaFpsText" Text="24 FPS" FontSize="11" Foreground="#94A3B8" />
-                            <TextBlock x:Name="MetaVoiceText" Text="Voiceover: espeak-ng" FontSize="11" Foreground="#94A3B8" />
-                            <TextBlock x:Name="MetaProviderText" Text="" FontSize="11" Foreground="#64748B" />
+                        <StackPanel Grid.Row="2" Spacing="6">
+                            <StackPanel Orientation="Horizontal" Spacing="14">
+                                <TextBlock x:Name="MetaResolutionText" Text="1280×720" FontSize="11" Foreground="#94A3B8" />
+                                <TextBlock x:Name="MetaFpsText" Text="24 FPS" FontSize="11" Foreground="#94A3B8" />
+                                <TextBlock x:Name="MetaVoiceText" Text="Voiceover: espeak-ng" FontSize="11" Foreground="#94A3B8" />
+                                <TextBlock x:Name="MetaProviderText" Text="" FontSize="11" Foreground="#64748B" />
+                            </StackPanel>
+                            <!-- Pro Bar (hidden in Simple mode) -->
+                            <StackPanel x:Name="ProControlsBar" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
+                                <Button x:Name="TranscriptButton" Content="Transcript" Click="TranscriptButton_Click" FontSize="11" Padding="9,3" CornerRadius="6" />
+                                <Button x:Name="TrimSilenceButton" Content="Trim Silence" Click="TrimSilenceButton_Click" FontSize="11" Padding="9,3" CornerRadius="6" />
+                                <TextBlock Text="BGM" FontSize="11" Foreground="#94A3B8" VerticalAlignment="Center" Margin="6,0,0,0" />
+                                <Slider x:Name="BgmVolumeSlider" Width="80" Minimum="0" Maximum="100" Value="25" VerticalAlignment="Center" />
+                                <TextBlock x:Name="ProLufsText" Text="-14 LUFS" FontSize="11" Foreground="#64748B" VerticalAlignment="Center" />
+                            </StackPanel>
                         </StackPanel>
                     </Grid>
                 </Border>
@@ -227,13 +248,17 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                <FontIcon Glyph="&#xE8B7;" FontSize="13" Foreground="#94A3B8" />
-                                <TextBlock x:Name="FilesHeaderText" Text="Files (0)" FontSize="13" FontWeight="SemiBold" Foreground="#E2E8F0" />
-                                <TextBlock Text="Drag any file into AI Director" FontSize="11" Foreground="#64748B" VerticalAlignment="Center" />
+                                <Button x:Name="FilesTabProjectButton" Content="Project Files (0)" Click="FilesTabButton_Click" Tag="project" FontSize="12" Padding="8,3" Background="#253145" Foreground="#F8FAFC" CornerRadius="6" BorderThickness="0" />
+                                <Button x:Name="FilesTabLibraryButton" Content="Media Library" Click="FilesTabButton_Click" Tag="library" FontSize="12" Padding="8,3" Background="Transparent" Foreground="#94A3B8" CornerRadius="6" BorderThickness="0" />
+                                <TextBox x:Name="LibrarySearchBox" Width="170" FontSize="11" PlaceholderText="Search past projects..." Visibility="Collapsed" KeyDown="LibrarySearchBox_KeyDown" />
                             </StackPanel>
-                            <Button x:Name="FilesCollapseButton" Grid.Column="1" Click="FilesCollapseButton_Click" Padding="6,4" Background="Transparent" BorderThickness="0">
-                                <FontIcon x:Name="FilesChevronIcon" Glyph="&#xE70E;" FontSize="12" Foreground="#94A3B8" />
-                            </Button>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <Button x:Name="RecScreenButton" Content="● Rec Screen" Click="RecScreenButton_Click" FontSize="11" Padding="8,3" CornerRadius="6" Background="#1E1B24" BorderBrush="#7F1D1D" BorderThickness="1" Foreground="#FCA5A5" />
+                                <Button x:Name="RecMicButton" Content="● Mic" Click="RecMicButton_Click" FontSize="11" Padding="8,3" CornerRadius="6" Background="#1E1B24" BorderBrush="#7F1D1D" BorderThickness="1" Foreground="#FCA5A5" />
+                                <Button x:Name="FilesCollapseButton" Click="FilesCollapseButton_Click" Padding="6,4" Background="Transparent" BorderThickness="0">
+                                    <FontIcon x:Name="FilesChevronIcon" Glyph="&#xE70E;" FontSize="12" Foreground="#94A3B8" />
+                                </Button>
+                            </StackPanel>
                         </Grid>
 
                         <ScrollViewer x:Name="FilesTrayContent" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
@@ -322,9 +347,12 @@
                                         </ItemsPanelTemplate>
                                     </ItemsControl.ItemsPanel>
                                 </ItemsControl>
-                                <TextBox x:Name="DirectorPromptBox" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="96" MaxHeight="160" PlaceholderText="Ask AI Director to edit script, add visual clips, or generate voiceover..." Background="Transparent" BorderThickness="0" AllowDrop="True" DragOver="PromptDropZone_DragOver" Drop="PromptDropZone_Drop" />
-                                <Grid>
-                                    <TextBlock Text="Drop files here to attach" FontSize="11" Foreground="#475569" VerticalAlignment="Center" />
+                                <TextBox x:Name="DirectorPromptBox" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="96" MaxHeight="160" PlaceholderText="Ask AI Director... (type / for skills)" Background="Transparent" BorderThickness="0" AllowDrop="True" DragOver="PromptDropZone_DragOver" Drop="PromptDropZone_Drop" TextChanged="DirectorPromptBox_TextChanged" />
+                                <Grid ColumnSpacing="6">
+                                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <Button x:Name="SkillPickerButton" Content="/ Skill" Click="SkillPickerButton_Click" FontSize="11" Padding="8,4" CornerRadius="6" Background="#1C222E" Foreground="#C4B5FD" BorderThickness="0" />
+                                        <CheckBox x:Name="ReviewDiffCheck" Content="Review diff" FontSize="11" MinWidth="0" VerticalAlignment="Center" />
+                                    </StackPanel>
                                     <Button x:Name="SendDirectorButton" Content="Send" HorizontalAlignment="Right" Click="SendDirectorButton_Click" Background="#253145" Foreground="#F8FAFC" CornerRadius="6" Padding="14,5" />
                                 </Grid>
                             </StackPanel>
@@ -338,6 +366,12 @@
                                         <TextBlock x:Name="DirectorModelBadge" Text="✓ ready" FontSize="11" Foreground="#4ADE80" />
                                     </Border>
                                     <TextBlock x:Name="DirectorSummaryText" Text="Select a project and enter a direction prompt, or click Build / Update Video to generate shots and voiceover." FontSize="12.5" Foreground="#CBD5E1" TextWrapping="Wrap" LineHeight="18" />
+                                    <!-- Inline Proposal Diff (visible only when dry_run returns proposed scenes) -->
+                                    <StackPanel x:Name="ProposalDiffPanel" Spacing="6" Visibility="Collapsed" />
+                                    <StackPanel x:Name="ProposalActionsPanel" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
+                                        <Button x:Name="ApplySelectedButton" Content="Apply Selected" Click="ApplySelectedButton_Click" Background="#38BDF8" Foreground="#062033" FontSize="11" Padding="10,5" CornerRadius="6" />
+                                    </StackPanel>
+                                    <Button x:Name="UndoBatchButton" Content="Undo Last Batch" Click="UndoBatchButton_Click" Visibility="Collapsed" FontSize="11" Padding="10,4" CornerRadius="6" Background="#1C222E" Foreground="#FBBF24" />
                                 </StackPanel>
                             </Border>
                         </ScrollViewer>

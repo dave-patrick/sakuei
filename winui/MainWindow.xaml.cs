@@ -23,7 +23,11 @@ public sealed partial class MainWindow : Window
     private readonly SakueiProcessManager _processManager;
     private readonly ObservableCollection<ProjectSummary> _projects = [];
     private readonly List<LocalFileEntry> _files = [];
+    private readonly List<MediaLibraryItem> _libraryItems = [];
     private readonly List<string> _attachments = [];
+    private readonly List<string> _selectedSkills = [];
+    private readonly List<SkillInfo> _availableSkills = [];
+    private readonly List<CheckBox> _proposalChecks = [];
     private readonly DirectorModelChoice _modelChoice = new();
 
     private StudioSettingsWrapper _studioSettings = new();
@@ -31,6 +35,12 @@ public sealed partial class MainWindow : Window
     private ProjectBundle? _currentBundle;
     private int _selectedShotIndex = -1;
     private string _directorMode = "direction";
+    private string _filesTab = "project";
+    private bool _proMode;
+    private long _lastBatchId;
+    private System.Diagnostics.Process? _recProcess;
+    private string? _recTempPath;
+    private string _recKind = "";
     private bool _filesExpanded = true;
     private bool _isPlaying;
     private bool _isDraggingSplitter;
@@ -104,8 +114,16 @@ public sealed partial class MainWindow : Window
 
         try { _studioSettings = await _api.GetStudioSettingsAsync(); } catch { }
         try { _mcpConfig = await _api.GetMcpConfigAsync(); } catch { }
+        try
+        {
+            var skills = await _api.ListSkillsAsync();
+            _availableSkills.Clear();
+            _availableSkills.AddRange(skills);
+        }
+        catch { }
 
         await ReloadProjectsAsync();
+        await RefreshJobsAsync();
     }
 
     private async Task ReloadProjectsAsync(long? selectId = null)
@@ -777,17 +795,30 @@ public sealed partial class MainWindow : Window
                 TimeoutS = _modelChoice.TimeoutS,
                 HouseStyle = _studioSettings.HouseStyle,
                 Attachments = [.. _attachments],
+                Skills = [.. _selectedSkills],
+                DryRun = ReviewDiffCheck.IsChecked == true,
                 AutoVoice = _modelChoice.AutoVoice,
                 VoiceProvider = _modelChoice.VoiceProvider,
                 Voice = _modelChoice.Voice
             });
 
+            _lastBatchId = resp.BatchId;
             DirectorModelBadge.Text = $"✓ {resp.UsedModel}";
-            DirectorSummaryText.Text = $"{resp.Summary}\nUpdated {resp.UpdatedShots} shot(s), skipped {resp.SkippedLocked} locked.";
-            _currentBundle = resp.Bundle;
-            if (_selectedShotIndex >= _currentBundle.Shots.Count) _selectedShotIndex = _currentBundle.Shots.Count - 1;
-            if (_selectedShotIndex < 0 && _currentBundle.Shots.Count > 0) _selectedShotIndex = 0;
-            RenderUiFromBundle();
+            if (resp.DryRun && resp.Proposed.Count > 0)
+            {
+                DirectorSummaryText.Text = $"Review {resp.Proposed.Count} proposed shot(s) — uncheck any to skip:";
+                ShowProposalDiff(resp.Proposed);
+            }
+            else
+            {
+                HideProposalDiff();
+                DirectorSummaryText.Text = $"{resp.Summary}\nUpdated {resp.UpdatedShots} shot(s), skipped {resp.SkippedLocked} locked.";
+                UndoBatchButton.Visibility = resp.BatchId > 0 ? Visibility.Visible : Visibility.Collapsed;
+                _currentBundle = resp.Bundle;
+                if (_selectedShotIndex >= _currentBundle.Shots.Count) _selectedShotIndex = _currentBundle.Shots.Count - 1;
+                if (_selectedShotIndex < 0 && _currentBundle.Shots.Count > 0) _selectedShotIndex = 0;
+                RenderUiFromBundle();
+            }
         }
         catch (Exception ex)
         {
@@ -883,8 +914,45 @@ public sealed partial class MainWindow : Window
     private void RebuildFilesTray()
     {
         FileChipsPanel.Children.Clear();
-        FilesHeaderText.Text = $"Files ({_files.Count})";
+        FilesTabProjectButton.Content = $"Project Files ({_files.Count})";
 
+        if (_filesTab == "library")
+        {
+            AddFilesButton.Visibility = Visibility.Collapsed;
+            foreach (var lib in _libraryItems)
+            {
+                var item = lib;
+                var chip = new Border
+                {
+                    CanDrag = true,
+                    Background = new SolidColorBrush(ColorHelper.FromArgb(255, 24, 30, 44)),
+                    BorderBrush = new SolidColorBrush(ColorHelper.FromArgb(255, 167, 139, 250)),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(8),
+                    Padding = new Thickness(10, 6, 10, 6),
+                    Child = new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        Spacing = 6,
+                        Children =
+                        {
+                            new FontIcon { Glyph = "\uE8B7", FontSize = 12, Foreground = new SolidColorBrush(ColorHelper.FromArgb(255, 196, 181, 253)) },
+                            new TextBlock { Text = $"{item.Filename} ({item.ProjectTitle})", FontSize = 12, Foreground = new SolidColorBrush(ColorHelper.FromArgb(255, 226, 232, 240)) }
+                        }
+                    }
+                };
+                chip.DragStarting += (_, args) =>
+                {
+                    args.Data.SetText(item.Path);
+                    args.Data.RequestedOperation = DataPackageOperation.Copy;
+                };
+                chip.DoubleTapped += (_, _) => AddAttachment(item.Path);
+                FileChipsPanel.Children.Add(chip);
+            }
+            return;
+        }
+
+        AddFilesButton.Visibility = Visibility.Visible;
         foreach (var entry in _files)
         {
             var item = entry;
@@ -942,6 +1010,41 @@ public sealed partial class MainWindow : Window
     private void RebuildAttachmentsUi()
     {
         AttachmentsList.Items.Clear();
+        foreach (var sk in _selectedSkills)
+        {
+            var slug = sk;
+            var rm = new Button
+            {
+                Content = "×",
+                FontSize = 10,
+                Padding = new Thickness(4, 0, 4, 0),
+                Background = new SolidColorBrush(Colors.Transparent),
+                BorderThickness = new Thickness(0)
+            };
+            rm.Click += (_, _) =>
+            {
+                _selectedSkills.Remove(slug);
+                RebuildAttachmentsUi();
+            };
+            AttachmentsList.Items.Add(new Border
+            {
+                Background = new SolidColorBrush(ColorHelper.FromArgb(255, 46, 16, 101)),
+                BorderBrush = new SolidColorBrush(ColorHelper.FromArgb(255, 167, 139, 250)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(8, 2, 4, 2),
+                Child = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 4,
+                    Children =
+                    {
+                        new TextBlock { Text = $"/{slug}", FontSize = 11, Foreground = new SolidColorBrush(ColorHelper.FromArgb(255, 221, 214, 254)), VerticalAlignment = VerticalAlignment.Center },
+                        rm
+                    }
+                }
+            });
+        }
         foreach (var att in _attachments)
         {
             var value = att;
@@ -1116,5 +1219,361 @@ public sealed partial class MainWindow : Window
     {
         _isDraggingSplitter = false;
         PreviewSplitter.ReleasePointerCapture(e.Pointer);
+    }
+
+    private void WorkspaceModeButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button btn || btn.Tag is not string mode) return;
+        _proMode = mode == "pro";
+        ProControlsBar.Visibility = _proMode ? Visibility.Visible : Visibility.Collapsed;
+        SimpleModeButton.Background = new SolidColorBrush(_proMode ? Colors.Transparent : ColorHelper.FromArgb(255, 37, 49, 69));
+        SimpleModeButton.Foreground = new SolidColorBrush(_proMode ? ColorHelper.FromArgb(255, 148, 163, 184) : Colors.White);
+        ProModeButton.Background = new SolidColorBrush(_proMode ? ColorHelper.FromArgb(255, 37, 49, 69) : Colors.Transparent);
+        ProModeButton.Foreground = new SolidColorBrush(_proMode ? Colors.White : ColorHelper.FromArgb(255, 148, 163, 184));
+        if (_currentBundle is not null)
+        {
+            ProLufsText.Text = $"{_currentBundle.Project.LoudnormLufs} LUFS";
+            BgmVolumeSlider.Value = _currentBundle.Project.BgMusicVolume;
+        }
+    }
+
+    private async Task RefreshJobsAsync()
+    {
+        try
+        {
+            var jobs = await _api.GetJobsAsync();
+            var active = jobs.Where(j => j.Percent < 100).ToList();
+            if (active.Count > 0)
+            {
+                JobsPillText.Text = $"{active.Count} job(s)";
+                JobsPillButton.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                JobsPillButton.Visibility = Visibility.Collapsed;
+            }
+        }
+        catch { }
+    }
+
+    private async void JobsPillButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var jobs = await _api.GetJobsAsync();
+            var text = jobs.Count == 0
+                ? "No active background jobs."
+                : string.Join("\n", jobs.Select(j => $"{j.ProjectTitle}: {j.Percent}% ({j.Stage}) — {j.Message}"));
+            var dlg = new ContentDialog
+            {
+                Title = "Background Jobs",
+                Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap },
+                CloseButtonText = "Close",
+                XamlRoot = RootGrid.XamlRoot
+            };
+            await dlg.ShowAsync();
+        }
+        catch { }
+    }
+
+    private void SkillPickerButton_Click(object sender, RoutedEventArgs e) => ShowSkillFlyout();
+
+    private void DirectorPromptBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (DirectorPromptBox.Text == "/")
+        {
+            ShowSkillFlyout();
+        }
+    }
+
+    private void ShowSkillFlyout()
+    {
+        var flyout = new MenuFlyout();
+        if (_availableSkills.Count == 0)
+        {
+            flyout.Items.Add(new MenuFlyoutItem { Text = "No skills loaded", IsEnabled = false });
+        }
+        else
+        {
+            foreach (var sk in _availableSkills)
+            {
+                var slug = sk.Slug;
+                var item = new MenuFlyoutItem { Text = $"/{slug} — {sk.Name}" };
+                item.Click += (_, _) =>
+                {
+                    if (!_selectedSkills.Contains(slug))
+                    {
+                        _selectedSkills.Add(slug);
+                        RebuildAttachmentsUi();
+                    }
+                    if (DirectorPromptBox.Text == "/") DirectorPromptBox.Text = "";
+                };
+                flyout.Items.Add(item);
+            }
+        }
+        flyout.ShowAt(SkillPickerButton);
+    }
+
+    private void ShowProposalDiff(List<ScriptSceneSpec> proposed)
+    {
+        ProposalDiffPanel.Children.Clear();
+        _proposalChecks.Clear();
+        for (var i = 0; i < proposed.Count; i++)
+        {
+            var sc = proposed[i];
+            var cb = new CheckBox
+            {
+                IsChecked = true,
+                Tag = i,
+                Content = new StackPanel
+                {
+                    Spacing = 1,
+                    Children =
+                    {
+                        new TextBlock { Text = $"{i + 1}. {sc.Title} ({sc.DurationMs / 1000.0:0.0}s · {sc.Transition})", FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap },
+                        new TextBlock { Text = sc.Voiceover, FontSize = 11, Foreground = new SolidColorBrush(ColorHelper.FromArgb(255, 148, 163, 184)), TextWrapping = TextWrapping.Wrap, MaxLines = 2 }
+                    }
+                }
+            };
+            _proposalChecks.Add(cb);
+            ProposalDiffPanel.Children.Add(cb);
+        }
+        ProposalDiffPanel.Visibility = Visibility.Visible;
+        ProposalActionsPanel.Visibility = Visibility.Visible;
+        UndoBatchButton.Visibility = Visibility.Collapsed;
+    }
+
+    private void HideProposalDiff()
+    {
+        ProposalDiffPanel.Children.Clear();
+        _proposalChecks.Clear();
+        ProposalDiffPanel.Visibility = Visibility.Collapsed;
+        ProposalActionsPanel.Visibility = Visibility.Collapsed;
+    }
+
+    private async void ApplySelectedButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_currentBundle is null || _lastBatchId <= 0) return;
+        var selected = _proposalChecks.Where(c => c.IsChecked == true).Select(c => (int)c.Tag).ToList();
+        if (selected.Count == 0) return;
+        ApplySelectedButton.IsEnabled = false;
+        try
+        {
+            var resp = await _api.ApplyDirectorBatchAsync(_currentBundle.Project.Id, new ApplyDirectorBatchReq
+            {
+                BatchId = _lastBatchId,
+                SelectedIndices = selected,
+                AutoVoice = _modelChoice.AutoVoice,
+                VoiceProvider = _modelChoice.VoiceProvider,
+                Voice = _modelChoice.Voice
+            });
+            HideProposalDiff();
+            DirectorSummaryText.Text = resp.Summary;
+            UndoBatchButton.Visibility = Visibility.Visible;
+            _currentBundle = resp.Bundle;
+            RenderUiFromBundle();
+        }
+        catch (Exception ex)
+        {
+            DirectorSummaryText.Text = $"Apply failed: {ex.Message}";
+        }
+        finally
+        {
+            ApplySelectedButton.IsEnabled = true;
+        }
+    }
+
+    private async void UndoBatchButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_currentBundle is null) return;
+        try
+        {
+            _currentBundle = await _api.UndoDirectorBatchAsync(_currentBundle.Project.Id, _lastBatchId);
+            UndoBatchButton.Visibility = Visibility.Collapsed;
+            DirectorSummaryText.Text = "Reverted last batch.";
+            RenderUiFromBundle();
+        }
+        catch (Exception ex)
+        {
+            DirectorSummaryText.Text = $"Undo failed: {ex.Message}";
+        }
+    }
+
+    private async void FilesTabButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button btn || btn.Tag is not string tab) return;
+        _filesTab = tab;
+        var isLib = tab == "library";
+        LibrarySearchBox.Visibility = isLib ? Visibility.Visible : Visibility.Collapsed;
+        FilesTabProjectButton.Background = new SolidColorBrush(isLib ? Colors.Transparent : ColorHelper.FromArgb(255, 37, 49, 69));
+        FilesTabProjectButton.Foreground = new SolidColorBrush(isLib ? ColorHelper.FromArgb(255, 148, 163, 184) : Colors.White);
+        FilesTabLibraryButton.Background = new SolidColorBrush(isLib ? ColorHelper.FromArgb(255, 37, 49, 69) : Colors.Transparent);
+        FilesTabLibraryButton.Foreground = new SolidColorBrush(isLib ? Colors.White : ColorHelper.FromArgb(255, 148, 163, 184));
+        if (isLib) await RefreshMediaLibraryAsync(LibrarySearchBox.Text.Trim());
+        RebuildFilesTray();
+    }
+
+    private async void LibrarySearchBox_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == Windows.System.VirtualKey.Enter)
+        {
+            await RefreshMediaLibraryAsync(LibrarySearchBox.Text.Trim());
+            RebuildFilesTray();
+        }
+    }
+
+    private async Task RefreshMediaLibraryAsync(string q)
+    {
+        try
+        {
+            var items = await _api.SearchMediaLibraryAsync(q);
+            _libraryItems.Clear();
+            _libraryItems.AddRange(items);
+        }
+        catch { }
+    }
+
+    private async void TranscriptButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_currentBundle is null) return;
+        List<TranscriptSegment> segs;
+        try
+        {
+            segs = await _api.GetTranscriptAsync(_currentBundle.Project.Id);
+        }
+        catch (Exception ex)
+        {
+            BackendStatusText.Text = $"Transcript error: {ex.Message}";
+            return;
+        }
+
+        var panel = new StackPanel { Spacing = 8, Width = 440 };
+        var checks = new List<CheckBox>();
+        foreach (var seg in segs)
+        {
+            var cb = new CheckBox
+            {
+                Tag = seg.ShotId,
+                Content = new TextBlock
+                {
+                    Text = $"[{FormatTimecode(seg.StartMs)}] {seg.Title}: {seg.Text}",
+                    TextWrapping = TextWrapping.Wrap,
+                    FontSize = 12
+                }
+            };
+            checks.Add(cb);
+            panel.Children.Add(cb);
+        }
+        var stripFillers = new CheckBox { Content = "Strip filler words (um, uh, er, ah, you know)", IsChecked = true };
+        panel.Children.Add(stripFillers);
+
+        var dlg = new ContentDialog
+        {
+            Title = "Transcript Editor (check lines to remove)",
+            Content = new ScrollViewer { MaxHeight = 380, Content = panel },
+            PrimaryButtonText = "Apply Cut",
+            CloseButtonText = "Cancel",
+            XamlRoot = RootGrid.XamlRoot
+        };
+        if (await dlg.ShowAsync() == ContentDialogResult.Primary)
+        {
+            var removeIds = checks.Where(c => c.IsChecked == true).Select(c => (long)c.Tag).ToList();
+            _currentBundle = await _api.EditTranscriptAsync(_currentBundle.Project.Id, new TranscriptEditReq
+            {
+                RemoveShotIds = removeIds,
+                StripFillers = stripFillers.IsChecked == true
+            });
+            RenderUiFromBundle();
+            BackendStatusText.Text = "Transcript cut applied";
+        }
+    }
+
+    private async void TrimSilenceButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_currentBundle is null || _selectedShotIndex < 0 || _selectedShotIndex >= _currentBundle.Shots.Count) return;
+        var shot = _currentBundle.Shots[_selectedShotIndex];
+        try
+        {
+            await _api.TrimShotSilenceAsync(_currentBundle.Project.Id, shot.Id);
+            await LoadProjectBundleAsync(_currentBundle.Project.Id);
+            BackendStatusText.Text = $"Trimmed silence: {shot.Title}";
+        }
+        catch (Exception ex)
+        {
+            BackendStatusText.Text = $"Trim failed: {ex.Message}";
+        }
+    }
+
+    private async void RecScreenButton_Click(object sender, RoutedEventArgs e) => await ToggleRecordingAsync("screen");
+    private async void RecMicButton_Click(object sender, RoutedEventArgs e) => await ToggleRecordingAsync("mic");
+
+    private async Task ToggleRecordingAsync(string kind)
+    {
+        if (_currentBundle is null) return;
+        if (_recProcess is not null)
+        {
+            try
+            {
+                if (!_recProcess.HasExited)
+                {
+                    await _recProcess.StandardInput.WriteLineAsync("q");
+                    _recProcess.WaitForExit(4000);
+                }
+            }
+            catch { try { _recProcess.Kill(); } catch { } }
+            _recProcess.Dispose();
+            _recProcess = null;
+            RecScreenButton.Content = "● Rec Screen";
+            RecMicButton.Content = "● Mic";
+            if (!string.IsNullOrWhiteSpace(_recTempPath) && File.Exists(_recTempPath))
+            {
+                try
+                {
+                    var uploaded = await _api.UploadFileAsync(_currentBundle.Project.Id, _recTempPath);
+                    _files.Add(new LocalFileEntry
+                    {
+                        FileName = System.IO.Path.GetFileName(_recTempPath),
+                        FullPath = _recTempPath,
+                        RemotePath = uploaded.Path,
+                        MediaKind = uploaded.MediaKind,
+                        SizeBytes = uploaded.SizeBytes
+                    });
+                    RebuildFilesTray();
+                    BackendStatusText.Text = $"Captured {_recKind} uploaded";
+                }
+                catch (Exception ex)
+                {
+                    BackendStatusText.Text = $"Capture upload failed: {ex.Message}";
+                }
+            }
+            _recTempPath = null;
+            return;
+        }
+
+        _recKind = kind;
+        var ext = kind == "screen" ? "mp4" : "wav";
+        _recTempPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"sakuei_{kind}_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}.{ext}");
+        var args = kind == "screen"
+            ? $"-y -f gdigrab -framerate 30 -i desktop -c:v libx264 -preset ultrafast -pix_fmt yuv420p \"{_recTempPath}\""
+            : $"-y -f dshow -i audio=\"Microphone\" \"{_recTempPath}\"";
+        try
+        {
+            _recProcess = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "ffmpeg",
+                Arguments = args,
+                RedirectStandardInput = true,
+                CreateNoWindow = true,
+                UseShellExecute = false
+            });
+            if (kind == "screen") RecScreenButton.Content = "■ Stop";
+            else RecMicButton.Content = "■ Stop";
+            BackendStatusText.Text = $"Recording {kind}...";
+        }
+        catch (Exception ex)
+        {
+            BackendStatusText.Text = $"Record start failed: {ex.Message}";
+            _recTempPath = null;
+        }
     }
 }

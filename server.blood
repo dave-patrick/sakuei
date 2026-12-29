@@ -64,6 +64,20 @@ priv const R_SHOT_MEDIA_GET: u32 = 61u32
 priv const R_SHOT_MEDIA_HEAD: u32 = 62u32
 priv const R_STUDIO_TEST_MODEL: u32 = 63u32
 priv const R_STUDIO_LIST_MODELS: u32 = 64u32
+priv const R_PROJECT_DIRECTOR_APPLY: u32 = 65u32
+priv const R_PROJECT_DIRECTOR_UNDO: u32 = 66u32
+priv const R_SKILLS_LIST: u32 = 67u32
+priv const R_SKILLS_SAVE: u32 = 68u32
+priv const R_STUDIO_SIGNATURE_GET: u32 = 69u32
+priv const R_STUDIO_SIGNATURE_PUT: u32 = 70u32
+priv const R_STUDIO_SIGNATURE_DELETE: u32 = 71u32
+priv const R_MEDIA_LIBRARY_LIST: u32 = 72u32
+priv const R_MEDIA_LIBRARY_TAG: u32 = 73u32
+priv const R_PROJECT_TRANSCRIPT_GET: u32 = 74u32
+priv const R_PROJECT_TRANSCRIPT_EDIT: u32 = 75u32
+priv const R_SHOT_TRIM_SILENCE: u32 = 76u32
+priv const R_STUDIO_LOCAL_MODELS: u32 = 77u32
+priv const R_JOBS_LIST: u32 = 78u32
 
 priv const MAX_UPLOAD_BYTES: u64 = 52_428_800u64
 
@@ -488,7 +502,7 @@ priv fn handle_import_stock(
 priv fn handle_upload_media(
     req: http.Request,
     data_dir: str,
-) -> http.Response needs { sql.Db, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+) -> http.Response needs { sql.Db, sql.sqlite.Sqlite, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
     let _ = sakuei.store.get_project(id) catch { e => return err_response(e) }
 
@@ -530,6 +544,19 @@ priv fn handle_upload_media(
         sakuei.tts.probe_duration_ms(out_path)
     } else {
         0
+    }
+
+    match (try sakuei.store.index_media_asset(sakuei.model.IndexMediaReq {
+        project_id: id
+        filename: stored_name.clone()
+        media_kind: media_kind.clone()
+        path: out_path.clone()
+        url: media_url.clone()
+        duration_ms: dur_ms
+        size_bytes: size_bytes
+    })) {
+        .Ok(_) => ()
+        .Err(_) => ()
     }
 
     http.Response.json(201u16, sakuei.model.UploadMediaResp {
@@ -872,6 +899,7 @@ priv fn handle_direct_project(
     data_dir: str,
 ) -> http.Response needs {
     sql.Db,
+    sql.sqlite.Sqlite,
     std.sys.Fs,
     std.sys.Process,
     std.sys.Clock,
@@ -891,7 +919,18 @@ priv fn handle_direct_project(
 
     let (ep_url, ep_model, api_key) = resolve_director_endpoint(body)
     let att_note = if body.attachments.is_empty() { "" } else { "Attachments: ${std.json.encode(body.attachments)}" }
-    let sys_prompt = "You are Sakuei AI Director. Return ONLY a JSON array of shot objects with keys: title, voiceover, visual_prompt, motion (zoom_in|zoom_out|pan_left|pan_right|static), transition (cut|fade|wipeleft|wiperight|smoothleft|smoothright|slideup|circleopen), duration_ms (integer 1500..10000). House style: ${body.house_style}. Pacing: ${body.pacing}. Style: ${body.style}."
+    let skill_note = resolve_skills_prompt(data_dir, body.skills)
+    let sig_note = if body.use_signature {
+        match (try sakuei.store.get_editing_signature()) {
+            .Ok(sig) => if sig.approved_count > 0 || !sig.notes.trim().is_empty() {
+                " Editing signature: prefer transition=${sig.preferred_transition}, motion=${sig.preferred_motion}, avg_duration_ms=${sig.avg_duration_ms}, voice=${sig.preferred_voice}. ${sig.notes}"
+            } else { "" }
+            .Err(_) => ""
+        }
+    } else {
+        ""
+    }
+    let sys_prompt = "You are Sakuei AI Director. Return ONLY a JSON array of shot objects with keys: title, voiceover, visual_prompt, motion (zoom_in|zoom_out|pan_left|pan_right|static), transition (cut|fade|wipeleft|wiperight|smoothleft|smoothright|slideup|circleopen), duration_ms (integer 1500..10000). House style: ${body.house_style}. Pacing: ${body.pacing}. Style: ${body.style}.${sig_note}${skill_note}"
     let user_prompt = "Project: ${proj.title}\nMode: ${body.mode}\nPrompt: ${body.prompt}\n${att_note}"
     let used_model = "local-procedural"
     let summary = ""
@@ -961,6 +1000,38 @@ priv fn handle_direct_project(
         }
     }
 
+    if body.dry_run {
+        let batch_id = sakuei.store.create_director_batch(
+            id,
+            used_model,
+            summary,
+            existing,
+            scenes,
+            false,
+        ) catch { e => return err_response(e) }
+        let bundle = sakuei.store.get_project_bundle(id) catch { e => return err_response(e) }
+        return http.Response.json(200u16, sakuei.model.DirectorResp {
+            ok: true
+            used_model: move used_model
+            summary: move summary
+            updated_shots: 0
+            skipped_locked: skipped_locked
+            bundle: move bundle
+            batch_id: batch_id
+            dry_run: true
+            proposed: move scenes
+        })
+    }
+
+    let batch_id = sakuei.store.create_director_batch(
+        id,
+        used_model,
+        summary,
+        existing,
+        scenes,
+        true,
+    ) catch { e => return err_response(e) }
+
     let _ = sakuei.store.update_project(id, sakuei.model.UpdateProjectReq {
         title: proj.title
         brief: body.prompt
@@ -1001,6 +1072,10 @@ priv fn handle_direct_project(
             }
         }
     }
+    match (try sakuei.store.record_signature_approval(applied, body.voice)) {
+        .Ok(_) => ()
+        .Err(_) => ()
+    }
     let bundle = sakuei.store.get_project_bundle(id) catch { e => return err_response(e) }
     http.Response.json(200u16, sakuei.model.DirectorResp {
         ok: true
@@ -1009,6 +1084,9 @@ priv fn handle_direct_project(
         updated_shots: updated_count
         skipped_locked: skipped_locked
         bundle: move bundle
+        batch_id: batch_id
+        dry_run: false
+        proposed: []
     })
 }
 
@@ -1118,6 +1196,384 @@ priv fn handle_list_models(
     })
 }
 
+pub fn builtin_skills() -> Vec<sakuei.model.SkillInfo> {
+    [
+        sakuei.model.SkillInfo {
+            slug: "hype-reel"
+            name: "Hype Reel"
+            description: "Fast 2-3s cuts, kinetic energy, punchy captions, strong hook."
+            body: "Open with a 2s hook. Keep every shot between 1800ms and 3200ms. Use zoom_in or pan_left with cut/smoothleft transitions and uppercase short captions."
+            source: "builtin"
+        },
+        sakuei.model.SkillInfo {
+            slug: "product-demo"
+            name: "Product Demo"
+            description: "Clear UI walkthrough: problem, feature beats, proof, CTA."
+            body: "Structure as hook -> pain -> 3 concrete feature demos -> social/metric proof -> CTA. Keep narration crisp, one idea per shot."
+            source: "builtin"
+        },
+        sakuei.model.SkillInfo {
+            slug: "9x16-shorts"
+            name: "9:16 Shorts"
+            description: "Vertical retention pacing for Shorts, Reels, and TikTok."
+            body: "Write 3-4 word captions centered in safe zone. First shot must state payoff within 2 seconds. Total runtime under 45 seconds."
+            source: "builtin"
+        },
+        sakuei.model.SkillInfo {
+            slug: "tight-cuts"
+            name: "Tight Cuts"
+            description: "Remove fluff, tighten pacing, hard cuts only."
+            body: "Prefer transition=cut, drop filler phrases, and trim shot durations toward the minimum needed to speak the narration cleanly."
+            source: "builtin"
+        },
+        sakuei.model.SkillInfo {
+            slug: "clean-pauses"
+            name: "Clean Pauses"
+            description: "Crisp spoken delivery with zero filler words or dead air."
+            body: "Rewrite narration to eliminate um, uh, er, ah, and redundant transitions while keeping every technical fact intact."
+            source: "builtin"
+        },
+    ]
+}
+
+pub fn load_all_skills(data_dir: str) -> Vec<sakuei.model.SkillInfo> needs { std.sys.Fs } {
+    let out = builtin_skills()
+    let dir = std.path.join(data_dir, "skills")
+    match (try std.sys.Fs.list(dir)) {
+        .Ok(entries) => {
+            for entry in entries {
+                let slug = entry.name.clone()
+                let skill_file = std.path.join(std.path.join(dir, slug), "SKILL.md")
+                let text_opt: Option<str> = try std.sys.Fs.read_text(skill_file)
+                match text_opt {
+                    .Some(raw) => {
+                        out.push(sakuei.model.SkillInfo {
+                            slug: slug.clone()
+                            name: slug.clone()
+                            description: "Custom skill ($slug)"
+                            body: raw.trim()
+                            source: "user"
+                        })
+                    }
+                    .None => ()
+                }
+            }
+        }
+        .Err(_) => ()
+    }
+    out
+}
+
+priv fn resolve_skills_prompt(data_dir: str, slugs: Vec<str>) -> str needs { std.sys.Fs } {
+    if slugs.is_empty() {
+        return ""
+    }
+    let all = load_all_skills(data_dir)
+    let out = ""
+    for slug in slugs {
+        let want = slug.trim().lower()
+        for s in all {
+            if s.slug.lower() == want {
+                out = "${out} Skill(${s.slug}): ${s.body}"
+            }
+        }
+    }
+    out
+}
+
+pub fn strip_filler_words(input: str) -> str {
+    let cleaned = input
+        .replace(" you know,", "")
+        .replace(" You know,", "")
+        .replace(" you know", "")
+        .replace(" Um,", "")
+        .replace(" um,", "")
+        .replace(" Um ", " ")
+        .replace(" um ", " ")
+        .replace(" Uh,", "")
+        .replace(" uh,", "")
+        .replace(" Uh ", " ")
+        .replace(" uh ", " ")
+        .replace(" Er,", "")
+        .replace(" er,", "")
+        .replace(" Er ", " ")
+        .replace(" er ", " ")
+        .replace(" Ah,", "")
+        .replace(" ah,", "")
+        .replace(" Ah ", " ")
+        .replace(" ah ", " ")
+        .replace("  ", " ")
+        .trim()
+    cleaned
+}
+
+priv fn parse_query_value(path: str, key: str) -> str {
+    let parts = path.split("?")
+    if parts.len() < 2u64 {
+        return ""
+    }
+    let needle = "${key}="
+    let pairs = parts[1].split("&")
+    for p in pairs {
+        if p.starts_with(needle) {
+            return p.replace(needle, "").replace("+", " ").replace("%20", " ")
+        }
+    }
+    ""
+}
+
+priv fn handle_director_apply(
+    req: http.Request,
+    data_dir: str,
+) -> http.Response needs { sql.Db, std.sys.Clock, sakuei.tts.VoiceProvider } {
+    let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+    let body = decode_json_body<sakuei.model.ApplyDirectorBatchReq>(req) catch { e => return err_response(e) }
+    let batch = sakuei.store.get_director_batch(id, body.batch_id) catch { e => return err_response(e) }
+    let all_scenes = std.json.decode<Vec<sakuei.model.ScriptSceneSpec>>(batch.proposed_scenes_json) catch {
+        err => return bad_request("Invalid stored proposal JSON: ${err}")
+    }
+    let chosen: Vec<sakuei.model.ScriptSceneSpec> = []
+    if body.selected_indices.is_empty() {
+        chosen = move all_scenes
+    } else {
+        for idx in body.selected_indices {
+            if idx >= 0 && idx.to_u64() < all_scenes.len() {
+                chosen.push(all_scenes[idx.to_u64()].clone())
+            }
+        }
+    }
+    if chosen.is_empty() {
+        return bad_request("No scenes selected to apply.")
+    }
+    let applied = sakuei.store.apply_script_scenes(id, chosen, true) catch { e => return err_response(e) }
+    sakuei.store.mark_director_batch_applied(id, body.batch_id) catch { e => return err_response(e) }
+    let updated_count: i64 = 0
+    for sh in applied {
+        if sh.lock_visual == 0 && sh.lock_audio == 0 {
+            updated_count += 1
+        }
+        if body.auto_voice && sh.lock_audio == 0 && !sh.narration.trim().is_empty() {
+            let v = if !sh.voiceover_voice.trim().is_empty() { sh.voiceover_voice.trim() } else { body.voice }
+            match (try sakuei.tts.VoiceProvider.synthesize_shot_voiceover(id, sh, data_dir, body.voice_provider, v)) {
+                .Ok(vo) => {
+                    match (try sakuei.store.update_shot_voiceover(id, sh.id, sakuei.model.ShotVoiceoverUpdate {
+                        voiceover_path: vo.voiceover_path
+                        voiceover_url: vo.voiceover_url
+                        voiceover_provider: vo.provider_used.clone()
+                        voiceover_voice: vo.voice_used
+                        new_duration_ms: vo.duration_ms
+                        cost_cents: vo.cost_cents
+                    })) {
+                        .Ok(_) => ()
+                        .Err(_) => ()
+                    }
+                }
+                .Err(_) => ()
+            }
+        }
+    }
+    match (try sakuei.store.record_signature_approval(applied, body.voice)) {
+        .Ok(_) => ()
+        .Err(_) => ()
+    }
+    let bundle = sakuei.store.get_project_bundle(id) catch { e => return err_response(e) }
+    http.Response.json(200u16, sakuei.model.DirectorResp {
+        ok: true
+        used_model: batch.used_model
+        summary: "Applied ${updated_count} approved shot(s) from batch #${body.batch_id}."
+        updated_shots: updated_count
+        skipped_locked: 0
+        bundle: move bundle
+        batch_id: body.batch_id
+        dry_run: false
+        proposed: []
+    })
+}
+
+priv fn handle_director_undo(req: http.Request) -> http.Response needs { sql.Db, std.sys.Clock } {
+    let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+    let body = match (try decode_json_body<sakuei.model.UndoDirectorBatchReq>(req)) {
+        .Ok(v) => move v
+        .Err(_) => sakuei.model.UndoDirectorBatchReq {}
+    }
+    let batch = if body.batch_id > 0 {
+        sakuei.store.get_director_batch(id, body.batch_id) catch { e => return err_response(e) }
+    } else {
+        sakuei.store.get_latest_applied_batch(id) catch { e => return err_response(e) }
+    }
+    let _ = sakuei.store.restore_shots_snapshot(id, batch.prev_shots_json) catch { e => return err_response(e) }
+    let bundle = sakuei.store.get_project_bundle(id) catch { e => return err_response(e) }
+    http.Response.json(200u16, bundle)
+}
+
+priv fn handle_save_skill(req: http.Request, data_dir: str) -> http.Response needs { std.sys.Fs } {
+    let body = decode_json_body<sakuei.model.SaveSkillReq>(req) catch { e => return err_response(e) }
+    let clean_slug = body.slug.trim().lower().replace(" ", "-").replace("/", "").replace("\\", "").replace("..", "")
+    if clean_slug.is_empty() || body.body.trim().is_empty() {
+        return bad_request("Skill slug and body are required.")
+    }
+    let dir = std.path.join(std.path.join(data_dir, "skills"), clean_slug)
+    std.sys.Fs.make_dir_all(dir) catch {
+        _ => return err_response(sakuei.model.SakueiError.StorageFailed { message: "Failed to create skill dir" })
+    }
+    let skill_path = std.path.join(dir, "SKILL.md")
+    std.sys.write_text(skill_path, body.body) catch {
+        _ => return err_response(sakuei.model.SakueiError.StorageFailed { message: "Failed to write SKILL.md" })
+    }
+    http.Response.json(201u16, sakuei.model.SkillInfo {
+        slug: clean_slug.clone()
+        name: if body.name.trim().is_empty() { clean_slug.clone() } else { body.name.trim() }
+        description: if body.description.trim().is_empty() { "Custom skill" } else { body.description.trim() }
+        body: body.body
+        source: "user"
+    })
+}
+
+priv fn handle_transcript_get(req: http.Request) -> http.Response needs { sql.Db } {
+    let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+    let shots = sakuei.store.list_shots(id) catch { e => return err_response(e) }
+    let out: Vec<sakuei.model.TranscriptSegment> = []
+    let cursor: i64 = 0
+    for sh in shots {
+        let end_ms = cursor + sh.duration_ms
+        out.push(sakuei.model.TranscriptSegment {
+            shot_id: sh.id
+            order_index: sh.order_index
+            title: sh.title.clone()
+            text: sh.narration.clone()
+            start_ms: cursor
+            end_ms: end_ms
+            duration_ms: sh.duration_ms
+            has_audio: !sh.voiceover_path.trim().is_empty() || !sh.voiceover_url.trim().is_empty()
+        })
+        cursor = end_ms
+    }
+    http.Response.json(200u16, out)
+}
+
+priv fn handle_transcript_edit(req: http.Request) -> http.Response needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock } {
+    let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+    let body = decode_json_body<sakuei.model.TranscriptEditReq>(req) catch { e => return err_response(e) }
+    let existing = sakuei.store.list_shots(id) catch { e => return err_response(e) }
+    let _ = sakuei.store.create_director_batch(id, "transcript-edit", "Transcript cut", existing, [], true) catch { e => return err_response(e) }
+    for sid in body.remove_shot_ids {
+        match (try sakuei.store.delete_shot(id, sid)) {
+            .Ok(_) => ()
+            .Err(_) => ()
+        }
+    }
+    if body.strip_fillers {
+        let remaining = sakuei.store.list_shots(id) catch { e => return err_response(e) }
+        for sh in remaining {
+            let next_n = strip_filler_words(sh.narration)
+            let next_c = strip_filler_words(sh.caption_text)
+            if next_n != sh.narration || next_c != sh.caption_text {
+                match (try sakuei.store.update_shot_text_fields(id, sh.id, next_n, next_c)) {
+                    .Ok(_) => ()
+                    .Err(_) => ()
+                }
+            }
+        }
+    }
+    let bundle = sakuei.store.get_project_bundle(id) catch { e => return err_response(e) }
+    http.Response.json(200u16, bundle)
+}
+
+priv fn handle_trim_silence(
+    req: http.Request,
+    data_dir: str,
+) -> http.Response needs { sql.Db, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+    let shot_id = parse_id_param(req, 1u64) catch { e => return err_response(e) }
+    let shot = sakuei.store.get_shot(id, shot_id) catch { e => return err_response(e) }
+    if shot.voiceover_path.trim().is_empty() {
+        return bad_request("Shot has no voiceover audio to trim.")
+    }
+    let out_dir = std.path.join(std.path.join(std.path.join(data_dir, "projects"), "$id"), "audio")
+    std.sys.Fs.make_dir_all(out_dir) catch {
+        _ => return err_response(sakuei.model.SakueiError.StorageFailed { message: "Failed to create audio dir" })
+    }
+    let stamp = std.time.wall_ns() / 1_000_000
+    let out_name = "vo_${shot_id}_trim_${stamp}.wav"
+    let out_path = std.path.join(out_dir, out_name)
+    let out_url = "/media/projects/${id}/audio/${out_name}"
+    let cmd = std.sys.command("ffmpeg")
+    std.sys.arg(mut cmd, "-y")
+    std.sys.arg(mut cmd, "-i")
+    std.sys.arg(mut cmd, shot.voiceover_path)
+    std.sys.arg(mut cmd, "-af")
+    std.sys.arg(mut cmd, "silenceremove=start_periods=1:start_silence=0.1:start_threshold=-45dB:detection=peak")
+    std.sys.arg(mut cmd, out_path)
+    let res = std.sys.Process.run_status(cmd) catch {
+        err => return err_response(sakuei.model.SakueiError.RenderFailed { message: "ffmpeg trim failed: ${err}" })
+    }
+    let ok = match res.status {
+        .Code { code } => code == 0u8
+        _ => false
+    }
+    if !ok {
+        return err_response(sakuei.model.SakueiError.RenderFailed { message: "ffmpeg silenceremove error: ${res.stderr.trim()}" })
+    }
+    let dur = sakuei.tts.probe_duration_ms(out_path)
+    let eff_dur = if dur >= 500 { dur } else { shot.duration_ms }
+    let updated = sakuei.store.update_shot_voiceover(id, shot_id, sakuei.model.ShotVoiceoverUpdate {
+        voiceover_path: out_path
+        voiceover_url: out_url
+        voiceover_provider: shot.voiceover_provider
+        voiceover_voice: shot.voiceover_voice
+        new_duration_ms: eff_dur
+        cost_cents: 0
+    }) catch { e => return err_response(e) }
+    http.Response.json(200u16, updated)
+}
+
+priv fn probe_cli_tool(bin: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command(bin)
+    std.sys.arg(mut cmd, "--version")
+    match (try std.sys.Process.run_status(cmd)) {
+        .Ok(r) => match r.status {
+            .Code { code } => code == 0u8
+            _ => false
+        }
+        .Err(_) => false
+    }
+}
+
+priv fn handle_local_models() -> http.Response needs { std.sys.Process } {
+    let ff = probe_cli_tool("ffmpeg")
+    let es = probe_cli_tool("espeak-ng")
+    let pi = probe_cli_tool("piper")
+    let wh = probe_cli_tool("whisper")
+    let ol = probe_cli_tool("ollama")
+    let list: Vec<sakuei.model.LocalModelStatus> = [
+        sakuei.model.LocalModelStatus { id: "ffmpeg", name: "FFmpeg", kind: "render", available: ff, detail: if ff { "Installed on PATH" } else { "Missing" } },
+        sakuei.model.LocalModelStatus { id: "espeak-ng", name: "eSpeak NG", kind: "tts", available: es, detail: if es { "Offline TTS ready" } else { "Not found" } },
+        sakuei.model.LocalModelStatus { id: "piper", name: "Piper Neural TTS", kind: "tts", available: pi, detail: if pi { "Neural voice engine ready" } else { "Optional binary" } },
+        sakuei.model.LocalModelStatus { id: "whisper", name: "Whisper STT", kind: "transcript", available: wh, detail: if wh { "Offline transcription ready" } else { "Optional local install" } },
+        sakuei.model.LocalModelStatus { id: "ollama", name: "Ollama Local LLM", kind: "llm", available: ol, detail: if ol { "Local CLI detected" } else { "Optional local LLM" } },
+    ]
+    http.Response.json(200u16, list)
+}
+
+priv fn handle_jobs_list(data_dir: str) -> http.Response needs { sql.Db, std.sys.Fs } {
+    let projects = sakuei.store.list_projects() catch { e => return err_response(e) }
+    let out: Vec<sakuei.model.ActiveJobInfo> = []
+    for p in projects {
+        let prog = sakuei.renderer.read_render_progress(p.id, data_dir)
+        if !prog.stage.trim().is_empty() && prog.percent > 0 {
+            out.push(sakuei.model.ActiveJobInfo {
+                project_id: p.id
+                project_title: p.title.clone()
+                stage: prog.stage
+                percent: prog.percent
+                message: prog.message
+                updated_at: prog.updated_at
+            })
+        }
+    }
+    http.Response.json(200u16, out)
+}
+
 /// Main HTTP application layer serving Sakuei Studio (Desktop, Android PWA, Web),
 /// JSON REST API, MCP HTTP endpoint (`/mcp`), binary uploads, Brand Kits/Presets, Piper voices, and media files.
 pub layer SakueiApp(data_dir: str): http.App needs {
@@ -1179,6 +1635,20 @@ pub layer SakueiApp(data_dir: str): http.App needs {
         b.add(.Head, "/api/projects/{id}/shots/{shot_id}/media", R_SHOT_MEDIA_HEAD)?
         b.add(.Post, "/api/studio/test-model", R_STUDIO_TEST_MODEL)?
         b.add(.Post, "/api/studio/list-models", R_STUDIO_LIST_MODELS)?
+        b.add(.Post, "/api/projects/{id}/director/apply", R_PROJECT_DIRECTOR_APPLY)?
+        b.add(.Post, "/api/projects/{id}/director/undo", R_PROJECT_DIRECTOR_UNDO)?
+        b.add(.Get, "/api/skills", R_SKILLS_LIST)?
+        b.add(.Post, "/api/skills", R_SKILLS_SAVE)?
+        b.add(.Get, "/api/studio/signature", R_STUDIO_SIGNATURE_GET)?
+        b.add(.Put, "/api/studio/signature", R_STUDIO_SIGNATURE_PUT)?
+        b.add(.Delete, "/api/studio/signature", R_STUDIO_SIGNATURE_DELETE)?
+        b.add(.Get, "/api/media/library", R_MEDIA_LIBRARY_LIST)?
+        b.add(.Post, "/api/media/library/{id}/tag", R_MEDIA_LIBRARY_TAG)?
+        b.add(.Get, "/api/projects/{id}/transcript", R_PROJECT_TRANSCRIPT_GET)?
+        b.add(.Post, "/api/projects/{id}/transcript/edit", R_PROJECT_TRANSCRIPT_EDIT)?
+        b.add(.Post, "/api/projects/{id}/shots/{shot_id}/trim-silence", R_SHOT_TRIM_SILENCE)?
+        b.add(.Get, "/api/studio/local-models", R_STUDIO_LOCAL_MODELS)?
+        b.add(.Get, "/api/jobs", R_JOBS_LIST)?
         b.add(.Post, "/api/projects/{id}/plan", R_PROJECT_PLAN)?
         b.add(.Post, "/api/projects/{id}/script", R_PROJECT_SCRIPT)?
         b.add(.Get, "/api/projects/{id}/brand", R_PROJECT_BRAND_GET)?
@@ -1421,7 +1891,45 @@ pub layer SakueiApp(data_dir: str): http.App needs {
             61u32 => handle_shot_media(req, data_dir)
             62u32 => handle_shot_media(req, data_dir)
             63u32 => handle_test_model(req)
-            64u32 => handle_list_models(req, data_dir),
+            64u32 => handle_list_models(req, data_dir)
+            65u32 => handle_director_apply(req, data_dir)
+            66u32 => handle_director_undo(req)
+            67u32 => http.Response.json(200u16, load_all_skills(data_dir))
+            68u32 => handle_save_skill(req, data_dir)
+            69u32 => {
+                let sig = sakuei.store.get_editing_signature() catch { e => return err_response(e) }
+                http.Response.json(200u16, sig)
+            }
+            70u32 => {
+                let body = decode_json_body<sakuei.model.EditingSignature>(req) catch { e => return err_response(e) }
+                let sig = sakuei.store.save_editing_signature(body) catch { e => return err_response(e) }
+                http.Response.json(200u16, sig)
+            }
+            71u32 => {
+                let sig = sakuei.store.reset_editing_signature() catch { e => return err_response(e) }
+                http.Response.json(200u16, sig)
+            }
+            72u32 => {
+                let raw_path = match (try std.text.from_utf8_slice(req.path())) {
+                    .Ok(p) => move p
+                    .Err(_) => return http.Response.json(400u16, sakuei.model.ErrorResp { error: "Invalid request path encoding" })
+                }
+                let q = parse_query_value(raw_path, "q")
+                let k = parse_query_value(raw_path, "kind")
+                let items = sakuei.store.search_media_library(q, k) catch { e => return err_response(e) }
+                http.Response.json(200u16, items)
+            }
+            73u32 => {
+                let item_id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+                let body = decode_json_body<sakuei.model.TagMediaReq>(req) catch { e => return err_response(e) }
+                let item = sakuei.store.update_media_tags(item_id, body.tags, body.transcript) catch { e => return err_response(e) }
+                http.Response.json(200u16, item)
+            }
+            74u32 => handle_transcript_get(req)
+            75u32 => handle_transcript_edit(req)
+            76u32 => handle_trim_silence(req, data_dir)
+            77u32 => handle_local_models()
+            78u32 => handle_jobs_list(data_dir),
             _ => http.Response.json(404u16, sakuei.model.ErrorResp { error: "Not found" })
         }
     }

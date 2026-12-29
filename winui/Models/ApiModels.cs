@@ -233,6 +233,20 @@ public sealed class DirectorReq
     [JsonPropertyName("auto_voice")] public bool AutoVoice { get; set; } = true;
     [JsonPropertyName("voice_provider")] public string VoiceProvider { get; set; } = "espeak-ng";
     [JsonPropertyName("voice")] public string Voice { get; set; } = "en-us";
+    [JsonPropertyName("dry_run")] public bool DryRun { get; set; }
+    [JsonPropertyName("skills")] public List<string> Skills { get; set; } = [];
+    [JsonPropertyName("use_signature")] public bool UseSignature { get; set; } = true;
+}
+
+public sealed class ScriptSceneSpec
+{
+    [JsonPropertyName("title")] public string Title { get; set; } = "";
+    [JsonPropertyName("voiceover")] public string Voiceover { get; set; } = "";
+    [JsonPropertyName("caption")] public string Caption { get; set; } = "";
+    [JsonPropertyName("visual_prompt")] public string VisualPrompt { get; set; } = "";
+    [JsonPropertyName("motion")] public string Motion { get; set; } = "zoom_in";
+    [JsonPropertyName("transition")] public string Transition { get; set; } = "fade";
+    [JsonPropertyName("duration_ms")] public long DurationMs { get; set; } = 3500;
 }
 
 public sealed class DirectorResp
@@ -243,6 +257,95 @@ public sealed class DirectorResp
     [JsonPropertyName("updated_shots")] public long UpdatedShots { get; set; }
     [JsonPropertyName("skipped_locked")] public long SkippedLocked { get; set; }
     [JsonPropertyName("bundle")] public ProjectBundle Bundle { get; set; } = new();
+    [JsonPropertyName("batch_id")] public long BatchId { get; set; }
+    [JsonPropertyName("dry_run")] public bool DryRun { get; set; }
+    [JsonPropertyName("proposed")] public List<ScriptSceneSpec> Proposed { get; set; } = [];
+}
+
+public sealed class ApplyDirectorBatchReq
+{
+    [JsonPropertyName("batch_id")] public long BatchId { get; set; }
+    [JsonPropertyName("selected_indices")] public List<int> SelectedIndices { get; set; } = [];
+    [JsonPropertyName("auto_voice")] public bool AutoVoice { get; set; } = true;
+    [JsonPropertyName("voice_provider")] public string VoiceProvider { get; set; } = "espeak-ng";
+    [JsonPropertyName("voice")] public string Voice { get; set; } = "en-us";
+}
+
+public sealed class UndoDirectorBatchReq
+{
+    [JsonPropertyName("batch_id")] public long BatchId { get; set; }
+}
+
+public sealed class SkillInfo
+{
+    [JsonPropertyName("slug")] public string Slug { get; set; } = "";
+    [JsonPropertyName("name")] public string Name { get; set; } = "";
+    [JsonPropertyName("description")] public string Description { get; set; } = "";
+    [JsonPropertyName("body")] public string Body { get; set; } = "";
+    [JsonPropertyName("source")] public string Source { get; set; } = "builtin";
+}
+
+public sealed class EditingSignature
+{
+    [JsonPropertyName("preferred_transition")] public string PreferredTransition { get; set; } = "cut";
+    [JsonPropertyName("preferred_motion")] public string PreferredMotion { get; set; } = "zoom_in";
+    [JsonPropertyName("avg_duration_ms")] public long AvgDurationMs { get; set; } = 3500;
+    [JsonPropertyName("preferred_voice")] public string PreferredVoice { get; set; } = "en-us";
+    [JsonPropertyName("notes")] public string Notes { get; set; } = "";
+    [JsonPropertyName("approved_count")] public long ApprovedCount { get; set; }
+    [JsonPropertyName("updated_at")] public long UpdatedAt { get; set; }
+}
+
+public sealed class MediaLibraryItem
+{
+    [JsonPropertyName("id")] public long Id { get; set; }
+    [JsonPropertyName("project_id")] public long ProjectId { get; set; }
+    [JsonPropertyName("project_title")] public string ProjectTitle { get; set; } = "";
+    [JsonPropertyName("filename")] public string Filename { get; set; } = "";
+    [JsonPropertyName("media_kind")] public string MediaKind { get; set; } = "file";
+    [JsonPropertyName("path")] public string Path { get; set; } = "";
+    [JsonPropertyName("url")] public string Url { get; set; } = "";
+    [JsonPropertyName("tags")] public string Tags { get; set; } = "";
+    [JsonPropertyName("transcript")] public string Transcript { get; set; } = "";
+    [JsonPropertyName("duration_ms")] public long DurationMs { get; set; }
+    [JsonPropertyName("size_bytes")] public long SizeBytes { get; set; }
+}
+
+public sealed class TranscriptSegment
+{
+    [JsonPropertyName("shot_id")] public long ShotId { get; set; }
+    [JsonPropertyName("order_index")] public long OrderIndex { get; set; }
+    [JsonPropertyName("title")] public string Title { get; set; } = "";
+    [JsonPropertyName("text")] public string Text { get; set; } = "";
+    [JsonPropertyName("start_ms")] public long StartMs { get; set; }
+    [JsonPropertyName("end_ms")] public long EndMs { get; set; }
+    [JsonPropertyName("duration_ms")] public long DurationMs { get; set; }
+    [JsonPropertyName("has_audio")] public bool HasAudio { get; set; }
+}
+
+public sealed class TranscriptEditReq
+{
+    [JsonPropertyName("remove_shot_ids")] public List<long> RemoveShotIds { get; set; } = [];
+    [JsonPropertyName("strip_fillers")] public bool StripFillers { get; set; }
+}
+
+public sealed class LocalModelStatus
+{
+    [JsonPropertyName("id")] public string Id { get; set; } = "";
+    [JsonPropertyName("name")] public string Name { get; set; } = "";
+    [JsonPropertyName("kind")] public string Kind { get; set; } = "";
+    [JsonPropertyName("available")] public bool Available { get; set; }
+    [JsonPropertyName("detail")] public string Detail { get; set; } = "";
+}
+
+public sealed class ActiveJobInfo
+{
+    [JsonPropertyName("project_id")] public long ProjectId { get; set; }
+    [JsonPropertyName("project_title")] public string ProjectTitle { get; set; } = "";
+    [JsonPropertyName("stage")] public string Stage { get; set; } = "";
+    [JsonPropertyName("percent")] public int Percent { get; set; }
+    [JsonPropertyName("message")] public string Message { get; set; } = "";
+    [JsonPropertyName("updated_at")] public long UpdatedAt { get; set; }
 }
 
 public sealed class GenerateTtsReq

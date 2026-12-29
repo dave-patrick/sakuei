@@ -63,11 +63,29 @@ class MainActivityTest {
         assertTrue(bundle.allGatesApproved)
 
         val dir = SakueiApiClient.parseDirectorResponse(
-            """{"ok":true,"used_model":"h66:qwen4:35b-a3b","summary":"Planned 1 shot.","updated_shots":1,"skipped_locked":0}"""
+            """{"ok":true,"used_model":"h66:qwen4:35b-a3b","summary":"Planned 1 shot.","updated_shots":1,"skipped_locked":0,"batch_id":9,"dry_run":true,"proposed":[{"title":"Hook","voiceover":"Meet Sakuei","motion":"zoom_in","transition":"cut","duration_ms":2500}]}"""
         )
         assertTrue(dir.ok)
-        assertEquals("h66:qwen4:35b-a3b", dir.usedModel)
-        assertEquals(1, dir.updatedShots)
+        assertTrue(dir.dryRun)
+        assertEquals(9L, dir.batchId)
+        assertEquals(1, dir.proposed.size)
+        assertEquals("Hook", dir.proposed[0].title)
+
+        val skills = SakueiApiClient.parseSkills("""[{"slug":"hype-reel","name":"Hype Reel","description":"Fast cuts","body":"Keep short","source":"builtin"}]""")
+        assertEquals(1, skills.size)
+        assertEquals("hype-reel", skills[0].slug)
+
+        val sig = SakueiApiClient.parseSignature("""{"preferred_transition":"cut","preferred_motion":"pan_left","avg_duration_ms":2800,"preferred_voice":"Puck","approved_count":4}""")
+        assertEquals(4, sig.approvedCount)
+        assertEquals("Puck", sig.preferredVoice)
+
+        val lib = SakueiApiClient.parseMediaLibrary("""[{"id":1,"project_id":3,"project_title":"Hermes","filename":"rain.mp4","media_kind":"video","path":"/p/rain.mp4","tags":"rain"}]""")
+        assertEquals(1, lib.size)
+        assertEquals("rain.mp4", lib[0].filename)
+
+        val segs = SakueiApiClient.parseTranscript("""[{"shot_id":11,"order_index":0,"title":"Intro","text":"Hello world","start_ms":0,"end_ms":3000,"duration_ms":3000,"has_audio":true}]""")
+        assertEquals(1, segs.size)
+        assertTrue(segs[0].hasAudio)
     }
 
     @Test

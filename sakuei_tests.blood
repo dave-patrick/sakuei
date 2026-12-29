@@ -1006,4 +1006,72 @@ test "v0.9.0 in-app updater semver comparison and platform asset selection" {
     assert sakuei.updater.select_platform_asset_name("linux") == "sakuei-linux-x64.tar.gz"
 }
 
+test "OpenChatCut-inspired skills, filler stripping, signature, batch undo, and media library" {
+    let builtins = sakuei.server.builtin_skills()
+    assert builtins.len() >= 5u64
+    assert builtins[0].slug == "hype-reel"
+
+    let stripped = sakuei.server.strip_filler_words("Um, welcome back, you know, to the demo uh today.")
+    assert !stripped.contains("Um,")
+    assert !stripped.contains("you know")
+    assert !stripped.contains(" uh ")
+
+    provide {
+        sql.sqlite.Memory,
+        std.sys.Clock.Fixed,
+    } {
+        sakuei.store.init_schema()?
+        let pl = sakuei.pipelines.builtin_pipelines()[0].clone()
+        let drafts = sakuei.pipelines.draft_shots_from_brief("Library Test", "First shot. Second shot.", pl)
+        let proj = sakuei.store.create_project(sakuei.model.CreateProjectReq {
+            title: "Library Test"
+            brief: "First shot. Second shot."
+            pipeline_id: "explainer"
+            auto_plan: true
+        }, pl, drafts)?
+        let pid = proj.project.id
+        let before = sakuei.store.list_shots(pid)?
+        assert !before.is_empty()
+
+        let batch_id = sakuei.store.create_director_batch(
+            pid,
+            "local-procedural",
+            "Dry run test",
+            before,
+            [],
+            true,
+        )?
+        assert batch_id > 0
+
+        let _ = sakuei.store.delete_shot(pid, before[0].id)?
+        let after_del = sakuei.store.list_shots(pid)?
+        assert after_del.len() == before.len() - 1u64
+
+        let batch = sakuei.store.get_latest_applied_batch(pid)?
+        let restored = sakuei.store.restore_shots_snapshot(pid, batch.prev_shots_json)?
+        assert restored.len() == before.len()
+
+        let sig = sakuei.store.record_signature_approval(restored, "Puck")?
+        assert sig.approved_count == 1
+        assert sig.preferred_voice == "Puck"
+        let reset = sakuei.store.reset_editing_signature()?
+        assert reset.approved_count == 0
+
+        let item = sakuei.store.index_media_asset(sakuei.model.IndexMediaReq {
+            project_id: pid
+            filename: "rain_clip.mp4"
+            media_kind: "video"
+            path: "/tmp/rain_clip.mp4"
+            url: "/media/rain.mp4"
+            duration_ms: 5000
+            size_bytes: 1234
+        })?
+        let _ = sakuei.store.update_media_tags(item.id, "rain,night,city", "heavy rain on street")?
+        let hits = sakuei.store.search_media_library("rain", "video")?
+        assert hits.len() == 1u64
+        let misses = sakuei.store.search_media_library("sunset", "video")?
+        assert misses.is_empty()
+    }
+}
+
 

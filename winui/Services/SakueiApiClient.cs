@@ -149,6 +149,53 @@ public sealed class SakueiApiClient
     public async Task<McpConfig> SaveMcpConfigAsync(McpConfig cfg, CancellationToken ct = default) =>
         await SendJsonAsync<McpConfig, McpConfig>(HttpMethod.Put, "/api/mcp/config", cfg, ct);
 
+    public async Task<DirectorResp> ApplyDirectorBatchAsync(long projectId, ApplyDirectorBatchReq req, CancellationToken ct = default) =>
+        await SendJsonAsync<ApplyDirectorBatchReq, DirectorResp>(HttpMethod.Post, $"/api/projects/{projectId}/director/apply", req, ct);
+
+    public async Task<ProjectBundle> UndoDirectorBatchAsync(long projectId, long batchId = 0, CancellationToken ct = default) =>
+        await SendJsonAsync<UndoDirectorBatchReq, ProjectBundle>(
+            HttpMethod.Post,
+            $"/api/projects/{projectId}/director/undo",
+            new UndoDirectorBatchReq { BatchId = batchId },
+            ct);
+
+    public async Task<List<SkillInfo>> ListSkillsAsync(CancellationToken ct = default) =>
+        await GetJsonAsync<List<SkillInfo>>("/api/skills", ct);
+
+    public async Task<EditingSignature> GetSignatureAsync(CancellationToken ct = default) =>
+        await GetJsonAsync<EditingSignature>("/api/studio/signature", ct);
+
+    public async Task<EditingSignature> SaveSignatureAsync(EditingSignature sig, CancellationToken ct = default) =>
+        await SendJsonAsync<EditingSignature, EditingSignature>(HttpMethod.Put, "/api/studio/signature", sig, ct);
+
+    public async Task<EditingSignature> ResetSignatureAsync(CancellationToken ct = default)
+    {
+        using var resp = await _http.DeleteAsync($"{BaseUrl}/api/studio/signature", ct);
+        resp.EnsureSuccessStatusCode();
+        var body = await resp.Content.ReadAsStringAsync(ct);
+        return JsonSerializer.Deserialize<EditingSignature>(body, JsonOpts) ?? new EditingSignature();
+    }
+
+    public async Task<List<MediaLibraryItem>> SearchMediaLibraryAsync(string query = "", string kind = "", CancellationToken ct = default) =>
+        await GetJsonAsync<List<MediaLibraryItem>>(
+            $"/api/media/library?q={Uri.EscapeDataString(query)}&kind={Uri.EscapeDataString(kind)}",
+            ct);
+
+    public async Task<List<TranscriptSegment>> GetTranscriptAsync(long projectId, CancellationToken ct = default) =>
+        await GetJsonAsync<List<TranscriptSegment>>($"/api/projects/{projectId}/transcript", ct);
+
+    public async Task<ProjectBundle> EditTranscriptAsync(long projectId, TranscriptEditReq req, CancellationToken ct = default) =>
+        await SendJsonAsync<TranscriptEditReq, ProjectBundle>(HttpMethod.Post, $"/api/projects/{projectId}/transcript/edit", req, ct);
+
+    public async Task<ShotItem> TrimShotSilenceAsync(long projectId, long shotId, CancellationToken ct = default) =>
+        await SendJsonAsync<object, ShotItem>(HttpMethod.Post, $"/api/projects/{projectId}/shots/{shotId}/trim-silence", new { }, ct);
+
+    public async Task<List<LocalModelStatus>> GetLocalModelsAsync(CancellationToken ct = default) =>
+        await GetJsonAsync<List<LocalModelStatus>>("/api/studio/local-models", ct);
+
+    public async Task<List<ActiveJobInfo>> GetJobsAsync(CancellationToken ct = default) =>
+        await GetJsonAsync<List<ActiveJobInfo>>("/api/jobs", ct);
+
     private async Task<T> GetJsonAsync<T>(string path, CancellationToken ct)
     {
         using var resp = await _http.GetAsync($"{BaseUrl}{path}", ct);
