@@ -94,7 +94,15 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
   }
   .collapse-btn { border: 1px solid var(--border); background: var(--panel-2); color: var(--muted); font-size: 10px; line-height: 1; padding: 3px 6px; border-radius: 5px; cursor: pointer; }
   .collapse-btn:hover { color: var(--text); border-color: var(--accent); }
-  .panel-collapsed > :not(.tl-head):not(.shots-head) { display: none !important; }
+  .panel-collapsed > :not(.tl-head):not(.shots-head):not(.files-head) { display: none !important; }
+  .files-panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 9px 12px; flex-shrink: 0; display: flex; flex-direction: column; gap: 7px; }
+  .files-head { display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--muted); }
+  .files-tray { display: flex; flex-wrap: wrap; gap: 6px; min-height: 36px; align-items: center; padding: 6px; border: 1px dashed rgba(148,163,184,0.28); border-radius: 8px; background: var(--bg); }
+  .files-tray.drop-active { border-color: var(--accent); background: var(--accent-soft); }
+  .file-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 7px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font-size: 11px; cursor: grab; user-select: none; }
+  .file-chip:hover { border-color: var(--accent); }
+  .file-chip img { width: 20px; height: 20px; border-radius: 4px; object-fit: cover; }
+  .file-chip .send-ag { border: none; background: var(--accent-soft); color: var(--accent); font-size: 9.5px; font-weight: 700; padding: 1px 5px; border-radius: 4px; cursor: pointer; }
   .preview-glow { position: absolute; width: 420px; height: 420px; border-radius: 50%; background: radial-gradient(circle, rgba(120,182,255,0.22), transparent 68%); pointer-events: none; }
   .preview-media { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; z-index: 1; transform-origin: center center; }
   .preview-media.motion-zoom_in { animation: pvZoomIn 6s ease-out infinite alternate; }
@@ -382,6 +390,27 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
       </div>
       <div class="render-prog hidden" id="renderProgWrap"><div class="render-prog-fill" id="renderProgFill"></div></div>
       <div id="renderProgText" class="hidden" style="font-family:var(--mono); font-size:10px; color:var(--accent);"></div>
+    </div>
+
+    <!-- 3. COLLAPSIBLE FILE PICKER (DRAG TO AI AGENT) -->
+    <div class="files-panel" id="filesPanel">
+      <div class="files-head">
+        <div class="row" style="gap:6px;">
+          <button class="collapse-btn" id="btnCollapseFiles" title="Collapse/expand Project Files">▾</button>
+          <strong style="color:var(--text);">Files</strong>
+          <span id="filesCount" style="font-family:var(--mono); font-size:10px;">0</span>
+        </div>
+        <div class="row" style="gap:6px;">
+          <span style="font-size:10px;">Drag files onto AI Director</span>
+          <label class="btn" style="padding:3px 9px; font-size:11px; cursor:pointer;">
+            <span>+ Add Files</span>
+            <input type="file" id="trayFileInput" accept="image/*,video/*,audio/*,.svg" multiple hidden />
+          </label>
+        </div>
+      </div>
+      <div class="files-tray" id="filesTray">
+        <span style="font-size:11px; color:var(--muted);">Drop images, videos, or audio here — then drag any chip onto the AI Director.</span>
+      </div>
     </div>
   </section>
 
@@ -1906,7 +1935,76 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
   dockBody.addEventListener("drop", (e) => {
     e.preventDefault();
     dockBody.classList.remove("drop-active");
+    const trayIdx = e.dataTransfer?.getData("application/x-sakuei-file-idx");
+    if (trayIdx !== "" && trayIdx != null && projectFiles[+trayIdx]) {
+      const pf = projectFiles[+trayIdx];
+      attachments.push({ name: pf.name, kind: pf.kind, thumb: pf.thumb, file: pf.file, uploaded: pf.uploaded });
+      renderAttachments();
+      toast(`Attached ${pf.name} to AI Director`);
+      return;
+    }
     if (e.dataTransfer?.files?.length) addFiles(e.dataTransfer.files);
+  });
+
+  // Collapsible Project Files tray (drag to AI Director)
+  let projectFiles = [];
+  function renderProjectFiles() {
+    const tray = $("filesTray");
+    $("filesCount").textContent = String(projectFiles.length);
+    if (!projectFiles.length) {
+      tray.innerHTML = `<span style="font-size:11px; color:var(--muted);">Drop images, videos, or audio here — then drag any chip onto the AI Director.</span>`;
+      return;
+    }
+    tray.innerHTML = projectFiles.map((f, i) => `
+      <span class="file-chip" draggable="true" data-fidx="${i}" title="Drag onto AI Director to attach">
+        ${f.thumb ? `<img src="${f.thumb}" alt="" />` : ""}
+        <span>${esc(f.name)}</span>
+        <button type="button" class="send-ag" data-fsend="${i}" title="Attach to AI Director">+ Agent</button>
+        <button type="button" class="att-x" data-frm="${i}" title="Remove from tray">×</button>
+      </span>
+    `).join("");
+    tray.querySelectorAll(".file-chip").forEach((chip) => {
+      chip.addEventListener("dragstart", (e) => {
+        e.dataTransfer.setData("application/x-sakuei-file-idx", chip.dataset.fidx);
+        e.dataTransfer.effectAllowed = "copy";
+      });
+    });
+    tray.querySelectorAll("[data-fsend]").forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const pf = projectFiles[+btn.dataset.fsend];
+        if (!pf) return;
+        attachments.push({ name: pf.name, kind: pf.kind, thumb: pf.thumb, file: pf.file, uploaded: pf.uploaded });
+        renderAttachments();
+        toast(`Attached ${pf.name} to AI Director`);
+      };
+    });
+    tray.querySelectorAll("[data-frm]").forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        projectFiles.splice(+btn.dataset.frm, 1);
+        renderProjectFiles();
+      };
+    });
+  }
+  function addProjectFiles(fileList) {
+    Array.from(fileList || []).forEach((f) => {
+      const kind = f.type.startsWith("video/") ? "vibe" : "graphic";
+      const thumb = f.type.startsWith("image/") ? URL.createObjectURL(f) : "";
+      const item = { name: f.name, kind, thumb, file: f, uploaded: null };
+      projectFiles.push(item);
+      if (bundle) uploadAttachment(f, kind).then((u) => { item.uploaded = u; });
+    });
+    renderProjectFiles();
+  }
+  $("trayFileInput").onchange = (e) => { addProjectFiles(e.target.files); e.target.value = ""; };
+  const filesTray = $("filesTray");
+  filesTray.addEventListener("dragover", (e) => { e.preventDefault(); filesTray.classList.add("drop-active"); });
+  filesTray.addEventListener("dragleave", () => filesTray.classList.remove("drop-active"));
+  filesTray.addEventListener("drop", (e) => {
+    e.preventDefault();
+    filesTray.classList.remove("drop-active");
+    if (e.dataTransfer?.files?.length) addProjectFiles(e.dataTransfer.files);
   });
 
   // AI Director Run
@@ -2324,6 +2422,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
   $("videoCfgBackdrop").addEventListener("click", (e) => { if (e.target.id === "videoCfgBackdrop") closeVideoCfg(); });
 
   initCollapse("btnCollapseTl", "timelinePanel", "sakuei_col_tl", false);
+  initCollapse("btnCollapseFiles", "filesPanel", "sakuei_col_files", false);
   initCollapse("btnCollapseShots", "shotsPanel", "sakuei_col_shots", false);
   initCollapse("btnToggleDock", "workspace", "sakuei_col_dock", true);
 
