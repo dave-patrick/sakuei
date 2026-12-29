@@ -895,15 +895,15 @@ priv fn handle_direct_project(
             let drafts = sakuei.pipelines.draft_shots_from_brief(proj.title, body.prompt, pipeline)
             for d in drafts {
                 scenes.push(sakuei.model.ScriptSceneSpec {
-                    title: d.title
-                    voiceover: d.narration
-                    caption: d.caption_text
-                    visual_prompt: d.visual_prompt
-                    media_kind: d.media_kind
-                    bg_color: d.bg_color
-                    accent_color: d.accent_color
-                    motion: d.motion
-                    transition: d.transition
+                    title: d.title.clone()
+                    voiceover: d.narration.clone()
+                    caption: d.caption_text.clone()
+                    visual_prompt: d.visual_prompt.clone()
+                    media_kind: d.media_kind.clone()
+                    bg_color: d.bg_color.clone()
+                    accent_color: d.accent_color.clone()
+                    motion: d.motion.clone()
+                    transition: d.transition.clone()
                     duration_ms: d.duration_ms
                 })
             }
