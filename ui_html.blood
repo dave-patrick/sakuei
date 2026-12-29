@@ -162,17 +162,19 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
   }
 
   /* 3. Storyboard Shots Grid */
-  .shots-panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; flex-shrink: 0; }
-  .shots-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 11.5px; color: var(--muted); }
-  .shots { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; }
-  .shot { background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 9px; cursor: pointer; transition: border-color 0.12s; position: relative; }
+  .shots-panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 8px 10px; flex-shrink: 0; }
+  .shots-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 11px; color: var(--muted); }
+  .shots { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; max-height: 210px; overflow-y: auto; padding-right: 2px; }
+  .shot { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 6px 7px; cursor: pointer; transition: border-color 0.12s; position: relative; }
   .shot:hover { border-color: rgba(120,182,255,0.45); }
   .shot.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
   .shot.building { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(120,182,255,0.28); }
   .shot.drag-over { border-color: var(--green); box-shadow: 0 0 0 2px rgba(52,211,153,0.35); }
   .shot.file-drop-over { border-color: var(--accent); border-style: dashed; box-shadow: 0 0 0 2px rgba(120,182,255,0.45); }
-  .shot-bar { height: 3px; border-radius: 999px; margin-bottom: 5px; opacity: 0.85; }
-  .shot-thumb { width: 100%; height: 54px; border-radius: 6px; object-fit: cover; display: block; margin-bottom: 6px; border: 1px solid var(--border); background: #0a101b; }
+  .shot-bar { height: 2px; border-radius: 999px; margin-bottom: 4px; opacity: 0.85; }
+  .shot-thumb { width: 100%; height: 36px; border-radius: 5px; object-fit: cover; display: block; margin-bottom: 4px; border: 1px solid var(--border); background: #0a101b; }
+  .ed-field { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .ed-field label { font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
   .shot-num-right { display: inline-flex; align-items: center; gap: 5px; }
   .shot-del { border: none; background: transparent; color: var(--muted); font-size: 13px; line-height: 1; padding: 0 2px; border-radius: 4px; cursor: pointer; opacity: 0.65; }
   .shot-del:hover { color: var(--danger); opacity: 1; background: rgba(251,113,133,0.14); }
@@ -359,36 +361,62 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
         </div>
       </div>
       <div class="shots" id="shotsGrid"></div>
-      <div class="shot-editor hidden" id="shotEditor" style="flex-direction:column; align-items:stretch; gap:7px;">
-        <div class="row" style="gap:6px; flex-wrap:wrap;">
-          <button class="ver-btn" id="edMoveLeft" title="Move shot earlier">◀</button>
-          <button class="ver-btn" id="edMoveRight" title="Move shot later">▶</button>
-          <input class="ctrl ed-title" id="edTitle" placeholder="Shot title" />
-          <input class="ctrl ed-dur" id="edDur" type="number" step="0.1" min="0.5" title="Duration (seconds)" />
-          <select class="ctrl" id="edMotion" title="Camera motion">
-            <option value="zoom_in">Zoom In</option>
-            <option value="zoom_out">Zoom Out</option>
-            <option value="pan_left">Pan Left</option>
-            <option value="pan_right">Pan Right</option>
-            <option value="static">Static</option>
-          </select>
-          <select class="ctrl" id="edTransition" title="Transition">
-            <option value="cut">Cut</option>
-            <option value="fade">Fade</option>
-            <option value="wipeleft">Wipe Left</option>
-            <option value="wiperight">Wipe Right</option>
-            <option value="smoothleft">Smooth Left</option>
-            <option value="smoothright">Smooth Right</option>
-            <option value="slideup">Slide Up</option>
-            <option value="circleopen">Circle Open</option>
-          </select>
-          <input type="color" id="edAccent" title="Accent color" style="width:28px; height:26px; border:1px solid var(--border); border-radius:6px; background:var(--bg); cursor:pointer; padding:1px;" />
+      <div class="shot-editor hidden" id="shotEditor" style="flex-direction:column; align-items:stretch; gap:6px;">
+        <div class="row" style="gap:6px; flex-wrap:wrap; align-items:flex-end;">
+          <div class="row" style="gap:3px; padding-bottom:2px;">
+            <button class="ver-btn" id="edMoveLeft" title="Move shot earlier">◀</button>
+            <button class="ver-btn" id="edMoveRight" title="Move shot later">▶</button>
+          </div>
+          <div class="ed-field" style="flex:1; min-width:140px;">
+            <label for="edTitle">Title</label>
+            <input class="ctrl" id="edTitle" placeholder="Shot title" style="width:100%;" />
+          </div>
+          <div class="ed-field" style="width:74px;">
+            <label for="edDur">Duration (s)</label>
+            <input class="ctrl" id="edDur" type="number" step="0.1" min="0.5" style="width:100%;" />
+          </div>
+          <div class="ed-field">
+            <label for="edMotion">Motion</label>
+            <select class="ctrl" id="edMotion">
+              <option value="zoom_in">Zoom In</option>
+              <option value="zoom_out">Zoom Out</option>
+              <option value="pan_left">Pan Left</option>
+              <option value="pan_right">Pan Right</option>
+              <option value="static">Static</option>
+            </select>
+          </div>
+          <div class="ed-field">
+            <label for="edTransition">Transition</label>
+            <select class="ctrl" id="edTransition">
+              <option value="cut">Cut</option>
+              <option value="fade">Fade</option>
+              <option value="wipeleft">Wipe Left</option>
+              <option value="wiperight">Wipe Right</option>
+              <option value="smoothleft">Smooth Left</option>
+              <option value="smoothright">Smooth Right</option>
+              <option value="slideup">Slide Up</option>
+              <option value="circleopen">Circle Open</option>
+            </select>
+          </div>
+          <div class="ed-field">
+            <label for="edAccent">Color</label>
+            <input type="color" id="edAccent" title="Accent color" style="width:30px; height:25px; border:1px solid var(--border); border-radius:6px; background:var(--bg); cursor:pointer; padding:1px;" />
+          </div>
         </div>
         <div class="grid-2" style="gap:6px;">
-          <input class="ctrl" id="edNarr" placeholder="Narration / Voiceover text" />
-          <input class="ctrl" id="edCaption" placeholder="On-screen caption (defaults to narration)" />
+          <div class="ed-field">
+            <label for="edNarr">Narration / Voiceover</label>
+            <input class="ctrl" id="edNarr" placeholder="Spoken voiceover script" style="width:100%;" />
+          </div>
+          <div class="ed-field">
+            <label for="edCaption">On-screen Caption</label>
+            <input class="ctrl" id="edCaption" placeholder="Defaults to narration" style="width:100%;" />
+          </div>
         </div>
-        <input class="ctrl" id="edVisualPrompt" placeholder="Visual prompt / art direction for this shot" style="width:100%;" />
+        <div class="ed-field">
+          <label for="edVisualPrompt">Visual Prompt / Art Direction</label>
+          <input class="ctrl" id="edVisualPrompt" placeholder="Describe the visual look, framing, and motion" style="width:100%;" />
+        </div>
         <div class="row" style="justify-content:space-between; gap:6px; flex-wrap:wrap;">
           <div class="row" style="gap:6px;">
             <label class="btn" style="padding:4px 9px; font-size:11px; cursor:pointer;">
