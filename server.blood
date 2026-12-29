@@ -1282,7 +1282,8 @@ priv fn resolve_skills_prompt(data_dir: str, slugs: Vec<str>) -> str needs { std
 }
 
 pub fn strip_filler_words(input: str) -> str {
-    let cleaned = input
+    let padded = " ${input}"
+    let cleaned = padded
         .replace(" you know,", "")
         .replace(" You know,", "")
         .replace(" you know", "")
