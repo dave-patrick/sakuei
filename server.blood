@@ -56,6 +56,10 @@ priv const R_UPDATE_CHECK: u32 = 53u32
 priv const R_UPDATE_APPLY: u32 = 54u32
 priv const R_STUDIO_SETTINGS_GET: u32 = 55u32
 priv const R_STUDIO_SETTINGS_PUT: u32 = 56u32
+priv const R_PROJECT_DIRECT: u32 = 57u32
+priv const R_SHOT_TAKES: u32 = 58u32
+priv const R_SHOT_TAKE_RESTORE: u32 = 59u32
+priv const R_PROJECT_EXPORT_FCPXML: u32 = 60u32
 
 priv const MAX_UPLOAD_BYTES: u64 = 52_428_800u64
 
@@ -631,6 +635,330 @@ priv fn handle_tts_providers(
     http.Response.json(200u16, out)
 }
 
+priv struct ChatMsg {
+    role: str
+    content: str
+}
+
+priv struct ChatReq {
+    model: str
+    messages: Vec<ChatMsg>
+    temperature: f64
+}
+
+priv struct ChatChoiceMsg {
+    content: str = ""
+}
+
+priv struct ChatChoice {
+    message: ChatChoiceMsg
+}
+
+priv struct ChatResp {
+    choices: Vec<ChatChoice> = []
+}
+
+priv fn xml_escape(raw: str) -> str {
+    raw.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;")
+}
+
+priv fn build_fcpxml(bundle: sakuei.model.ProjectBundle) -> str {
+    let fps = if bundle.project.fps > 0 { bundle.project.fps } else { 30 }
+    let w = if bundle.project.width > 0 { bundle.project.width } else { 1920 }
+    let h = if bundle.project.height > 0 { bundle.project.height } else { 1080 }
+    let proj_name = xml_escape(bundle.project.title)
+    let total_frames: i64 = 0
+    for sh in bundle.shots {
+        let frames = (sh.duration_ms * fps) / 1000
+        total_frames += if frames > 0 { frames } else { fps }
+    }
+    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+    out.push("<!DOCTYPE fcpxml>\n")
+    out.push("<fcpxml version=\"1.10\">\n")
+    out.push("  <resources>\n")
+    out.push("    <format id=\"r1\" name=\"FFVideoFormat${w}x${h}p${fps}\" frameDuration=\"1/${fps}s\" width=\"${w}\" height=\"${h}\"/>\n")
+    out.push("  </resources>\n")
+    out.push("  <library>\n")
+    out.push("    <event name=\"Sakuei Studio\">\n")
+    out.push("      <project name=\"${proj_name}\">\n")
+    out.push("        <sequence format=\"r1\" duration=\"${total_frames}/${fps}s\" tcStart=\"0s\">\n")
+    out.push("          <spine>\n")
+    let offset_frames: i64 = 0
+    for sh in bundle.shots {
+        let frames = (sh.duration_ms * fps) / 1000
+        let dur_f = if frames > 0 { frames } else { fps }
+        let name = xml_escape(sh.title)
+        let note = xml_escape(sh.narration)
+        out.push("            <gap name=\"${name}\" offset=\"${offset_frames}/${fps}s\" duration=\"${dur_f}/${fps}s\" start=\"0s\">\n")
+        if !note.is_empty() {
+            out.push("              <note>${note}</note>\n")
+        }
+        out.push("            </gap>\n")
+        offset_frames += dur_f
+    }
+    out.push("          </spine>\n")
+    out.push("        </sequence>\n")
+    out.push("      </project>\n")
+    out.push("    </event>\n")
+    out.push("  </library>\n")
+    out.push("</fcpxml>\n")
+    move out
+}
+
+priv fn env_or_empty(key: str) -> str needs { std.sys.Env } {
+    match std.sys.Env.var(key) {
+        .Some(v) => v.trim()
+        .None => ""
+    }
+}
+
+priv fn resolve_director_endpoint(
+    model_id: str,
+    custom_ep: str,
+    custom_model: str,
+) -> (str, str, str) needs { std.sys.Env } {
+    if model_id == "h66" {
+        return ("http://100.112.198.119:8090/v1/chat/completions", "qwen4:35b-a3b", "")
+    }
+    if model_id == "ollama" {
+        let m = if !custom_model.trim().is_empty() { custom_model.trim() } else { "qwen3:8b" }
+        return ("http://127.0.0.1:11434/v1/chat/completions", m, "")
+    }
+    if model_id == "openrouter" {
+        let m = if !custom_model.trim().is_empty() { custom_model.trim() } else { "google/gemini-2.5-flash" }
+        return ("https://openrouter.ai/api/v1/chat/completions", m, env_or_empty("OPENROUTER_API_KEY"))
+    }
+    if model_id == "gemini" {
+        let m = if !custom_model.trim().is_empty() { custom_model.trim() } else { "gemini-2.5-flash" }
+        return ("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", m, env_or_empty("GEMINI_API_KEY"))
+    }
+    if model_id == "custom" && !custom_ep.trim().is_empty() {
+        let ep = custom_ep.trim()
+        let url = if ep.ends_with("/chat/completions") { ep } else { "${ep}/chat/completions" }
+        let m = if !custom_model.trim().is_empty() { custom_model.trim() } else { "qwen4:35b-a3b" }
+        return (url, m, env_or_empty("OPENAI_API_KEY"))
+    }
+    ("", "", "")
+}
+
+priv fn extract_json_array(raw: str) -> str {
+    let len = raw.len()
+    let start_idx: u64 = len
+    let end_idx: u64 = 0u64
+    for i in 0u64..len {
+        let b = raw.byte(i)
+        if b == '[' && start_idx == len {
+            start_idx = i
+        }
+        if b == ']' && start_idx < len {
+            end_idx = i
+        }
+    }
+    if start_idx >= len || end_idx <= start_idx {
+        ""
+    } else {
+        raw[start_idx..(end_idx + 1u64)].clone()
+    }
+}
+
+priv fn call_director_llm(
+    url: str,
+    model_name: str,
+    api_key: str,
+    sys_prompt: str,
+    user_prompt: str,
+    tmp_path: str,
+) -> str needs { std.sys.Process, std.sys.Fs } fails { sakuei.model.SakueiError } {
+    let body = std.json.encode(ChatReq {
+        model: model_name.clone()
+        messages: [
+            ChatMsg { role: "system", content: sys_prompt.clone() },
+            ChatMsg { role: "user", content: user_prompt.clone() },
+        ]
+        temperature: 0.4
+    })
+    let cmd = std.sys.command("curl")
+    std.sys.arg(mut cmd, "-fsSL")
+    std.sys.arg(mut cmd, "--max-time")
+    std.sys.arg(mut cmd, "45")
+    std.sys.arg(mut cmd, "-X")
+    std.sys.arg(mut cmd, "POST")
+    std.sys.arg(mut cmd, url)
+    std.sys.arg(mut cmd, "-H")
+    std.sys.arg(mut cmd, "Content-Type: application/json")
+    if !api_key.is_empty() {
+        std.sys.arg(mut cmd, "-H")
+        std.sys.arg(mut cmd, "Authorization: Bearer $api_key")
+    }
+    std.sys.arg(mut cmd, "-d")
+    std.sys.arg(mut cmd, body)
+    std.sys.arg(mut cmd, "-o")
+    std.sys.arg(mut cmd, tmp_path)
+    let res = std.sys.Process.run_status(cmd) catch {
+        err => fail sakuei.model.SakueiError.ProviderFailed { message: "curl failed: ${err}" }
+    }
+    let ok = match res.status {
+        .Code { code } => code == 0u8
+        _ => false
+    }
+    if !ok {
+        fail sakuei.model.SakueiError.ProviderFailed { message: "LLM endpoint failed: ${res.stderr}" }
+    }
+    let raw_opt: Option<str> = try std.sys.Fs.read_text(tmp_path)
+    match (try std.sys.Fs.remove(tmp_path)) {
+        .Ok(_) => ()
+        .Err(_) => ()
+    }
+    let raw = match raw_opt {
+        .Some(txt) => move txt
+        .None => fail sakuei.model.SakueiError.ProviderFailed { message: "Empty LLM response file" }
+    }
+    let parsed = std.json.decode<ChatResp>(raw) catch {
+        err => fail sakuei.model.SakueiError.ProviderFailed { message: "Invalid LLM JSON: ${err}" }
+    }
+    if parsed.choices.is_empty() {
+        fail sakuei.model.SakueiError.ProviderFailed { message: "LLM returned no choices" }
+    }
+    parsed.choices[0].message.content.clone()
+}
+
+priv fn handle_direct_project(
+    req: http.Request,
+    data_dir: str,
+) -> http.Response needs {
+    sql.Db,
+    sql.sqlite.Sqlite,
+    std.sys.Fs,
+    std.sys.Process,
+    std.sys.Clock,
+    std.sys.Env,
+    sakuei.tts.VoiceProvider,
+} {
+    let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+    let body = decode_json_body<sakuei.model.DirectorReq>(req) catch { e => return err_response(e) }
+    let proj = sakuei.store.get_project(id) catch { e => return err_response(e) }
+    let existing = sakuei.store.list_shots(id) catch { e => return err_response(e) }
+    let skipped_locked: i64 = 0
+    for sh in existing {
+        if sh.lock_visual != 0 || sh.lock_audio != 0 {
+            skipped_locked += 1
+        }
+    }
+
+    let (ep_url, ep_model, api_key) = resolve_director_endpoint(body.model_id, body.model_endpoint, body.model_name)
+    let att_note = if body.attachments.is_empty() { "" } else { "Attachments: ${std.json.encode(body.attachments)}" }
+    let sys_prompt = "You are Sakuei AI Director. Return ONLY a JSON array of shot objects with keys: title, voiceover, visual_prompt, motion (zoom_in|zoom_out|pan_left|pan_right|static), transition (cut|fade|wipeleft|wiperight|smoothleft|smoothright|slideup|circleopen), duration_ms (integer 1500..10000). House style: ${body.house_style}. Pacing: ${body.pacing}. Style: ${body.style}."
+    let user_prompt = "Project: ${proj.title}\nMode: ${body.mode}\nPrompt: ${body.prompt}\n${att_note}"
+    let used_model = "local-procedural"
+    let summary = ""
+    let scenes: Vec<sakuei.model.ScriptSceneSpec> = []
+
+    if !ep_url.is_empty() && (body.model_id == "h66" || body.model_id == "ollama" || body.model_id == "custom" || !api_key.is_empty()) {
+        let tmp_path = std.path.join(data_dir, "director_resp_${id}.json")
+        match (try call_director_llm(ep_url, ep_model, api_key, sys_prompt, user_prompt, tmp_path)) {
+            .Ok(content) => {
+                let arr_txt = extract_json_array(content)
+                if !arr_txt.is_empty() {
+                    match (try std.json.decode<Vec<sakuei.model.ScriptSceneSpec>>(arr_txt)) {
+                        .Ok(parsed_scenes) => {
+                            if !parsed_scenes.is_empty() {
+                                scenes = move parsed_scenes
+                                used_model = "${body.model_id}:${ep_model}"
+                                summary = "Planned ${scenes.len()} shot(s) via ${used_model}."
+                            }
+                        }
+                        .Err(err) => {
+                            summary = "Model JSON parse fallback (${err}); used local planner."
+                        }
+                    }
+                } else {
+                    summary = "Model returned no JSON array; used local planner."
+                }
+            }
+            .Err(err) => {
+                summary = "Model unavailable (${sakuei.model.describe_error(err)}); used local planner."
+            }
+        }
+    }
+
+    if scenes.is_empty() {
+        if body.mode == "script" || body.mode == "storyboard" {
+            let parsed = sakuei.scripts.parse_script_text(body.prompt) catch { e => return err_response(e) }
+            scenes = move parsed
+        } else {
+            let pipeline = sakuei.pipelines.find_pipeline(data_dir, proj.pipeline_id) catch { e => return err_response(e) }
+            let drafts = sakuei.pipelines.draft_shots_from_brief(proj.title, body.prompt, pipeline)
+            for d in drafts {
+                scenes.push(sakuei.model.ScriptSceneSpec {
+                    title: d.title
+                    voiceover: d.narration
+                    caption: d.caption_text
+                    visual_prompt: d.visual_prompt
+                    media_kind: d.media_kind
+                    bg_color: d.bg_color
+                    accent_color: d.accent_color
+                    motion: d.motion
+                    transition: d.transition
+                    duration_ms: d.duration_ms
+                })
+            }
+        }
+        if summary.is_empty() {
+            summary = "Planned ${scenes.len()} shot(s) via local-procedural."
+        }
+    }
+
+    let _ = sakuei.store.update_project(id, sakuei.model.UpdateProjectReq {
+        title: proj.title
+        brief: body.prompt
+        status: proj.status
+        width: proj.width
+        height: proj.height
+        fps: proj.fps
+        bg_music_path: proj.bg_music_path
+        bg_music_volume: proj.bg_music_volume
+        loudnorm_lufs: proj.loudnorm_lufs
+        sidechain_duck: proj.sidechain_duck
+    }) catch { e => return err_response(e) }
+
+    let applied = sakuei.store.apply_script_scenes(id, scenes, true) catch { e => return err_response(e) }
+    let updated_count: i64 = 0
+    for sh in applied {
+        if sh.lock_visual == 0 && sh.lock_audio == 0 {
+            updated_count += 1
+        }
+        if body.auto_voice && sh.lock_audio == 0 && !sh.narration.trim().is_empty() {
+            let shot_voice = if !sh.voiceover_voice.trim().is_empty() { sh.voiceover_voice.trim() } else { body.voice }
+            match (try sakuei.tts.VoiceProvider.synthesize_shot_voiceover(id, sh, data_dir, body.voice_provider, shot_voice)) {
+                .Ok(vo) => {
+                    let _ = sakuei.store.update_shot_voiceover(
+                        id,
+                        sh.id,
+                        sakuei.model.ShotVoiceoverUpdate {
+                            voiceover_path: vo.voiceover_path
+                            voiceover_url: vo.voiceover_url
+                            voiceover_provider: vo.provider_used.clone()
+                            voiceover_voice: vo.voice_used
+                            new_duration_ms: vo.duration_ms
+                            cost_cents: vo.cost_cents
+                        },
+                    ) catch { err => return err_response(err) }
+                }
+                .Err(_) => ()
+            }
+        }
+    }
+    let bundle = sakuei.store.get_project_bundle(id) catch { e => return err_response(e) }
+    http.Response.json(200u16, sakuei.model.DirectorResp {
+        ok: true
+        used_model: move used_model
+        summary: move summary
+        updated_shots: updated_count
+        skipped_locked: skipped_locked
+        bundle: move bundle
+    })
+}
+
 /// Main HTTP application layer serving Sakuei Studio (Desktop, Android PWA, Web),
 /// JSON REST API, MCP HTTP endpoint (`/mcp`), binary uploads, Brand Kits/Presets, Piper voices, and media files.
 pub layer SakueiApp(data_dir: str): http.App needs {
@@ -684,6 +1012,10 @@ pub layer SakueiApp(data_dir: str): http.App needs {
         b.add(.Post, "/api/update/apply", R_UPDATE_APPLY)?
         b.add(.Get, "/api/studio/settings", R_STUDIO_SETTINGS_GET)?
         b.add(.Put, "/api/studio/settings", R_STUDIO_SETTINGS_PUT)?
+        b.add(.Post, "/api/projects/{id}/direct", R_PROJECT_DIRECT)?
+        b.add(.Get, "/api/projects/{id}/shots/{shot_id}/takes", R_SHOT_TAKES)?
+        b.add(.Post, "/api/projects/{id}/shots/{shot_id}/takes/{take_id}/restore", R_SHOT_TAKE_RESTORE)?
+        b.add(.Get, "/api/projects/{id}/export/fcpxml", R_PROJECT_EXPORT_FCPXML)?
         b.add(.Post, "/api/projects/{id}/plan", R_PROJECT_PLAN)?
         b.add(.Post, "/api/projects/{id}/script", R_PROJECT_SCRIPT)?
         b.add(.Get, "/api/projects/{id}/brand", R_PROJECT_BRAND_GET)?
@@ -902,6 +1234,26 @@ pub layer SakueiApp(data_dir: str): http.App needs {
                 }
                 let saved = sakuei.store.save_studio_settings_json(text) catch { e => return err_response(e) }
                 http.Response.text(200u16, move saved).with_content_type("application/json; charset=utf-8")
+            }
+            57u32 => handle_direct_project(req, data_dir)
+            58u32 => {
+                let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+                let shot_id = parse_id_param(req, 1u64) catch { e => return err_response(e) }
+                let takes = sakuei.store.list_shot_takes(id, shot_id) catch { e => return err_response(e) }
+                http.Response.json(200u16, takes)
+            }
+            59u32 => {
+                let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+                let shot_id = parse_id_param(req, 1u64) catch { e => return err_response(e) }
+                let take_id = parse_id_param(req, 2u64) catch { e => return err_response(e) }
+                let updated = sakuei.store.restore_shot_take(id, shot_id, take_id) catch { e => return err_response(e) }
+                http.Response.json(200u16, updated)
+            }
+            60u32 => {
+                let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+                let bundle = sakuei.store.get_project_bundle(id) catch { e => return err_response(e) }
+                let xml = build_fcpxml(bundle)
+                http.Response.text(200u16, move xml).with_content_type("application/xml; charset=utf-8")
             },
             _ => http.Response.json(404u16, sakuei.model.ErrorResp { error: "Not found" })
         }

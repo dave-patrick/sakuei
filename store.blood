@@ -174,6 +174,20 @@ CREATE TABLE IF NOT EXISTS studio_settings (
     json_data TEXT NOT NULL DEFAULT '{}',
     updated_at INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS shot_takes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    shot_id INTEGER NOT NULL,
+    project_id INTEGER NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    title TEXT NOT NULL DEFAULT '',
+    narration TEXT NOT NULL DEFAULT '',
+    visual_prompt TEXT NOT NULL DEFAULT '',
+    motion TEXT NOT NULL DEFAULT 'zoom_in',
+    transition TEXT NOT NULL DEFAULT 'fade',
+    duration_ms INTEGER NOT NULL DEFAULT 3000,
+    provider_used TEXT NOT NULL DEFAULT 'manual',
+    created_at INTEGER NOT NULL DEFAULT 0
+);
 "##
 
 priv fn now_epoch_s() -> i64 needs { std.sys.Clock } {
@@ -883,13 +897,79 @@ pub fn create_shot(
     get_shot(project_id, shot_id)?
 }
 
+pub fn list_shot_takes(project_id: i64, shot_id: i64) -> Vec<sakuei.model.ShotTake> needs { sql.Db } fails { sakuei.model.SakueiError } {
+    sql.query_as<sakuei.model.ShotTake>(
+        "SELECT id, shot_id, project_id, version, title, narration, visual_prompt, motion, transition, duration_ms, provider_used, created_at FROM shot_takes WHERE project_id = ? AND shot_id = ? ORDER BY version DESC, id DESC",
+        [sql.int(project_id), sql.int(shot_id)],
+    ) catch { _ => fail db_err("list_shot_takes") }
+}
+
+pub fn record_shot_take(sh: sakuei.model.Shot) needs { sql.Db, std.sys.Clock } fails { sakuei.model.SakueiError } {
+    let existing = list_shot_takes(sh.project_id, sh.id)?
+    let next_ver: i64 = if existing.is_empty() { 1 } else { existing[0].version + 1 }
+    let now = now_epoch_s()
+    let _ = sql.exec(
+        "INSERT INTO shot_takes(shot_id, project_id, version, title, narration, visual_prompt, motion, transition, duration_ms, provider_used, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            sql.int(sh.id),
+            sql.int(sh.project_id),
+            sql.int(next_ver),
+            sql.text(sh.title),
+            sql.text(sh.narration),
+            sql.text(sh.visual_prompt),
+            sql.text(sh.motion),
+            sql.text(sh.transition),
+            sql.int(sh.duration_ms),
+            sql.text(sh.provider_used),
+            sql.int(now),
+        ],
+    ) catch { _ => fail db_err("record_shot_take") }
+}
+
+pub fn restore_shot_take(
+    project_id: i64,
+    shot_id: i64,
+    take_id: i64,
+) -> sakuei.model.Shot needs { sql.Db, std.sys.Clock } fails { sakuei.model.SakueiError } {
+    let cur = get_shot(project_id, shot_id)?
+    let opt = sql.query_opt<sakuei.model.ShotTake>(
+        "SELECT id, shot_id, project_id, version, title, narration, visual_prompt, motion, transition, duration_ms, provider_used, created_at FROM shot_takes WHERE project_id = ? AND shot_id = ? AND id = ?",
+        [sql.int(project_id), sql.int(shot_id), sql.int(take_id)],
+    ) catch { _ => fail db_err("get_shot_take") }
+    let take = match opt {
+        .Some(t) => move t
+        .None => fail sakuei.model.SakueiError.NotFound { message: "Take $take_id not found for shot $shot_id" }
+    }
+    record_shot_take(cur)?
+    let _ = sql.exec(
+        "UPDATE shots SET title = ?, narration = ?, visual_prompt = ?, motion = ?, transition = ?, duration_ms = ?, caption_text = ? WHERE project_id = ? AND id = ?",
+        [
+            sql.text(take.title),
+            sql.text(take.narration),
+            sql.text(take.visual_prompt),
+            sql.text(take.motion),
+            sql.text(take.transition),
+            sql.int(take.duration_ms),
+            sql.text(take.narration),
+            sql.int(project_id),
+            sql.int(shot_id),
+        ],
+    ) catch { _ => fail db_err("restore_shot_take") }
+    let now = now_epoch_s()
+    let _ = sql.exec("UPDATE projects SET updated_at = ? WHERE id = ?", [sql.int(now), sql.int(project_id)]) catch { _ => fail db_err("touch project") }
+    get_shot(project_id, shot_id)?
+}
+
 pub fn update_shot(
     project_id: i64,
     shot_id: i64,
     req: sakuei.model.UpdateShotReq,
 ) -> sakuei.model.Shot needs { sql.Db, std.sys.Clock } fails { sakuei.model.SakueiError } {
-    let _ = get_shot(project_id, shot_id)?
+    let cur = get_shot(project_id, shot_id)?
     let dur = if req.duration_ms >= 500 { req.duration_ms } else { 3000 }
+    if cur.title != req.title.trim() || cur.narration != req.narration || cur.motion != req.motion || cur.duration_ms != dur {
+        record_shot_take(cur)?
+    }
     let vo_vol = clamp_range(req.voiceover_volume, 0, 200, 100)
     let trim_s = if req.trim_start_ms >= 0 { req.trim_start_ms } else { 0 }
     let trim_e = if req.trim_end_ms > trim_s { req.trim_end_ms } else { 0 }
@@ -994,8 +1074,9 @@ pub fn apply_script_scenes(
     let _ = get_project(project_id)?
     let brand = get_brand_kit(project_id)?
     let start_idx: i64 = if replace_existing {
-        let _ = sql.exec("DELETE FROM shots WHERE project_id = ?", [sql.int(project_id)]) catch { _ => fail db_err("clear shots for script") }
-        0
+        let _ = sql.exec("DELETE FROM shots WHERE project_id = ? AND lock_visual = 0 AND lock_audio = 0", [sql.int(project_id)]) catch { _ => fail db_err("clear unlocked shots for script") }
+        let kept = list_shots(project_id)?
+        kept.len().to_i64()
     } else {
         let existing = list_shots(project_id)?
         existing.len().to_i64()
@@ -1088,7 +1169,10 @@ pub fn reorder_shots(
 }
 
 pub fn delete_shot(project_id: i64, shot_id: i64) needs { sql.Db, std.sys.Clock } fails { sakuei.model.SakueiError } {
-    let _ = get_shot(project_id, shot_id)?
+    let cur = get_shot(project_id, shot_id)?
+    if cur.lock_visual != 0 || cur.lock_audio != 0 {
+        fail sakuei.model.SakueiError.GateBlocked { message: "Shot $shot_id is locked (unlock VID/AUD before deleting)" }
+    }
     let _ = sql.exec("DELETE FROM shots WHERE project_id = ? AND id = ?", [sql.int(project_id), sql.int(shot_id)]) catch { _ => fail db_err("delete_shot") }
     let now = now_epoch_s()
     let _ = sql.exec("UPDATE projects SET updated_at = ? WHERE id = ?", [sql.int(now), sql.int(project_id)]) catch { _ => fail db_err("touch project") }
@@ -1100,8 +1184,9 @@ pub fn replace_project_shots(
     provider_used: str,
 ) -> Vec<sakuei.model.Shot> needs { sql.Db, std.sys.Clock } fails { sakuei.model.SakueiError } {
     let _ = get_project(project_id)?
-    let _ = sql.exec("DELETE FROM shots WHERE project_id = ?", [sql.int(project_id)]) catch { _ => fail db_err("clear shots") }
-    let idx: i64 = 0
+    let _ = sql.exec("DELETE FROM shots WHERE project_id = ? AND lock_visual = 0 AND lock_audio = 0", [sql.int(project_id)]) catch { _ => fail db_err("clear unlocked shots") }
+    let kept = list_shots(project_id)?
+    let idx: i64 = kept.len().to_i64()
     for sh in drafts {
         let _ = sql.exec(
             "INSERT INTO shots(project_id, order_index, title, narration, visual_prompt, media_kind, media_path, bg_color, accent_color, motion, transition, duration_ms, caption_text, provider_used, cost_cents, voiceover_path, voiceover_url, voiceover_provider, voiceover_voice, voiceover_volume, overlay_path, overlay_url, overlay_style, lower_third_title, lower_third_subtitle) VALUES(?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, 0, '', '', '', '', 100, '', '', 'none', '', '')",

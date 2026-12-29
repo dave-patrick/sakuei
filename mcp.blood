@@ -922,6 +922,8 @@ priv fn dispatch_tool(
             sfx_url: cursor_opt_str(args, "sfx_url", "")
             sfx_volume: cursor_opt_i64(args, "sfx_volume", 80)
             speaker: cursor_opt_str(args, "speaker", "")
+            lock_visual: cursor_opt_i64(args, "lock_visual", 0)
+            lock_audio: cursor_opt_i64(args, "lock_audio", 0)
         }
         return std.json.encode(sakuei.store.create_shot(pid, req)?)
     }
@@ -931,21 +933,40 @@ priv fn dispatch_tool(
         let pid = cursor_opt_i64(args, "project_id", 0)
         let sid = cursor_opt_i64(args, "shot_id", 0)
         let cur = sakuei.store.get_shot(pid, sid)?
+        let new_lv = cursor_opt_i64(args, "lock_visual", cur.lock_visual)
+        let new_la = cursor_opt_i64(args, "lock_audio", cur.lock_audio)
+        let req_title = cursor_opt_str(args, "title", cur.title)
+        let req_narr = cursor_opt_str(args, "narration", cur.narration)
+        let req_vp = cursor_opt_str(args, "visual_prompt", cur.visual_prompt)
+        let req_mk = cursor_opt_str(args, "media_kind", cur.media_kind)
+        let req_mp = cursor_opt_str(args, "media_path", cur.media_path)
+        let req_mot = cursor_opt_str(args, "motion", cur.motion)
+        let req_tr = cursor_opt_str(args, "transition", cur.transition)
+        let req_vo_p = cursor_opt_str(args, "voiceover_path", cur.voiceover_path)
+        let req_vo_u = cursor_opt_str(args, "voiceover_url", cur.voiceover_url)
+        let req_sfx_p = cursor_opt_str(args, "sfx_path", cur.sfx_path)
+        let req_spk = cursor_opt_str(args, "speaker", cur.speaker)
+        if cur.lock_visual != 0 && new_lv != 0 && (req_title != cur.title || req_vp != cur.visual_prompt || req_mk != cur.media_kind || req_mp != cur.media_path || req_mot != cur.motion || req_tr != cur.transition) {
+            fail sakuei.model.SakueiError.GateBlocked { message: "Shot $sid visual track is locked (VID). Unlock lock_visual before modifying visual fields." }
+        }
+        if cur.lock_audio != 0 && new_la != 0 && (req_narr != cur.narration || req_vo_p != cur.voiceover_path || req_vo_u != cur.voiceover_url || req_sfx_p != cur.sfx_path || req_spk != cur.speaker) {
+            fail sakuei.model.SakueiError.GateBlocked { message: "Shot $sid audio track is locked (AUD). Unlock lock_audio before modifying audio fields." }
+        }
         let req = sakuei.model.UpdateShotReq {
             order_index: cur.order_index
-            title: cursor_opt_str(args, "title", cur.title)
-            narration: cursor_opt_str(args, "narration", cur.narration)
-            visual_prompt: cursor_opt_str(args, "visual_prompt", cur.visual_prompt)
-            media_kind: cursor_opt_str(args, "media_kind", cur.media_kind)
-            media_path: cursor_opt_str(args, "media_path", cur.media_path)
+            title: req_title
+            narration: req_narr
+            visual_prompt: req_vp
+            media_kind: req_mk
+            media_path: req_mp
             bg_color: cursor_opt_str(args, "bg_color", cur.bg_color)
             accent_color: cursor_opt_str(args, "accent_color", cur.accent_color)
-            motion: cursor_opt_str(args, "motion", cur.motion)
-            transition: cursor_opt_str(args, "transition", cur.transition)
+            motion: req_mot
+            transition: req_tr
             duration_ms: cursor_opt_i64(args, "duration_ms", cur.duration_ms)
             caption_text: cursor_opt_str(args, "caption_text", cur.caption_text)
-            voiceover_path: cursor_opt_str(args, "voiceover_path", cur.voiceover_path)
-            voiceover_url: cursor_opt_str(args, "voiceover_url", cur.voiceover_url)
+            voiceover_path: req_vo_p
+            voiceover_url: req_vo_u
             voiceover_volume: cursor_opt_i64(args, "voiceover_volume", cur.voiceover_volume)
             overlay_path: cursor_opt_str(args, "overlay_path", cur.overlay_path)
             overlay_url: cursor_opt_str(args, "overlay_url", cur.overlay_url)
@@ -954,10 +975,12 @@ priv fn dispatch_tool(
             lower_third_subtitle: cursor_opt_str(args, "lower_third_subtitle", cur.lower_third_subtitle)
             trim_start_ms: cursor_opt_i64(args, "trim_start_ms", cur.trim_start_ms)
             trim_end_ms: cursor_opt_i64(args, "trim_end_ms", cur.trim_end_ms)
-            sfx_path: cursor_opt_str(args, "sfx_path", cur.sfx_path)
+            sfx_path: req_sfx_p
             sfx_url: cursor_opt_str(args, "sfx_url", cur.sfx_url)
             sfx_volume: cursor_opt_i64(args, "sfx_volume", cur.sfx_volume)
-            speaker: cursor_opt_str(args, "speaker", cur.speaker)
+            speaker: req_spk
+            lock_visual: new_lv
+            lock_audio: new_la
         }
         return std.json.encode(sakuei.store.update_shot(pid, sid, req)?)
     }
@@ -995,6 +1018,9 @@ priv fn dispatch_tool(
         require_budget(limits, pid)?
         let proj = sakuei.store.get_project(pid)?
         let shot = sakuei.store.get_shot(pid, sid)?
+        if shot.lock_visual != 0 {
+            fail sakuei.model.SakueiError.GateBlocked { message: "Shot $sid visual track is locked (VID). Unlock before generating asset." }
+        }
         let out = sakuei.providers.MediaProvider.generate_shot_asset(pid, shot, proj.width, proj.height, data_dir, prov)?
         let updated = sakuei.store.update_shot_asset(pid, sid, out.media_kind, out.media_path, out.provider_used, out.cost_cents)?
         match (try sakuei.store.add_cost(pid, out.provider_used, "mcp_generate_asset", "1 frame", out.cost_cents, out.detail)) {
@@ -1015,6 +1041,9 @@ priv fn dispatch_tool(
         require_budget(limits, pid)?
         if sid > 0 {
             let shot = sakuei.store.get_shot(pid, sid)?
+            if shot.lock_audio != 0 {
+                fail sakuei.model.SakueiError.GateBlocked { message: "Shot $sid audio track is locked (AUD). Unlock before synthesizing voiceover." }
+            }
             let vo = sakuei.tts.VoiceProvider.synthesize_shot_voiceover(pid, shot, data_dir, prov, voice)?
             let dur: i64 = if fit { vo.duration_ms } else { 0 }
             let updated = sakuei.store.update_shot_voiceover(
@@ -1037,6 +1066,9 @@ priv fn dispatch_tool(
         }
         let shots = sakuei.store.list_shots(pid)?
         for sh in shots {
+            if sh.lock_audio != 0 {
+                continue
+            }
             require_budget(limits, pid)?
             let vo = sakuei.tts.VoiceProvider.synthesize_shot_voiceover(pid, sh, data_dir, prov, voice)?
             let dur: i64 = if fit { vo.duration_ms } else { 0 }

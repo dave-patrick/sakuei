@@ -534,6 +534,49 @@ pub struct StudioSettingsRow {
     pub updated_at: i64
 }
 
+@derive(sql.Row, std.Json, Eq)
+pub struct ShotTake {
+    pub id: i64
+    pub shot_id: i64
+    pub project_id: i64
+    pub version: i64
+    pub title: str
+    pub narration: str
+    pub visual_prompt: str
+    pub motion: str
+    pub transition: str
+    pub duration_ms: i64
+    pub provider_used: str
+    pub created_at: i64
+}
+
+@derive(std.Json, Eq)
+pub struct DirectorReq {
+    pub mode: str = "direction"
+    pub prompt: str = ""
+    pub harness: str = "none"
+    pub model_id: str = "h66"
+    pub model_endpoint: str = ""
+    pub model_name: str = ""
+    pub house_style: str = ""
+    pub pacing: str = "hype"
+    pub style: str = "cyan"
+    pub attachments: Vec<str> = []
+    pub auto_voice: bool = true
+    pub voice_provider: str = "espeak-ng"
+    pub voice: str = ""
+}
+
+@derive(std.Json, Eq)
+pub struct DirectorResp {
+    pub ok: bool
+    pub used_model: str
+    pub summary: str
+    pub updated_shots: i64
+    pub skipped_locked: i64
+    pub bundle: ProjectBundle
+}
+
 @derive(Eq)
 pub struct ShotVoiceoverUpdate {
     pub voiceover_path: str
