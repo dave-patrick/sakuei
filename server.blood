@@ -635,25 +635,30 @@ priv fn handle_tts_providers(
     http.Response.json(200u16, out)
 }
 
+@derive(std.Json)
 priv struct ChatMsg {
     role: str
     content: str
 }
 
+@derive(std.Json)
 priv struct ChatReq {
     model: str
     messages: Vec<ChatMsg>
     temperature: f64
 }
 
+@derive(std.Json)
 priv struct ChatChoiceMsg {
     content: str = ""
 }
 
+@derive(std.Json)
 priv struct ChatChoice {
     message: ChatChoiceMsg
 }
 
+@derive(std.Json)
 priv struct ChatResp {
     choices: Vec<ChatChoice> = []
 }
