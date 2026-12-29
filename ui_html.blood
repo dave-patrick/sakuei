@@ -291,7 +291,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
 <body>
 
 <header class="topbar">
-  <div class="brand"><span class="brand-dot"></span> SAKUEI</div>
+  <div class="brand"><span class="brand-dot"></span> SAKUEI <span id="appVersion" style="font-family:var(--mono); font-size:10px; font-weight:500; color:var(--muted); background:var(--panel-2); border:1px solid var(--border); padding:2px 6px; border-radius:999px;">v0.9.3</span></div>
   <select class="proj-select" id="projSelect"></select>
   <button class="btn" id="btnNewProject">+ New</button>
   <button class="btn ghost" id="btnSaveTemplate" title="Save this video's style, pacing, transitions &amp; resolution as a reusable template">Save Template</button>
@@ -518,13 +518,17 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
         <div class="card-title">Available Options (shown in each video)</div>
         <small style="color:var(--muted); font-size:11px;">Check the harnesses, models, voices, presets, and resolutions you want available when creating or editing videos.</small>
         <div class="field">
-          <label>Harnesses <small style="color:var(--muted); font-weight:400;">(click Configure to edit command/args)</small></label>
+          <label>Harnesses <small style="color:var(--muted); font-weight:400;">(click Edit on any chip to configure)</small></label>
           <div class="chips" id="cfgHarnesses"></div>
           <div id="harnessCfgEditor" class="card hidden" style="padding:9px; gap:6px; margin-top:4px; background:var(--bg);"></div>
-          <div class="row" style="gap:6px; margin-top:4px;">
-            <input class="ctrl" id="addHarnessLabel" placeholder="New harness name (e.g. Goose)" style="flex:1;" />
-            <input class="ctrl" id="addHarnessCmd" placeholder="CLI command (e.g. goose)" style="flex:1;" />
-            <button class="btn" id="btnAddHarness" type="button" style="padding:5px 10px; font-size:11px;">+ Add</button>
+          <div class="grid-2" style="gap:6px; margin-top:6px;">
+            <input class="ctrl" id="addHarnessLabel" placeholder="Name (e.g. Goose)" />
+            <input class="ctrl" id="addHarnessCmd" placeholder="CLI command (e.g. goose)" />
+            <input class="ctrl" id="addHarnessArgs" placeholder="Args (e.g. --mcp)" />
+            <input class="ctrl" id="addHarnessUrl" placeholder="MCP URL (optional)" />
+          </div>
+          <div class="row" style="justify-content:flex-end; margin-top:4px;">
+            <button class="btn" id="btnAddHarness" type="button" style="padding:5px 12px; font-size:11px;">+ Add Harness</button>
           </div>
         </div>
         <div class="field">
@@ -1447,7 +1451,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
         <label class="chip" style="display:inline-flex; align-items:center; gap:5px;" title="${esc(item.endpoint || item.cmd || '')}">
           <input type="checkbox" ${item.on ? "checked" : ""} data-cat="${key}" data-idx="${idx}" />
           <span>${esc(item.label)}</span>
-          ${editable ? `<button type="button" class="att-x" data-ed-cat="${key}" data-ed-idx="${idx}" title="Configure" style="font-size:10px; opacity:0.85;">⚙</button>` : ""}
+          ${editable ? `<button type="button" class="att-x" data-ed-cat="${key}" data-ed-idx="${idx}" title="Configure" style="font-size:10px; color:var(--accent); font-weight:600; padding:0 2px;">Edit</button>` : ""}
           ${item.custom ? `<button type="button" class="att-x" data-rm-cat="${key}" data-rm-idx="${idx}" title="Remove custom item">×</button>` : ""}
         </label>
       `).join("");
@@ -1597,13 +1601,17 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     const label = $("addHarnessLabel").value.trim();
     if (!label) { toast("Enter a harness name", true); return; }
     const cmd = $("addHarnessCmd").value.trim();
+    const args = $("addHarnessArgs").value.trim();
+    const mcp_url = $("addHarnessUrl").value.trim();
     const id = label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || `harness-${Date.now()}`;
-    catalog.harnesses.push({ id, label, cmd, on: true, custom: true });
+    catalog.harnesses.push({ id, label, cmd, args, mcp_url, on: true, custom: true });
     $("addHarnessLabel").value = "";
     $("addHarnessCmd").value = "";
+    $("addHarnessArgs").value = "";
+    $("addHarnessUrl").value = "";
     renderCatalogChecks();
     populateVideoDropdowns();
-    toast(`Added harness: ${label}`);
+    toast(`Added harness: ${label} (click Save Settings to persist)`);
   };
 
   $("btnAddModel").onclick = () => {
@@ -2082,6 +2090,12 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
   $("projSelect").onchange = (e) => loadProject(Number(e.target.value));
 
   async function bootstrap() {
+    try {
+      const health = await api("/api/health").catch(() => null);
+      if (health && health.version) {
+        $("appVersion").textContent = `v${health.version}`;
+      }
+    } catch (_) {}
     try {
       const saved = await api("/api/studio/settings").catch(() => null);
       if (saved) applyStudioSettings(saved);
