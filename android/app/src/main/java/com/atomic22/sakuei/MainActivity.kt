@@ -1,201 +1,75 @@
 package com.atomic22.sakuei
 
-import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.content.Context
-import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Bundle
-import android.text.InputType
-import android.view.Gravity
-import android.view.ViewGroup
-import android.webkit.ValueCallback
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
+import android.provider.OpenableColumns
 import android.widget.ArrayAdapter
-import android.widget.EditText
-import android.widget.FrameLayout
-import android.widget.LinearLayout
 import android.widget.ListView
-import android.widget.TextView
-import androidx.activity.OnBackPressedCallback
+import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.lifecycleScope
+import com.atomic22.sakuei.data.SakueiApiClient
+import com.atomic22.sakuei.ui.SakueiApp
+import com.atomic22.sakuei.ui.SakueiStateHolder
+import com.atomic22.sakuei.ui.theme.SakueiTheme
 
 /**
- * Lightweight Android companion app for Sakuei Studio (v0.4.0).
- * Connects to a desktop/server Sakuei instance (`sakuei serve --host 0.0.0.0 --port 7842`)
- * over LAN (with NSD/mDNS auto-discovery) or Tailscale, preserving Quantos charcoal chrome
- * and native file uploads.
+ * Native Jetpack Compose (Material 3 Dark) Android companion app for Sakuei Studio (v0.9.3).
+ * Connects directly to the Sakuei REST API over LAN (with NSD/mDNS auto-discovery) or Tailscale.
  */
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var webView: WebView
-    private lateinit var hostLabelView: TextView
-    private var filePathCallback: ValueCallback<Array<Uri>>? = null
-
     private var nsdManager: NsdManager? = null
-    private var activeDiscoveryListeners: MutableList<NsdManager.DiscoveryListener> = mutableListOf()
+    private val activeDiscoveryListeners: MutableList<NsdManager.DiscoveryListener> = mutableListOf()
 
-    private val fileChooserLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        val uris = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
-        filePathCallback?.onReceiveValue(uris)
-        filePathCallback = null
+    private lateinit var apiClient: SakueiApiClient
+    private lateinit var stateHolder: SakueiStateHolder
+
+    private val filePickerLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) handlePickedFile(uri)
     }
 
     private fun prefs() = getSharedPreferences("sakuei_prefs", Context.MODE_PRIVATE)
 
-    private fun serverUrl(): String {
+    internal fun serverUrl(): String {
         return prefs().getString("server_url", DEFAULT_SERVER_URL) ?: DEFAULT_SERVER_URL
     }
 
-    private fun updateHostLabel() {
-        val u = Uri.parse(serverUrl())
-        val hostPart = u.host ?: "10.0.2.2"
-        val portPart = if (u.port > 0) ":${u.port}" else ""
-        hostLabelView.text = "SAKUEI · $hostPart$portPart"
-    }
-
-    @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Quantos charcoal system chrome (#252628)
-        val chromeBg = Color.parseColor("#252628")
-        window.statusBarColor = chromeBg
-        window.navigationBarColor = chromeBg
+        val bg = Color.parseColor("#0F1218")
+        window.statusBarColor = bg
+        window.navigationBarColor = bg
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = false
         }
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#2a2b2d"))
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        }
+        apiClient = SakueiApiClient { serverUrl() }
+        stateHolder = SakueiStateHolder(apiClient, lifecycleScope, serverUrl())
 
-        // Minimal Quantos host strip (mDNS LAN discovery + manual URL entry)
-        val hostBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(chromeBg)
-            setPadding(32, 14, 24, 14)
-        }
-        hostLabelView = TextView(this).apply {
-            setTextColor(Color.parseColor("#8b9bb2"))
-            textSize = 11f
-            letterSpacing = 0.08f
-            maxLines = 1
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        updateHostLabel()
-
-        val discoverBtn = TextView(this).apply {
-            text = "DISCOVER LAN"
-            setTextColor(Color.parseColor("#7fd8a6"))
-            textSize = 11f
-            letterSpacing = 0.07f
-            setPadding(18, 8, 18, 8)
-            setOnClickListener { showLanDiscoveryDialog() }
-        }
-        val switchBtn = TextView(this).apply {
-            text = "CHANGE SERVER"
-            setTextColor(Color.parseColor("#78b6ff"))
-            textSize = 11f
-            letterSpacing = 0.07f
-            setPadding(16, 8, 8, 8)
-            setOnClickListener { showHostDialog() }
-        }
-        hostBar.addView(hostLabelView)
-        hostBar.addView(discoverBtn)
-        hostBar.addView(switchBtn)
-
-        webView = WebView(this).apply {
-            setBackgroundColor(Color.parseColor("#2a2b2d"))
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-            settings.apply {
-                javaScriptEnabled = true
-                domStorageEnabled = true
-                mediaPlaybackRequiresUserGesture = false
-                allowFileAccess = true
-                cacheMode = WebSettings.LOAD_DEFAULT
-                userAgentString = "$userAgentString SakueiAndroid/0.9.3"
-            }
-            webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(
-                    view: WebView?,
-                    request: WebResourceRequest?
-                ): Boolean {
-                    val uri = request?.url ?: return false
-                    val host = Uri.parse(serverUrl()).host
-                    return if (uri.host == host) {
-                        false
-                    } else {
-                        startActivity(Intent(Intent.ACTION_VIEW, uri))
-                        true
-                    }
-                }
-            }
-            webChromeClient = object : WebChromeClient() {
-                override fun onShowFileChooser(
-                    webView: WebView?,
-                    filePathCallback: ValueCallback<Array<Uri>>?,
-                    fileChooserParams: FileChooserParams?
-                ): Boolean {
-                    this@MainActivity.filePathCallback?.onReceiveValue(null)
-                    this@MainActivity.filePathCallback = filePathCallback
-                    val intent = fileChooserParams?.createIntent() ?: Intent(Intent.ACTION_GET_CONTENT).apply {
-                        addCategory(Intent.CATEGORY_OPENABLE)
-                        type = "*/*"
-                    }
-                    return try {
-                        fileChooserLauncher.launch(intent)
-                        true
-                    } catch (_: Exception) {
-                        this@MainActivity.filePathCallback?.onReceiveValue(null)
-                        this@MainActivity.filePathCallback = null
-                        false
-                    }
-                }
+        setContent {
+            SakueiTheme {
+                SakueiApp(
+                    holder = stateHolder,
+                    onPickFile = { filePickerLauncher.launch(arrayOf("*/*")) },
+                    onOpenLanDiscovery = { showLanDiscoveryDialog() },
+                    onSaveServerUrl = { raw -> connectToUrl(raw) }
+                )
             }
         }
 
-        val webContainer = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                0,
-                1f
-            )
-            addView(webView)
-        }
-
-        root.addView(hostBar)
-        root.addView(webContainer)
-        setContentView(root)
-
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                if (webView.canGoBack()) webView.goBack() else finish()
-            }
-        })
-
-        webView.loadUrl(serverUrl())
+        stateHolder.refreshAll()
     }
 
     override fun onDestroy() {
@@ -206,29 +80,27 @@ class MainActivity : AppCompatActivity() {
     private fun connectToUrl(rawUrl: String) {
         val url = normalizeServerUrl(rawUrl)
         prefs().edit().putString("server_url", url).apply()
-        updateHostLabel()
-        webView.loadUrl(url)
+        stateHolder.onServerUrlChanged(url)
     }
 
-    private fun showHostDialog() {
-        val input = EditText(this).apply {
-            inputType = InputType.TYPE_TEXT_VARIATION_URI
-            setText(serverUrl())
-            hint = "http://192.168.1.50:7842"
-            setPadding(48, 32, 48, 32)
+    private fun handlePickedFile(uri: Uri) {
+        try {
+            val name = resolveDisplayName(uri) ?: "upload.bin"
+            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return
+            stateHolder.uploadFile(name, bytes)
+        } catch (_: Exception) {
+            // Ignore unreadable URI.
         }
-        AlertDialog.Builder(this)
-            .setTitle("Sakuei Studio Server URL")
-            .setMessage("Enter your desktop or Tailscale Sakuei URL (run: sakuei serve --host 0.0.0.0 --port 7842)")
-            .setView(input)
-            .setPositiveButton("Connect") { _, _ ->
-                connectToUrl(input.text.toString())
+    }
+
+    private fun resolveDisplayName(uri: Uri): String? {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) return cursor.getString(idx)
             }
-            .setNeutralButton("Scan LAN") { _, _ ->
-                showLanDiscoveryDialog()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+        }
+        return uri.lastPathSegment
     }
 
     @Suppress("DEPRECATION")
@@ -244,15 +116,9 @@ class MainActivity : AppCompatActivity() {
 
         val dialog = AlertDialog.Builder(this)
             .setTitle("Discover Sakuei on LAN")
-            .setMessage("Broadcast your host via mDNS (_sakuei._tcp. on port 7842) or tap Manual URL.")
+            .setMessage("Broadcast your host via mDNS (_sakuei._tcp. on port 7842).")
             .setView(listView)
-            .setNeutralButton("Manual URL") { _, _ ->
-                stopLanDiscovery()
-                showHostDialog()
-            }
-            .setNegativeButton("Close") { _, _ ->
-                stopLanDiscovery()
-            }
+            .setNegativeButton("Close") { _, _ -> stopLanDiscovery() }
             .setOnDismissListener { stopLanDiscovery() }
             .create()
 
@@ -269,7 +135,7 @@ class MainActivity : AppCompatActivity() {
         val mgr = getSystemService(Context.NSD_SERVICE) as? NsdManager
         if (mgr == null) {
             displayLabels.clear()
-            displayLabels.add("LAN discovery unavailable on this device. Tap Manual URL.")
+            displayLabels.add("LAN discovery unavailable on this device.")
             adapter.notifyDataSetChanged()
             return
         }
@@ -299,14 +165,15 @@ class MainActivity : AppCompatActivity() {
                             }
                         })
                     } catch (_: Exception) {
-                        // Ignore concurrent resolve failures
                     }
                 }
+
                 override fun onServiceLost(serviceInfo: NsdServiceInfo) {}
                 override fun onDiscoveryStopped(serviceType: String) {}
                 override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
                     try { mgr.stopServiceDiscovery(this) } catch (_: Exception) {}
                 }
+
                 override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
                     try { mgr.stopServiceDiscovery(this) } catch (_: Exception) {}
                 }
@@ -315,7 +182,6 @@ class MainActivity : AppCompatActivity() {
                 mgr.discoverServices(svcType, NsdManager.PROTOCOL_DNS_SD, listener)
                 activeDiscoveryListeners.add(listener)
             } catch (_: Exception) {
-                // Ignore unsupported discovery error
             }
         }
     }
@@ -328,13 +194,11 @@ class MainActivity : AppCompatActivity() {
             try {
                 mgr.stopServiceDiscovery(listener)
             } catch (_: Exception) {
-                // Already stopped
             }
         }
     }
 
     companion object {
-        // Default points to Android Emulator host loopback; tap "DISCOVER LAN" or "CHANGE SERVER" for LAN/Tailscale IP.
         const val DEFAULT_SERVER_URL = "http://10.0.2.2:7842"
         const val NSD_SERVICE_TYPE = "_sakuei._tcp."
 

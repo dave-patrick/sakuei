@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ContentDialog
+    x:Class="Sakuei.WinUI.Dialogs.SettingsDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Studio &amp; MCP Settings"
+    PrimaryButtonText="Save"
+    CloseButtonText="Cancel"
+    DefaultButton="Primary"
+    Background="#181C24">
+    <ScrollViewer MaxHeight="520" Width="460">
+        <StackPanel Spacing="12">
+            <TextBlock Text="Studio Defaults" FontWeight="SemiBold" Foreground="#E2E8F0" />
+            <TextBox x:Name="HouseStyleBox" Header="House Style Prompt" AcceptsReturn="True" TextWrapping="Wrap" Height="76" />
+            <TextBox x:Name="OutDirBox" Header="Output Directory" PlaceholderText="C:\Users\...\Videos\Sakuei" />
+            <TextBox x:Name="OutFormatBox" Header="Output Format" PlaceholderText="MP4 (H.264 / AAC)" />
+
+            <Border Height="1" Background="#2D3546" Margin="0,4" />
+            <TextBlock Text="MCP Policy &amp; Defaults" FontWeight="SemiBold" Foreground="#E2E8F0" />
+            <ComboBox x:Name="PolicyCombo" Header="Policy Mode" HorizontalAlignment="Stretch">
+                <ComboBoxItem Content="auto" Tag="auto" />
+                <ComboBoxItem Content="confirm" Tag="confirm" />
+                <ComboBoxItem Content="read-only" Tag="read-only" />
+            </ComboBox>
+            <StackPanel Orientation="Horizontal" Spacing="24">
+                <ToggleSwitch x:Name="AllowCloudToggle" Header="Cloud Providers" OnContent="Allowed" OffContent="Blocked" />
+                <ToggleSwitch x:Name="AllowDestructiveToggle" Header="Destructive Tools" OnContent="Allowed" OffContent="Blocked" />
+            </StackPanel>
+            <Grid ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBox x:Name="DefaultTtsProviderBox" Grid.Column="0" Header="Default TTS Provider" />
+                <TextBox x:Name="DefaultTtsVoiceBox" Grid.Column="1" Header="Default TTS Voice" />
+            </Grid>
+            <Grid ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBox x:Name="DefaultMediaProviderBox" Grid.Column="0" Header="Default Media Provider" />
+                <TextBox x:Name="DefaultStockProviderBox" Grid.Column="1" Header="Default Stock Provider" />
+            </Grid>
+            <TextBlock x:Name="StatusText" FontSize="12" Foreground="#F87171" TextWrapping="Wrap" />
+        </StackPanel>
+    </ScrollViewer>
+</ContentDialog>

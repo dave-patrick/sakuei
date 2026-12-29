@@ -2,8 +2,7 @@ package com.atomic22.sakuei
 
 import android.content.Context
 import android.graphics.Color
-import android.webkit.WebView
-import android.widget.TextView
+import com.atomic22.sakuei.data.SakueiApiClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -39,27 +38,40 @@ class MainActivityTest {
     }
 
     @Test
-    fun mainActivity_configuresQuantosChromeWebViewAndLanDiscovery() {
-        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
-        val activity = controller.get()
+    fun apiClient_parsesHealthBundleAndDirectorJson() {
+        val health = SakueiApiClient.parseHealth(
+            """{"ok":true,"app":"Sakuei Studio","version":"0.9.3","ffmpeg_available":true,"espeak_available":false,"mcp_policy_mode":"auto"}"""
+        )
+        assertTrue(health.ok)
+        assertEquals("0.9.3", health.version)
+        assertTrue(health.ffmpegAvailable)
+        assertFalse(health.espeakAvailable)
 
-        assertEquals(Color.parseColor("#252628"), activity.window.statusBarColor)
-        assertEquals(Color.parseColor("#252628"), activity.window.navigationBarColor)
+        val bundle = SakueiApiClient.parseProjectBundle(
+            """
+            {
+              "project":{"id":3,"title":"Hermes Hype Reel","width":1280,"height":720,"fps":24},
+              "shots":[{"id":11,"project_id":3,"order_index":0,"title":"Opening Hook","duration_ms":3942,"lock_visual":1,"lock_audio":0}],
+              "total_duration_ms":3942,
+              "all_gates_approved":true
+            }
+            """.trimIndent()
+        )
+        assertEquals("Hermes Hype Reel", bundle.project.title)
+        assertEquals(1, bundle.shots.size)
+        assertEquals(1, bundle.shots[0].lockVisual)
+        assertTrue(bundle.allGatesApproved)
 
-        val root = activity.findViewById<android.view.ViewGroup>(android.R.id.content)
-        val webView = findWebView(root)
-        assertNotNull("WebView should be mounted", webView)
-        assertTrue(webView!!.settings.javaScriptEnabled)
-        assertTrue(webView.settings.domStorageEnabled)
-        assertTrue(webView.settings.userAgentString.contains("SakueiAndroid/0.9.3"))
-
-        val texts = collectTextViews(root)
-        assertTrue("Expected DISCOVER LAN button", texts.any { it == "DISCOVER LAN" })
-        assertTrue("Expected CHANGE SERVER button", texts.any { it == "CHANGE SERVER" })
+        val dir = SakueiApiClient.parseDirectorResponse(
+            """{"ok":true,"used_model":"h66:qwen4:35b-a3b","summary":"Planned 1 shot.","updated_shots":1,"skipped_locked":0}"""
+        )
+        assertTrue(dir.ok)
+        assertEquals("h66:qwen4:35b-a3b", dir.usedModel)
+        assertEquals(1, dir.updatedShots)
     }
 
     @Test
-    fun mainActivity_respectsSavedServerUrl() {
+    fun mainActivity_configuresDarkChromeAndSavedServerUrl() {
         val app = RuntimeEnvironment.getApplication()
         app.getSharedPreferences("sakuei_prefs", Context.MODE_PRIVATE)
             .edit()
@@ -68,32 +80,10 @@ class MainActivityTest {
 
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val activity = controller.get()
-        val root = activity.findViewById<android.view.ViewGroup>(android.R.id.content)
-        val webView = findWebView(root)
-        assertNotNull(webView)
-        assertEquals("http://100.64.0.12:7842", webView!!.url)
-        assertTrue(collectTextViews(root).any { it.contains("100.64.0.12:7842") })
-    }
 
-    private fun findWebView(group: android.view.ViewGroup): WebView? {
-        for (i in 0 until group.childCount) {
-            val child = group.getChildAt(i)
-            if (child is WebView) return child
-            if (child is android.view.ViewGroup) {
-                val found = findWebView(child)
-                if (found != null) return found
-            }
-        }
-        return null
-    }
-
-    private fun collectTextViews(group: android.view.ViewGroup): List<String> {
-        val out = mutableListOf<String>()
-        for (i in 0 until group.childCount) {
-            val child = group.getChildAt(i)
-            if (child is TextView) out.add(child.text.toString())
-            if (child is android.view.ViewGroup) out.addAll(collectTextViews(child))
-        }
-        return out
+        assertEquals(Color.parseColor("#0F1218"), activity.window.statusBarColor)
+        assertEquals(Color.parseColor("#0F1218"), activity.window.navigationBarColor)
+        assertEquals("http://100.64.0.12:7842", activity.serverUrl())
+        assertNotNull(activity.findViewById<android.view.ViewGroup>(android.R.id.content))
     }
 }

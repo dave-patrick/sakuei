@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ContentDialog
+    x:Class="Sakuei.WinUI.Dialogs.ModelHarnessDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Model / Harness · Configure"
+    PrimaryButtonText="Save"
+    CloseButtonText="Cancel"
+    DefaultButton="Primary"
+    Background="#181C24">
+    <ScrollViewer MaxHeight="520" Width="460">
+        <StackPanel Spacing="12" Padding="0,4,0,0">
+            <Grid ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <ComboBox x:Name="HarnessCombo" Grid.Column="0" Header="Harness" HorizontalAlignment="Stretch">
+                    <ComboBoxItem Content="Direct (Model only)" Tag="none" />
+                    <ComboBoxItem Content="Hermes Agent" Tag="hermes" />
+                    <ComboBoxItem Content="Claude Code" Tag="claude" />
+                    <ComboBoxItem Content="Codex" Tag="codex" />
+                    <ComboBoxItem Content="Antigravity" Tag="antigravity" />
+                    <ComboBoxItem Content="OpenCode" Tag="opencode" />
+                </ComboBox>
+                <ComboBox x:Name="ProviderCombo" Grid.Column="1" Header="Model Provider" HorizontalAlignment="Stretch" SelectionChanged="ProviderCombo_SelectionChanged">
+                    <ComboBoxItem Content="h66 (P40 llama.cpp)" Tag="h66" />
+                    <ComboBoxItem Content="Ollama (local)" Tag="ollama" />
+                    <ComboBoxItem Content="Gemini" Tag="gemini" />
+                    <ComboBoxItem Content="OpenRouter" Tag="openrouter" />
+                    <ComboBoxItem Content="Custom OpenAI-compat" Tag="custom" />
+                </ComboBox>
+            </Grid>
+
+            <TextBox x:Name="EndpointBox" Header="Endpoint URL" PlaceholderText="http://100.112.198.119:8090/v1/chat/completions" />
+
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <ComboBox x:Name="ModelNameCombo" Grid.Column="0" Header="Model Name" IsEditable="True" HorizontalAlignment="Stretch" PlaceholderText="qwen4:35b-a3b" />
+                <Button x:Name="DiscoverButton" Grid.Column="1" Content="Discover" VerticalAlignment="Bottom" Click="DiscoverButton_Click" />
+            </Grid>
+
+            <TextBox x:Name="ApiKeyEnvBox" Header="API Key Env Var (optional)" PlaceholderText="GEMINI_API_KEY / OPENROUTER_API_KEY" />
+
+            <Grid ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <NumberBox x:Name="TempBox" Grid.Column="0" Header="Temperature" Minimum="0" Maximum="2" SmallChange="0.1" SpinButtonPlacementMode="Inline" />
+                <NumberBox x:Name="TimeoutBox" Grid.Column="1" Header="Timeout (s)" Minimum="10" Maximum="600" SmallChange="10" SpinButtonPlacementMode="Inline" />
+            </Grid>
+
+            <Grid ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <ToggleSwitch x:Name="AutoVoiceToggle" Grid.Column="0" Header="Auto VO" OnContent="On" OffContent="Off" />
+                <ComboBox x:Name="VoiceProviderCombo" Grid.Column="1" Header="TTS Provider" HorizontalAlignment="Stretch">
+                    <ComboBoxItem Content="espeak-ng" Tag="espeak-ng" />
+                    <ComboBoxItem Content="piper" Tag="piper" />
+                    <ComboBoxItem Content="gemini" Tag="gemini" />
+                </ComboBox>
+                <TextBox x:Name="VoiceBox" Grid.Column="2" Header="Voice" PlaceholderText="en-us / Puck" />
+            </Grid>
+
+            <Border Background="#11151C" BorderBrush="#2D3546" BorderThickness="1" CornerRadius="8" Padding="10">
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="TestButton" Grid.Column="0" Content="Test Connection" Click="TestButton_Click" />
+                    <TextBlock x:Name="TestStatusText" Grid.Column="1" VerticalAlignment="Center" TextWrapping="Wrap" FontSize="12" Foreground="#94A3B8" Text="Ready to probe /models endpoint." />
+                </Grid>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</ContentDialog>

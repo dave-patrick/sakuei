@@ -1,0 +1,379 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="Sakuei.WinUI.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Sakuei Studio">
+
+    <Grid x:Name="RootGrid" Background="Transparent" Padding="0">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="52" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Top Command Bar -->
+        <Grid x:Name="TitleBarGrid" Grid.Row="0" Background="#B3141820" BorderBrush="#263042" BorderThickness="0,0,0,1" Padding="14,0,148,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <Border Width="28" Height="28" CornerRadius="7" Background="#1E293B" BorderBrush="#38BDF8" BorderThickness="1">
+                    <FontIcon Glyph="&#xE714;" FontSize="14" Foreground="#38BDF8" />
+                </Border>
+                <TextBlock Text="SAKUEI" FontSize="15" FontWeight="SemiBold" CharacterSpacing="60" VerticalAlignment="Center" Foreground="#F1F5F9" />
+                <Border Background="#1E293B" BorderBrush="#334155" BorderThickness="1" CornerRadius="10" Padding="8,2" VerticalAlignment="Center">
+                    <TextBlock x:Name="VersionBadgeText" Text="v..." FontSize="11" Foreground="#7DD3FC" />
+                </Border>
+                <Border Width="1" Height="22" Background="#2D3546" Margin="4,0" />
+                <ComboBox x:Name="ProjectCombo" MinWidth="190" MaxWidth="250" PlaceholderText="Select project..." SelectionChanged="ProjectCombo_SelectionChanged" VerticalAlignment="Center" />
+                <Button x:Name="NewProjectButton" Click="NewProjectButton_Click" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE710;" FontSize="12" />
+                        <TextBlock Text="New" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="ExportFcpxmlButton" Click="ExportFcpxmlButton_Click" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xEDE1;" FontSize="12" />
+                        <TextBlock Text="Export FCPXML" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="SettingsButton" Click="SettingsButton_Click" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE713;" FontSize="12" />
+                        <TextBlock Text="Settings" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+
+            <TextBlock x:Name="BackendStatusText" Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,12,0" FontSize="11" Foreground="#94A3B8" TextTrimming="CharacterEllipsis" />
+
+            <Button x:Name="RenderMp4Button" Grid.Column="2" Click="RenderMp4Button_Click" Background="#38BDF8" Foreground="#062033" FontWeight="SemiBold" CornerRadius="8" Padding="14,6" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <FontIcon Glyph="&#xE8A7;" FontSize="12" Foreground="#062033" />
+                    <TextBlock x:Name="RenderButtonText" Text="Render MP4" Foreground="#062033" />
+                </StackPanel>
+            </Button>
+        </Grid>
+
+        <!-- Main Workspace -->
+        <Grid Grid.Row="1" Padding="12" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="380" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Left Studio: Preview / Splitter / Timeline / Files -->
+            <Grid Grid.Column="0">
+                <Grid.RowDefinitions>
+                    <RowDefinition x:Name="PreviewRow" Height="1.35*" MinHeight="180" />
+                    <RowDefinition Height="8" />
+                    <RowDefinition Height="1*" MinHeight="160" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- Preview Stage -->
+                <Border Grid.Row="0" Background="#14171D" BorderBrush="#263042" BorderThickness="1" CornerRadius="12" Padding="12">
+                    <Grid RowSpacing="8">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <!-- 16:9 Stage -->
+                        <Border Grid.Row="0" Background="#0B0E14" BorderBrush="#202838" BorderThickness="1" CornerRadius="10" HorizontalAlignment="Center" VerticalAlignment="Stretch" MinWidth="240">
+                            <Grid>
+                                <Image x:Name="PreviewImage" Stretch="Uniform" />
+                                <StackPanel x:Name="PreviewPlaceholder" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6" Visibility="Visible">
+                                    <FontIcon Glyph="&#xE714;" FontSize="36" Foreground="#334155" />
+                                    <TextBlock x:Name="PreviewPlaceholderText" Text="No shot selected" FontSize="12" Foreground="#64748B" />
+                                </StackPanel>
+                                <Border x:Name="CaptionOverlay" Background="#CC090D14" CornerRadius="6" Padding="12,5" Margin="16,0,16,12" HorizontalAlignment="Center" VerticalAlignment="Bottom" Visibility="Collapsed">
+                                    <TextBlock x:Name="CaptionOverlayText" FontSize="13" FontWeight="SemiBold" Foreground="#F8FAFC" TextAlignment="Center" TextWrapping="Wrap" />
+                                </Border>
+                                <Border Background="#B3090D14" CornerRadius="6" Padding="8,3" Margin="10" HorizontalAlignment="Left" VerticalAlignment="Top">
+                                    <TextBlock x:Name="PreviewShotBadge" Text="SHOT 0 / 0" FontSize="11" Foreground="#7DD3FC" />
+                                </Border>
+                            </Grid>
+                        </Border>
+
+                        <!-- Player Controls -->
+                        <Grid Grid.Row="1" ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Button x:Name="PlayPauseButton" Grid.Column="0" Click="PlayPauseButton_Click" Padding="10,6" CornerRadius="6">
+                                <FontIcon x:Name="PlayPauseIcon" Glyph="&#xE768;" FontSize="12" />
+                            </Button>
+                            <Slider x:Name="PreviewScrubber" Grid.Column="1" Minimum="0" Maximum="1000" VerticalAlignment="Center" />
+                            <TextBlock x:Name="PreviewTimecodeText" Grid.Column="2" Text="00:00.00 / 00:00.00" FontFamily="Consolas" FontSize="12" Foreground="#CBD5E1" VerticalAlignment="Center" />
+                            <Button Grid.Column="3" Click="FullscreenButton_Click" Padding="8,6" CornerRadius="6" ToolTipService.ToolTip="Toggle preview size">
+                                <FontIcon Glyph="&#xE740;" FontSize="12" />
+                            </Button>
+                        </Grid>
+
+                        <!-- Metadata Strip -->
+                        <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="14">
+                            <TextBlock x:Name="MetaResolutionText" Text="1280×720" FontSize="11" Foreground="#94A3B8" />
+                            <TextBlock x:Name="MetaFpsText" Text="24 FPS" FontSize="11" Foreground="#94A3B8" />
+                            <TextBlock x:Name="MetaVoiceText" Text="Voiceover: espeak-ng" FontSize="11" Foreground="#94A3B8" />
+                            <TextBlock x:Name="MetaProviderText" Text="" FontSize="11" Foreground="#64748B" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- Resizable Splitter -->
+                <Border x:Name="PreviewSplitter" Grid.Row="1" Background="Transparent" CornerRadius="3" PointerPressed="PreviewSplitter_PointerPressed" PointerMoved="PreviewSplitter_PointerMoved" PointerReleased="PreviewSplitter_PointerReleased">
+                    <Border Height="3" Width="56" Background="#334155" CornerRadius="2" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+
+                <!-- Multi-Track Timeline -->
+                <Border Grid.Row="2" Background="#14171D" BorderBrush="#263042" BorderThickness="1" CornerRadius="12" Padding="12">
+                    <Grid RowSpacing="8">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <!-- Transport & Zoom -->
+                        <Grid Grid.Row="0" ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4">
+                                <Button Click="SkipStartButton_Click" Padding="7,5" ToolTipService.ToolTip="Jump to start">
+                                    <FontIcon Glyph="&#xE892;" FontSize="11" />
+                                </Button>
+                                <Button Click="PrevShotButton_Click" Padding="7,5" ToolTipService.ToolTip="Previous shot">
+                                    <FontIcon Glyph="&#xE76B;" FontSize="11" />
+                                </Button>
+                                <Button Click="NextShotButton_Click" Padding="7,5" ToolTipService.ToolTip="Next shot">
+                                    <FontIcon Glyph="&#xE76C;" FontSize="11" />
+                                </Button>
+                                <Button Click="SkipEndButton_Click" Padding="7,5" ToolTipService.ToolTip="Jump to end">
+                                    <FontIcon Glyph="&#xE893;" FontSize="11" />
+                                </Button>
+                            </StackPanel>
+                            <TextBlock x:Name="TimelineTimecodeText" Grid.Column="1" Text="00:00.00" FontFamily="Consolas" FontSize="13" FontWeight="SemiBold" Foreground="#F1F5F9" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE71F;" FontSize="11" Foreground="#94A3B8" />
+                                <Slider x:Name="TimelineZoomSlider" Width="100" Minimum="0.5" Maximum="3.0" StepFrequency="0.1" Value="1.0" />
+                                <FontIcon Glyph="&#xE8A3;" FontSize="11" Foreground="#94A3B8" />
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- Tracks Area -->
+                        <Grid Grid.Row="1">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="48" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="22" />
+                                <RowDefinition Height="46" />
+                                <RowDefinition Height="42" />
+                                <RowDefinition Height="36" />
+                            </Grid.RowDefinitions>
+
+                            <!-- Track labels -->
+                            <Border Grid.Column="0" Grid.Row="1" Margin="0,2" Background="#1C222E" CornerRadius="5">
+                                <TextBlock Text="VID" FontSize="11" FontWeight="SemiBold" Foreground="#7DD3FC" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <Border Grid.Column="0" Grid.Row="2" Margin="0,2" Background="#1C222E" CornerRadius="5">
+                                <TextBlock Text="VO" FontSize="11" FontWeight="SemiBold" Foreground="#34D399" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <Border Grid.Column="0" Grid.Row="3" Margin="0,2" Background="#1C222E" CornerRadius="5">
+                                <TextBlock Text="BGM" FontSize="11" FontWeight="SemiBold" Foreground="#C4B5FD" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+
+                            <!-- Scrollable clip canvas -->
+                            <ScrollViewer x:Name="TimelineScroll" Grid.Column="1" Grid.Row="0" Grid.RowSpan="4" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                                <Grid x:Name="TimelineCanvasHost" MinWidth="600" Margin="6,0,12,0">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="22" />
+                                        <RowDefinition Height="46" />
+                                        <RowDefinition Height="42" />
+                                        <RowDefinition Height="36" />
+                                    </Grid.RowDefinitions>
+                                    <Canvas x:Name="RulerCanvas" Grid.Row="0" Height="22" />
+                                    <Canvas x:Name="VidTrackCanvas" Grid.Row="1" Height="42" />
+                                    <Canvas x:Name="VoTrackCanvas" Grid.Row="2" Height="38" />
+                                    <Canvas x:Name="BgmTrackCanvas" Grid.Row="3" Height="32" />
+                                    <Canvas x:Name="PlayheadCanvas" Grid.Row="0" Grid.RowSpan="4" IsHitTestVisible="False">
+                                        <Rectangle x:Name="PlayheadCap" Width="10" Height="10" Fill="#EF4444" RadiusX="2" RadiusY="2" Canvas.Top="10" />
+                                        <Rectangle x:Name="PlayheadLine" Width="2" Height="134" Fill="#EF4444" Canvas.Top="12" />
+                                    </Canvas>
+                                </Grid>
+                            </ScrollViewer>
+                        </Grid>
+                    </Grid>
+                </Border>
+
+                <!-- Collapsible Files Tray -->
+                <Border Grid.Row="3" Margin="0,8,0,0" Background="#14171D" BorderBrush="#263042" BorderThickness="1" CornerRadius="12" Padding="12,8">
+                    <StackPanel Spacing="8">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE8B7;" FontSize="13" Foreground="#94A3B8" />
+                                <TextBlock x:Name="FilesHeaderText" Text="Files (0)" FontSize="13" FontWeight="SemiBold" Foreground="#E2E8F0" />
+                                <TextBlock Text="Drag any file into AI Director" FontSize="11" Foreground="#64748B" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <Button x:Name="FilesCollapseButton" Grid.Column="1" Click="FilesCollapseButton_Click" Padding="6,4" Background="Transparent" BorderThickness="0">
+                                <FontIcon x:Name="FilesChevronIcon" Glyph="&#xE70E;" FontSize="12" Foreground="#94A3B8" />
+                            </Button>
+                        </Grid>
+
+                        <ScrollViewer x:Name="FilesTrayContent" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <StackPanel x:Name="FileChipsPanel" Orientation="Horizontal" Spacing="8" />
+                                <Button x:Name="AddFilesButton" Click="AddFilesButton_Click" Background="#181F2A" BorderBrush="#3B4963" BorderThickness="1" CornerRadius="8" Padding="12,8">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon Glyph="&#xE710;" FontSize="12" Foreground="#7DD3FC" />
+                                        <TextBlock Text="Add Files" FontSize="12" Foreground="#CBD5E1" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- Right Dock: AI Director | Storyboard -->
+            <Border Grid.Column="1" Background="#14171D" BorderBrush="#263042" BorderThickness="1" CornerRadius="12" Padding="12">
+                <Grid RowSpacing="10">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Segmented Tabs -->
+                    <Border Grid.Row="0" Background="#0E1218" BorderBrush="#263042" BorderThickness="1" CornerRadius="8" Padding="3">
+                        <Grid ColumnSpacing="4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Button x:Name="TabDirectorButton" Grid.Column="0" Content="AI Director" HorizontalAlignment="Stretch" Click="TabDirectorButton_Click" Background="#253145" Foreground="#F8FAFC" CornerRadius="6" BorderThickness="0" />
+                            <Button x:Name="TabStoryboardButton" Grid.Column="1" Content="Storyboard" HorizontalAlignment="Stretch" Click="TabStoryboardButton_Click" Background="Transparent" Foreground="#94A3B8" CornerRadius="6" BorderThickness="0" />
+                        </Grid>
+                    </Border>
+
+                    <!-- AI Director Panel -->
+                    <Grid x:Name="DirectorPanel" Grid.Row="1" RowSpacing="10">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <!-- Model / Harness Card -->
+                        <Button x:Name="ModelConfigCardButton" Grid.Row="0" Click="ModelConfigCardButton_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="12,10" Background="#1C222E" BorderBrush="#2D3546" BorderThickness="1" CornerRadius="10">
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Width="32" Height="32" CornerRadius="7" Background="#111827" BorderBrush="#334155" BorderThickness="1">
+                                    <FontIcon Glyph="&#xE950;" FontSize="15" Foreground="#7DD3FC" />
+                                </Border>
+                                <StackPanel Grid.Column="1" Spacing="2">
+                                    <TextBlock Text="Model / Harness · Configure" FontSize="13" FontWeight="SemiBold" Foreground="#F1F5F9" />
+                                    <TextBlock x:Name="ModelSummaryText" Text="Direct · h66 · qwen4:35b-a3b · VO ON" FontSize="11" Foreground="#94A3B8" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <FontIcon Grid.Column="2" Glyph="&#xE70D;" FontSize="12" Foreground="#94A3B8" VerticalAlignment="Center" />
+                            </Grid>
+                        </Button>
+
+                        <!-- Mode Sub-tabs -->
+                        <Grid Grid.Row="1" ColumnSpacing="4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Button x:Name="ModeDirectionButton" Grid.Column="0" Content="Direction" HorizontalAlignment="Stretch" Click="ModeButton_Click" Tag="direction" Background="#253145" Foreground="#7DD3FC" CornerRadius="6" Padding="6,6" />
+                            <Button x:Name="ModeScriptButton" Grid.Column="1" Content="Script" HorizontalAlignment="Stretch" Click="ModeButton_Click" Tag="script" Background="Transparent" Foreground="#94A3B8" CornerRadius="6" Padding="6,6" />
+                            <Button x:Name="ModeStoryboardButton" Grid.Column="2" Content="Storyboard" HorizontalAlignment="Stretch" Click="ModeButton_Click" Tag="storyboard" Background="Transparent" Foreground="#94A3B8" CornerRadius="6" Padding="6,6" />
+                        </Grid>
+
+                        <!-- Prompt Box with Drag-to-Agent -->
+                        <Border x:Name="PromptDropZone" Grid.Row="2" Background="#0F131A" BorderBrush="#2D3546" BorderThickness="1" CornerRadius="10" Padding="8" AllowDrop="True" DragOver="PromptDropZone_DragOver" Drop="PromptDropZone_Drop">
+                            <StackPanel Spacing="6">
+                                <ItemsControl x:Name="AttachmentsList">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <StackPanel Orientation="Horizontal" Spacing="6" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                </ItemsControl>
+                                <TextBox x:Name="DirectorPromptBox" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="96" MaxHeight="160" PlaceholderText="Ask AI Director to edit script, add visual clips, or generate voiceover..." Background="Transparent" BorderThickness="0" AllowDrop="True" DragOver="PromptDropZone_DragOver" Drop="PromptDropZone_Drop" />
+                                <Grid>
+                                    <TextBlock Text="Drop files here to attach" FontSize="11" Foreground="#475569" VerticalAlignment="Center" />
+                                    <Button x:Name="SendDirectorButton" Content="Send" HorizontalAlignment="Right" Click="SendDirectorButton_Click" Background="#253145" Foreground="#F8FAFC" CornerRadius="6" Padding="14,5" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- AI Result Card -->
+                        <ScrollViewer Grid.Row="3">
+                            <Border Background="#181D26" BorderBrush="#283142" BorderThickness="1" CornerRadius="10" Padding="12">
+                                <StackPanel Spacing="8">
+                                    <Border Background="#0F2E22" BorderBrush="#22C55E" BorderThickness="1" CornerRadius="10" Padding="8,2" HorizontalAlignment="Left">
+                                        <TextBlock x:Name="DirectorModelBadge" Text="✓ ready" FontSize="11" Foreground="#4ADE80" />
+                                    </Border>
+                                    <TextBlock x:Name="DirectorSummaryText" Text="Select a project and enter a direction prompt, or click Build / Update Video to generate shots and voiceover." FontSize="12.5" Foreground="#CBD5E1" TextWrapping="Wrap" LineHeight="18" />
+                                </StackPanel>
+                            </Border>
+                        </ScrollViewer>
+
+                        <!-- Build Button -->
+                        <Button x:Name="BuildUpdateButton" Grid.Row="4" Click="SendDirectorButton_Click" HorizontalAlignment="Stretch" Background="#38BDF8" Foreground="#062033" FontWeight="SemiBold" CornerRadius="8" Padding="12,10">
+                            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                                <FontIcon Glyph="&#xE945;" FontSize="13" Foreground="#062033" />
+                                <TextBlock x:Name="BuildButtonText" Text="Build / Update Video" Foreground="#062033" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+
+                    <!-- Storyboard Panel -->
+                    <Grid x:Name="StoryboardPanel" Grid.Row="1" RowSpacing="8" Visibility="Collapsed">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <Grid Grid.Row="0">
+                            <TextBlock x:Name="StoryboardCountText" Text="0 shots" FontSize="12" Foreground="#94A3B8" VerticalAlignment="Center" />
+                            <Button x:Name="AddShotButton" HorizontalAlignment="Right" Click="AddShotButton_Click" Padding="10,5">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xE710;" FontSize="11" />
+                                    <TextBlock Text="Add Shot" FontSize="12" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+
+                        <ScrollViewer Grid.Row="1">
+                            <StackPanel x:Name="StoryboardListPanel" Spacing="8" />
+                        </ScrollViewer>
+                    </Grid>
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>
