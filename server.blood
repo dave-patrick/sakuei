@@ -766,19 +766,23 @@ priv fn extract_json_array(raw: str) -> str {
     }
 }
 
+priv struct DirectorLlmCall {
+    url: str
+    model_name: str
+    api_key: str
+    sys_prompt: str
+    user_prompt: str
+    tmp_path: str
+}
+
 priv fn call_director_llm(
-    url: str,
-    model_name: str,
-    api_key: str,
-    sys_prompt: str,
-    user_prompt: str,
-    tmp_path: str,
+    call: DirectorLlmCall,
 ) -> str needs { std.sys.Process, std.sys.Fs } fails { sakuei.model.SakueiError } {
     let body = std.json.encode(ChatReq {
-        model: model_name.clone()
+        model: call.model_name.clone()
         messages: [
-            ChatMsg { role: "system", content: sys_prompt.clone() },
-            ChatMsg { role: "user", content: user_prompt.clone() },
+            ChatMsg { role: "system", content: call.sys_prompt.clone() },
+            ChatMsg { role: "user", content: call.user_prompt.clone() },
         ]
         temperature: 0.4
     })
@@ -788,17 +792,17 @@ priv fn call_director_llm(
     std.sys.arg(mut cmd, "45")
     std.sys.arg(mut cmd, "-X")
     std.sys.arg(mut cmd, "POST")
-    std.sys.arg(mut cmd, url)
+    std.sys.arg(mut cmd, call.url)
     std.sys.arg(mut cmd, "-H")
     std.sys.arg(mut cmd, "Content-Type: application/json")
-    if !api_key.is_empty() {
+    if !call.api_key.is_empty() {
         std.sys.arg(mut cmd, "-H")
-        std.sys.arg(mut cmd, "Authorization: Bearer $api_key")
+        std.sys.arg(mut cmd, "Authorization: Bearer ${call.api_key}")
     }
     std.sys.arg(mut cmd, "-d")
     std.sys.arg(mut cmd, body)
     std.sys.arg(mut cmd, "-o")
-    std.sys.arg(mut cmd, tmp_path)
+    std.sys.arg(mut cmd, call.tmp_path)
     let res = std.sys.Process.run_status(cmd) catch {
         err => fail sakuei.model.SakueiError.ProviderFailed { message: "curl failed: ${err}" }
     }
@@ -809,8 +813,8 @@ priv fn call_director_llm(
     if !ok {
         fail sakuei.model.SakueiError.ProviderFailed { message: "LLM endpoint failed: ${res.stderr}" }
     }
-    let raw_opt: Option<str> = try std.sys.Fs.read_text(tmp_path)
-    match (try std.sys.Fs.remove(tmp_path)) {
+    let raw_opt: Option<str> = try std.sys.Fs.read_text(call.tmp_path)
+    match (try std.sys.Fs.remove(call.tmp_path)) {
         .Ok(_) => ()
         .Err(_) => ()
     }
@@ -832,7 +836,6 @@ priv fn handle_direct_project(
     data_dir: str,
 ) -> http.Response needs {
     sql.Db,
-    sql.sqlite.Sqlite,
     std.sys.Fs,
     std.sys.Process,
     std.sys.Clock,
@@ -860,7 +863,14 @@ priv fn handle_direct_project(
 
     if !ep_url.is_empty() && (body.model_id == "h66" || body.model_id == "ollama" || body.model_id == "custom" || !api_key.is_empty()) {
         let tmp_path = std.path.join(data_dir, "director_resp_${id}.json")
-        match (try call_director_llm(ep_url, ep_model, api_key, sys_prompt, user_prompt, tmp_path)) {
+        match (try call_director_llm(DirectorLlmCall {
+            url: ep_url
+            model_name: ep_model.clone()
+            api_key: api_key
+            sys_prompt: sys_prompt
+            user_prompt: user_prompt
+            tmp_path: tmp_path
+        })) {
             .Ok(content) => {
                 let arr_txt = extract_json_array(content)
                 if !arr_txt.is_empty() {
