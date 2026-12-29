@@ -723,7 +723,9 @@ priv fn resolve_director_endpoint(
     custom_model: str,
 ) -> (str, str, str) needs { std.sys.Env } {
     if model_id == "h66" {
-        return ("http://100.112.198.119:8090/v1/chat/completions", "qwen4:35b-a3b", "")
+        let custom_h66 = env_or_empty("SAKUEI_H66_URL")
+        let ep = if !custom_h66.is_empty() { custom_h66 } else { "http://192.168.0.3:8090/v1/chat/completions" }
+        return (ep, "qwen4:35b-a3b", "")
     }
     if model_id == "ollama" {
         let m = if !custom_model.trim().is_empty() { custom_model.trim() } else { "qwen3:8b" }

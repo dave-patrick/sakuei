@@ -83,7 +83,15 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     min-height: 220px;
   }
   .preview-glow { position: absolute; width: 420px; height: 420px; border-radius: 50%; background: radial-gradient(circle, rgba(120,182,255,0.22), transparent 68%); pointer-events: none; }
-  .preview-media { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; z-index: 1; }
+  .preview-media { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; z-index: 1; transform-origin: center center; }
+  .preview-media.motion-zoom_in { animation: pvZoomIn 6s ease-out infinite alternate; }
+  .preview-media.motion-zoom_out { animation: pvZoomOut 6s ease-out infinite alternate; }
+  .preview-media.motion-pan_left { animation: pvPanLeft 6s ease-in-out infinite alternate; }
+  .preview-media.motion-pan_right { animation: pvPanRight 6s ease-in-out infinite alternate; }
+  @keyframes pvZoomIn { from { transform: scale(1); } to { transform: scale(1.12); } }
+  @keyframes pvZoomOut { from { transform: scale(1.12); } to { transform: scale(1); } }
+  @keyframes pvPanLeft { from { transform: scale(1.12) translateX(4%); } to { transform: scale(1.12) translateX(-4%); } }
+  @keyframes pvPanRight { from { transform: scale(1.12) translateX(-4%); } to { transform: scale(1.12) translateX(4%); } }
   .preview-card { position: relative; z-index: 2; text-align: center; padding: 18px 28px; max-width: 600px; }
   .preview-tag { display: inline-block; font-family: var(--mono); font-size: 11px; color: var(--accent); background: var(--accent-soft); border: 1px solid rgba(120,182,255,0.3); padding: 4px 10px; border-radius: 999px; margin-bottom: 10px; }
   .preview-title { font-size: 30px; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 6px; }
@@ -157,14 +165,28 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
   .shots-panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; flex-shrink: 0; }
   .shots-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 11.5px; color: var(--muted); }
   .shots { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; }
-  .shot { background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 9px; cursor: pointer; transition: border-color 0.12s; }
+  .shot { background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 9px; cursor: pointer; transition: border-color 0.12s; position: relative; }
   .shot:hover { border-color: rgba(120,182,255,0.45); }
   .shot.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
   .shot.building { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(120,182,255,0.28); }
   .shot.drag-over { border-color: var(--green); box-shadow: 0 0 0 2px rgba(52,211,153,0.35); }
+  .shot.file-drop-over { border-color: var(--accent); border-style: dashed; box-shadow: 0 0 0 2px rgba(120,182,255,0.45); }
   .shot-bar { height: 3px; border-radius: 999px; margin-bottom: 5px; opacity: 0.85; }
   .shot-thumb { width: 100%; height: 54px; border-radius: 6px; object-fit: cover; display: block; margin-bottom: 6px; border: 1px solid var(--border); background: #0a101b; }
-  .shot-editor { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--border); }
+  .shot-num-right { display: inline-flex; align-items: center; gap: 5px; }
+  .shot-del { border: none; background: transparent; color: var(--muted); font-size: 13px; line-height: 1; padding: 0 2px; border-radius: 4px; cursor: pointer; opacity: 0.65; }
+  .shot-del:hover { color: var(--danger); opacity: 1; background: rgba(251,113,133,0.14); }
+  .shot-del.locked { opacity: 0.25; cursor: not-allowed; }
+  .shot-del.locked:hover { color: var(--muted); background: transparent; }
+  .takes-pop { position: absolute; right: 6px; bottom: calc(100% + 4px); z-index: 25; min-width: 230px; max-width: 300px; max-height: 220px; overflow-y: auto; background: #0d1421; border: 1px solid var(--accent); border-radius: 9px; padding: 5px; box-shadow: 0 10px 28px rgba(0,0,0,0.55); display: flex; flex-direction: column; gap: 3px; }
+  .takes-pop.editor-pop { right: 0; bottom: calc(100% + 6px); }
+  .takes-pop-head { font-family: var(--mono); font-size: 9.5px; color: var(--muted); padding: 2px 6px 4px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; }
+  .take-item { width: 100%; text-align: left; border: 1px solid transparent; background: transparent; color: var(--text); border-radius: 6px; padding: 5px 7px; cursor: pointer; display: flex; flex-direction: column; gap: 2px; font-family: var(--font); }
+  .take-item:hover { background: var(--accent-soft); border-color: rgba(120,182,255,0.35); }
+  .take-item-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; }
+  .take-ver { font-family: var(--mono); font-size: 9.5px; color: var(--accent); background: var(--accent-soft); padding: 1px 5px; border-radius: 4px; flex-shrink: 0; }
+  .take-meta { font-family: var(--mono); font-size: 9.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .shot-editor { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--border); position: relative; }
   .shot-editor input.ctrl, .shot-editor select.ctrl { width: auto; padding: 4px 7px; font-size: 11px; }
   .shot-editor .ed-title { flex: 1; min-width: 140px; }
   .shot-editor .ed-narr { flex: 2; min-width: 180px; }
@@ -285,6 +307,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     <div class="preview-wrap">
       <div class="preview-glow"></div>
       <video id="pvVideo" class="preview-media hidden" controls playsinline></video>
+      <video id="pvShotVideo" class="preview-media hidden" muted loop playsinline autoplay></video>
       <img id="pvImage" class="preview-media hidden" alt="" />
       <button class="preview-mode-btn hidden" id="btnTogglePreviewMode">Show Card</button>
       <div class="preview-card" id="pvCard">
@@ -347,7 +370,8 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
           <option value="static">Static</option>
         </select>
         <button class="btn" id="edSave" style="padding:4px 10px; font-size:11px;">Save Shot</button>
-        <button class="ver-btn" id="edTakesBtn" title="Restore previous take">↺ Takes</button>
+        <button class="ver-btn" id="edTakesBtn" title="Switch between previous takes">↺ Takes ▾</button>
+        <button class="ver-btn" id="edDelBtn" title="Delete selected shot" style="color:var(--danger);">✕</button>
       </div>
     </div>
   </section>
@@ -777,6 +801,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
   function renderPreview() {
     const list = shotsList();
     const pvVideo = $("pvVideo");
+    const pvShotVideo = $("pvShotVideo");
     const pvImage = $("pvImage");
     const pvCard = $("pvCard");
     const btnToggle = $("btnTogglePreviewMode");
@@ -787,6 +812,8 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
         pvVideo.setAttribute("src", latestRender.media_url);
       }
       pvVideo.classList.remove("hidden");
+      pvShotVideo.classList.add("hidden");
+      pvShotVideo.pause();
       pvImage.classList.add("hidden");
       pvCard.classList.add("hidden");
       btnToggle.textContent = "Show Card";
@@ -804,6 +831,8 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
 
     if (!list.length) {
       pvImage.classList.add("hidden");
+      pvShotVideo.classList.add("hidden");
+      pvShotVideo.pause();
       pvCard.classList.remove("hidden");
       $("pvTag").textContent = bundle ? `${bundle.project.title.toUpperCase()} · 0 SHOTS` : "NO PROJECT";
       $("pvTitle").textContent = bundle ? bundle.project.title : "Welcome to Sakuei Studio";
@@ -813,13 +842,27 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
 
     const cur = list[selectedShot] || list[0];
     const dur = Math.max(0.5, (cur.duration_ms || 3000) / 1000);
-    const thumbUrl = shotThumbUrl(cur);
-    if (thumbUrl) {
-      pvImage.setAttribute("src", thumbUrl);
-      pvImage.style.opacity = "0.52";
-      pvImage.classList.remove("hidden");
-    } else {
+    const motion = String(cur.motion || "zoom_in").toLowerCase();
+    const media = shotMediaInfo(cur);
+    pvImage.className = "preview-media hidden";
+    pvShotVideo.className = "preview-media hidden";
+    if (media.url && media.kind === "video") {
+      if (pvShotVideo.getAttribute("src") !== media.url) {
+        pvShotVideo.setAttribute("src", media.url);
+      }
+      pvShotVideo.style.opacity = "0.72";
+      pvShotVideo.style.animationDuration = `${dur.toFixed(1)}s`;
+      pvShotVideo.className = `preview-media motion-${motion}`;
+      pvShotVideo.play().catch(() => {});
       pvImage.classList.add("hidden");
+    } else if (media.url && media.kind === "image") {
+      pvShotVideo.pause();
+      pvImage.setAttribute("src", media.url);
+      pvImage.style.opacity = "0.62";
+      pvImage.style.animationDuration = `${dur.toFixed(1)}s`;
+      pvImage.className = `preview-media motion-${motion}`;
+    } else {
+      pvShotVideo.pause();
     }
     pvCard.classList.remove("hidden");
     $("pvTag").textContent = `${shotLabel(selectedShot)} / ${list.length} · ${motionLabel(cur.motion)} · ${transitionLabel(cur.transition).toUpperCase()} · ${dur.toFixed(1)}s`;
@@ -827,15 +870,144 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     $("pvSub").textContent = cur.narration || cur.caption_text || cur.visual_prompt || "";
   }
 
-  function shotThumbUrl(s) {
-    if (!s || !bundle) return "";
+  function shotMediaInfo(s) {
+    if (!s || !bundle) return { url: "", kind: "" };
     const isImg = (u) => /\.(png|jpe?g|webp|gif|svg)(\?|$)/i.test(String(u || ""));
-    if (s.overlay_url && isImg(s.overlay_url)) return s.overlay_url;
-    if (s.media_path && isImg(s.media_path)) {
+    const isVid = (u) => /\.(mp4|webm|mov|m4v|mkv)(\?|$)/i.test(String(u || ""));
+    const pick = (u) => {
+      if (!u) return { url: "", kind: "" };
+      if (isVid(u)) return { url: u, kind: "video" };
+      if (isImg(u)) return { url: u, kind: "image" };
+      return { url: "", kind: "" };
+    };
+    const ov = pick(s.overlay_url);
+    if (ov.url) return ov;
+    if (s.media_path) {
       const base = String(s.media_path).replace(/\\/g, "/").split("/").pop();
-      if (base) return `/media/projects/${bundle.project.id}/assets/${encodeURIComponent(base)}`;
+      if (base) {
+        const mapped = `/media/projects/${bundle.project.id}/assets/${encodeURIComponent(base)}`;
+        return pick(mapped);
+      }
     }
-    return "";
+    return { url: "", kind: "" };
+  }
+
+  function shotThumbUrl(s) {
+    return shotMediaInfo(s).url;
+  }
+
+  let openTakesPop = null;
+  function closeTakesPop() {
+    if (openTakesPop) { openTakesPop.remove(); openTakesPop = null; }
+  }
+  document.addEventListener("click", (e) => {
+    if (openTakesPop && !openTakesPop.contains(e.target) && !e.target.closest("[data-takes]") && e.target.id !== "edTakesBtn") {
+      closeTakesPop();
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeTakesPop();
+  });
+
+  async function openTakesPopover(hostEl, shotIdx, isEditor) {
+    const list = shotsList();
+    const cur = list[shotIdx];
+    if (!bundle || !cur) return;
+    if (openTakesPop && openTakesPop.dataset.shotId === String(cur.id) && openTakesPop.dataset.isEd === (isEditor ? "1" : "0")) {
+      closeTakesPop();
+      return;
+    }
+    closeTakesPop();
+    const pop = document.createElement("div");
+    pop.className = "takes-pop" + (isEditor ? " editor-pop" : "");
+    pop.dataset.shotId = String(cur.id);
+    pop.dataset.isEd = isEditor ? "1" : "0";
+    pop.onclick = (e) => e.stopPropagation();
+    pop.innerHTML = `<div class="takes-pop-head"><span>Takes · ${shotLabel(shotIdx)}</span><span>Loading…</span></div>`;
+    hostEl.appendChild(pop);
+    openTakesPop = pop;
+    try {
+      const takes = await api(`/api/projects/${bundle.project.id}/shots/${cur.id}/takes`);
+      if (openTakesPop !== pop) return;
+      if (!takes || !takes.length) {
+        pop.innerHTML = `<div class="takes-pop-head"><span>Takes · ${shotLabel(shotIdx)}</span><span>0 saved</span></div><div style="font-size:11px; color:var(--muted); padding:6px;">No previous takes yet. Save or edit this shot to archive v1.</div>`;
+        return;
+      }
+      pop.innerHTML = `<div class="takes-pop-head"><span>Takes · ${shotLabel(shotIdx)}</span><span>${takes.length} saved</span></div>` +
+        takes.map((t) => {
+          const tdur = (Math.max(500, t.duration_ms || 3000) / 1000).toFixed(1);
+          const prov = t.provider_used ? ` · ${esc(t.provider_used)}` : "";
+          return `<button class="take-item" data-take-id="${t.id}">
+            <div class="take-item-top"><span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(t.title || shotLabel(shotIdx))}</span><span class="take-ver">v${t.version}</span></div>
+            <div class="take-meta">${tdur}s · ${esc(motionLabel(t.motion))}${prov}</div>
+          </button>`;
+        }).join("");
+      pop.querySelectorAll("[data-take-id]").forEach((btn) => {
+        btn.onclick = async (e) => {
+          e.stopPropagation();
+          const takeId = +btn.dataset.takeId;
+          const picked = takes.find((x) => x.id === takeId);
+          closeTakesPop();
+          try {
+            const restored = await api(`/api/projects/${bundle.project.id}/shots/${cur.id}/takes/${takeId}/restore`, "POST");
+            bundle.shots[shotIdx] = restored;
+            renderShots();
+            toast(`Restored v${picked ? picked.version : takeId} (${(restored && restored.title) || ""})`);
+          } catch (err) { toast(err.message, true); }
+        };
+      });
+    } catch (err) {
+      closeTakesPop();
+      toast(err.message, true);
+    }
+  }
+
+  async function deleteShotAt(shotIdx) {
+    const list = shotsList();
+    const s = list[shotIdx];
+    if (!bundle || !s) return;
+    if (s.lock_visual || s.lock_audio) {
+      toast("Unlock VID/AUD before deleting shot", true);
+      return;
+    }
+    try {
+      await api(`/api/projects/${bundle.project.id}/shots/${s.id}`, "DELETE");
+      bundle.shots.splice(shotIdx, 1);
+      if (selectedShot >= bundle.shots.length) selectedShot = Math.max(0, bundle.shots.length - 1);
+      closeTakesPop();
+      renderShots();
+      toast(`Deleted ${shotLabel(shotIdx)}`);
+    } catch (err) {
+      toast(err.message, true);
+    }
+  }
+
+  async function importFileOntoShot(file, shotIdx) {
+    const list = shotsList();
+    const s = list[shotIdx];
+    if (!bundle || !s || !file) return;
+    const isMedia = /^image\/|^video\//i.test(file.type || "") || /\.(png|jpe?g|webp|gif|svg|mp4|webm|mov|m4v|mkv)$/i.test(file.name || "");
+    if (!isMedia) {
+      toast("Drop an image or video file onto the shot", true);
+      return;
+    }
+    toast(`Uploading ${file.name}…`);
+    const uploaded = await uploadAttachment(file, "assets");
+    if (!uploaded || !uploaded.path) {
+      toast(`Failed to upload ${file.name}`, true);
+      return;
+    }
+    s.media_path = uploaded.path;
+    s.overlay_url = uploaded.url || "";
+    s.media_kind = uploaded.media_kind === "video" || /^video\//i.test(file.type || "") ? "video" : "image";
+    if (s.media_kind === "video" && uploaded.duration_ms > 0) {
+      s.duration_ms = Math.max(500, uploaded.duration_ms);
+    }
+    selectedShot = shotIdx;
+    showVideoPreview = false;
+    await persistShot(s);
+    renderShots();
+    toast(`Imported ${file.name} onto ${shotLabel(shotIdx)}`);
   }
 
   function renderShots() {
@@ -855,14 +1027,23 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     grid.innerHTML = list.map((s, i) => {
       const dur = Math.max(0.5, (s.duration_ms || 3000) / 1000);
       const curTr = String(s.transition || "fade").toLowerCase();
-      const thumb = shotThumbUrl(s);
+      const media = shotMediaInfo(s);
+      const isLocked = !!(s.lock_visual || s.lock_audio);
+      const thumbHtml = media.url
+        ? (media.kind === "video"
+          ? `<video class="shot-thumb" src="${esc(media.url)}" muted loop playsinline preload="metadata"></video>`
+          : `<img class="shot-thumb" src="${esc(media.url)}" alt="" loading="lazy" />`)
+        : "";
       return `
         <div class="shot ${i === selectedShot ? 'selected' : ''} ${s._building ? 'building' : ''}" data-idx="${i}" draggable="true">
           <div class="shot-bar" style="background:${esc(s.accent_color || 'var(--accent)')};"></div>
-          ${thumb ? `<img class="shot-thumb" src="${esc(thumb)}" alt="" loading="lazy" />` : ""}
+          ${thumbHtml}
           <div class="shot-num">
             <span>${s._building ? '<span class="spin"></span> ' : ''}${shotLabel(i)}</span>
-            <span>${dur.toFixed(1)}s</span>
+            <span class="shot-num-right">
+              <span>${dur.toFixed(1)}s</span>
+              <button class="shot-del ${isLocked ? 'locked' : ''}" data-del="${i}" title="${isLocked ? 'Unlock VID/AUD to delete' : 'Delete shot'}">×</button>
+            </span>
           </div>
           <div class="shot-title">${esc(s.title)}</div>
           <div class="shot-vo">${esc(s.narration || s.caption_text || '')}</div>
@@ -872,6 +1053,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
             <select class="tr-select" data-tr="${i}">
               ${transitions.map((t) => `<option value="${t.val}" ${t.val === curTr ? 'selected' : ''}>${t.label}</option>`).join("")}
             </select>
+            <button class="ver-btn" data-takes="${i}" title="Switch take (v1, v2, v3…)">v▾</button>
             <button class="ver-btn" data-note="${i}" title="Leave pinned @AI note on this shot">@AI</button>
           </div>
         </div>
@@ -879,7 +1061,13 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     }).join("");
 
     let dragIdx = -1;
+    const isFileDrag = (e) => !!(e.dataTransfer && e.dataTransfer.types && Array.from(e.dataTransfer.types).includes("Files"));
     grid.querySelectorAll(".shot").forEach((el) => {
+      const vidThumb = el.querySelector("video.shot-thumb");
+      if (vidThumb) {
+        el.addEventListener("mouseenter", () => { vidThumb.play().catch(() => {}); });
+        el.addEventListener("mouseleave", () => { vidThumb.pause(); });
+      }
       el.onclick = () => {
         selectedShot = +el.dataset.idx;
         showVideoPreview = false;
@@ -892,13 +1080,27 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
       });
       el.addEventListener("dragover", (e) => {
         e.preventDefault();
-        el.classList.add("drag-over");
+        if (isFileDrag(e)) {
+          el.classList.add("file-drop-over");
+          el.classList.remove("drag-over");
+        } else {
+          el.classList.add("drag-over");
+          el.classList.remove("file-drop-over");
+        }
       });
-      el.addEventListener("dragleave", () => el.classList.remove("drag-over"));
+      el.addEventListener("dragleave", () => {
+        el.classList.remove("drag-over");
+        el.classList.remove("file-drop-over");
+      });
       el.addEventListener("drop", async (e) => {
         e.preventDefault();
         el.classList.remove("drag-over");
+        el.classList.remove("file-drop-over");
         const toIdx = +el.dataset.idx;
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+          await importFileOntoShot(e.dataTransfer.files[0], toIdx);
+          return;
+        }
         if (dragIdx < 0 || dragIdx === toIdx || !bundle) return;
         const ids = list.map((x) => x.id);
         const moved = ids.splice(dragIdx, 1)[0];
@@ -920,9 +1122,29 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
       $("edNarr").value = cur.narration || "";
       $("edDur").value = (Math.max(0.5, (cur.duration_ms || 3000) / 1000)).toFixed(1);
       $("edMotion").value = cur.motion || "zoom_in";
+      const edDel = $("edDelBtn");
+      const locked = !!(cur.lock_visual || cur.lock_audio);
+      edDel.style.opacity = locked ? "0.3" : "1";
+      edDel.title = locked ? "Unlock VID/AUD to delete" : "Delete selected shot";
     } else {
       ed.classList.add("hidden");
     }
+
+    grid.querySelectorAll("[data-del]").forEach((btn) => {
+      btn.onclick = async (e) => {
+        e.stopPropagation();
+        await deleteShotAt(+btn.dataset.del);
+      };
+    });
+
+    grid.querySelectorAll("[data-takes]").forEach((btn) => {
+      btn.onclick = async (e) => {
+        e.stopPropagation();
+        const idx = +btn.dataset.takes;
+        const card = btn.closest(".shot");
+        await openTakesPopover(card || btn.parentElement, idx, false);
+      };
+    });
 
     grid.querySelectorAll(".lock-btn").forEach((btn) => {
       btn.onclick = async (e) => {
@@ -1291,12 +1513,14 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
   async function uploadAttachment(file, kind) {
     if (!bundle) return null;
     try {
-      const fd = new FormData();
-      fd.append("file", file);
       const r = await fetch(`/api/projects/${bundle.project.id}/upload?filename=${encodeURIComponent(file.name)}`, {
         method: "POST",
         body: file,
-        headers: { "Content-Type": file.type || "application/octet-stream", "X-Filename": file.name },
+        headers: {
+          "Content-Type": file.type || "application/octet-stream",
+          "X-Sakuei-Filename": file.name,
+          "X-Sakuei-Kind": kind || "assets",
+        },
       });
       if (!r.ok) return null;
       return await r.json();
@@ -1429,18 +1653,12 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
   $("edMoveLeft").onclick = () => moveSelectedShot(-1);
   $("edMoveRight").onclick = () => moveSelectedShot(1);
 
-  $("edTakesBtn").onclick = async () => {
-    const cur = shotsList()[selectedShot];
-    if (!bundle || !cur) return;
-    try {
-      const takes = await api(`/api/projects/${bundle.project.id}/shots/${cur.id}/takes`);
-      if (!takes || !takes.length) { toast("No previous takes yet"); return; }
-      const latest = takes[0];
-      const restored = await api(`/api/projects/${bundle.project.id}/shots/${cur.id}/takes/${latest.id}/restore`, "POST");
-      bundle.shots[selectedShot] = restored;
-      renderShots();
-      toast(`Restored v${latest.version} (${latest.title})`);
-    } catch (err) { toast(err.message, true); }
+  $("edTakesBtn").onclick = async (e) => {
+    e.stopPropagation();
+    await openTakesPopover($("shotEditor"), selectedShot, true);
+  };
+  $("edDelBtn").onclick = async () => {
+    await deleteShotAt(selectedShot);
   };
 
   // Export FCPXML (DaVinci Resolve / Premiere / FCPX)
