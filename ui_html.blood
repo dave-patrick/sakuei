@@ -353,25 +353,54 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     <div class="shots-panel">
       <div class="shots-head">
         <strong>Storyboard Shots</strong>
-        <span id="shotsSummary">0 shots · 0.0s</span>
+        <div class="row" style="gap:8px;">
+          <span id="shotsSummary">0 shots · 0.0s</span>
+          <button class="btn" id="btnAddShot" type="button" style="padding:3px 9px; font-size:11px;">+ Add Shot</button>
+        </div>
       </div>
       <div class="shots" id="shotsGrid"></div>
-      <div class="shot-editor hidden" id="shotEditor">
-        <button class="ver-btn" id="edMoveLeft" title="Move shot earlier">◀</button>
-        <button class="ver-btn" id="edMoveRight" title="Move shot later">▶</button>
-        <input class="ctrl ed-title" id="edTitle" placeholder="Shot title" />
-        <input class="ctrl ed-narr" id="edNarr" placeholder="Narration / caption" />
-        <input class="ctrl ed-dur" id="edDur" type="number" step="0.1" min="0.5" title="Duration (seconds)" />
-        <select class="ctrl" id="edMotion">
-          <option value="zoom_in">Zoom In</option>
-          <option value="zoom_out">Zoom Out</option>
-          <option value="pan_left">Pan Left</option>
-          <option value="pan_right">Pan Right</option>
-          <option value="static">Static</option>
-        </select>
-        <button class="btn" id="edSave" style="padding:4px 10px; font-size:11px;">Save Shot</button>
-        <button class="ver-btn" id="edTakesBtn" title="Switch between previous takes">↺ Takes ▾</button>
-        <button class="ver-btn" id="edDelBtn" title="Delete selected shot" style="color:var(--danger);">✕</button>
+      <div class="shot-editor hidden" id="shotEditor" style="flex-direction:column; align-items:stretch; gap:7px;">
+        <div class="row" style="gap:6px; flex-wrap:wrap;">
+          <button class="ver-btn" id="edMoveLeft" title="Move shot earlier">◀</button>
+          <button class="ver-btn" id="edMoveRight" title="Move shot later">▶</button>
+          <input class="ctrl ed-title" id="edTitle" placeholder="Shot title" />
+          <input class="ctrl ed-dur" id="edDur" type="number" step="0.1" min="0.5" title="Duration (seconds)" />
+          <select class="ctrl" id="edMotion" title="Camera motion">
+            <option value="zoom_in">Zoom In</option>
+            <option value="zoom_out">Zoom Out</option>
+            <option value="pan_left">Pan Left</option>
+            <option value="pan_right">Pan Right</option>
+            <option value="static">Static</option>
+          </select>
+          <select class="ctrl" id="edTransition" title="Transition">
+            <option value="cut">Cut</option>
+            <option value="fade">Fade</option>
+            <option value="wipeleft">Wipe Left</option>
+            <option value="wiperight">Wipe Right</option>
+            <option value="smoothleft">Smooth Left</option>
+            <option value="smoothright">Smooth Right</option>
+            <option value="slideup">Slide Up</option>
+            <option value="circleopen">Circle Open</option>
+          </select>
+          <input type="color" id="edAccent" title="Accent color" style="width:28px; height:26px; border:1px solid var(--border); border-radius:6px; background:var(--bg); cursor:pointer; padding:1px;" />
+        </div>
+        <div class="grid-2" style="gap:6px;">
+          <input class="ctrl" id="edNarr" placeholder="Narration / Voiceover text" />
+          <input class="ctrl" id="edCaption" placeholder="On-screen caption (defaults to narration)" />
+        </div>
+        <input class="ctrl" id="edVisualPrompt" placeholder="Visual prompt / art direction for this shot" style="width:100%;" />
+        <div class="row" style="justify-content:space-between; gap:6px; flex-wrap:wrap;">
+          <div class="row" style="gap:6px;">
+            <label class="btn" style="padding:4px 9px; font-size:11px; cursor:pointer;">
+              <span>+ Upload Media</span>
+              <input type="file" id="edMediaFile" accept="image/*,video/*" hidden />
+            </label>
+            <button class="btn" id="edSynthVo" type="button" style="padding:4px 9px; font-size:11px;">Synthesize VO</button>
+            <button class="ver-btn" id="edTakesBtn" type="button" title="Switch between previous takes">↺ Takes ▾</button>
+            <button class="ver-btn" id="edDelBtn" type="button" title="Delete selected shot" style="color:var(--danger);">✕ Delete</button>
+          </div>
+          <button class="btn primary" id="edSave" type="button" style="padding:4px 12px; font-size:11px;">Save Shot</button>
+        </div>
       </div>
     </div>
   </section>
@@ -1138,8 +1167,12 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
       ed.classList.remove("hidden");
       $("edTitle").value = cur.title || "";
       $("edNarr").value = cur.narration || "";
+      $("edCaption").value = cur.caption_text || "";
+      $("edVisualPrompt").value = cur.visual_prompt || "";
       $("edDur").value = (Math.max(0.5, (cur.duration_ms || 3000) / 1000)).toFixed(1);
       $("edMotion").value = cur.motion || "zoom_in";
+      $("edTransition").value = String(cur.transition || "fade").toLowerCase();
+      $("edAccent").value = /^#[0-9a-f]{6}$/i.test(cur.accent_color || "") ? cur.accent_color : "#78b6ff";
       const edDel = $("edDelBtn");
       const locked = !!(cur.lock_visual || cur.lock_audio);
       edDel.style.opacity = locked ? "0.3" : "1";
@@ -1779,19 +1812,85 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     }
   };
 
-  // Inline shot editor + reorder + take restore
+  // Add shot + full inline shot editor + media upload + VO synthesis
+  $("btnAddShot").onclick = async () => {
+    if (!bundle) { toast("Create or select a project first", true); return; }
+    try {
+      const created = await api(`/api/projects/${bundle.project.id}/shots`, "POST", {
+        title: `Shot ${shotsList().length + 1}`,
+        narration: "",
+        visual_prompt: "",
+        media_kind: "gradient_card",
+        bg_color: "#0b111b",
+        accent_color: getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#78b6ff",
+        motion: "zoom_in",
+        transition: "fade",
+        duration_ms: 3500,
+      });
+      bundle.shots.push(created);
+      selectedShot = bundle.shots.length - 1;
+      renderShots();
+      $("edTitle").focus();
+      toast("Added shot");
+    } catch (err) { toast(err.message, true); }
+  };
+
   $("edSave").onclick = async () => {
     const list = shotsList();
     const cur = list[selectedShot];
     if (!cur) return;
     cur.title = $("edTitle").value.trim() || cur.title;
     cur.narration = $("edNarr").value;
-    cur.caption_text = cur.narration;
+    cur.caption_text = $("edCaption").value.trim() || cur.narration;
+    cur.visual_prompt = $("edVisualPrompt").value;
     cur.duration_ms = Math.max(500, Math.round((parseFloat($("edDur").value) || 3) * 1000));
     cur.motion = $("edMotion").value || "zoom_in";
+    cur.transition = $("edTransition").value || "fade";
+    cur.accent_color = $("edAccent").value || cur.accent_color || "#78b6ff";
     await persistShot(cur);
     renderShots();
     toast("Shot saved (previous take archived)");
+  };
+
+  $("edMediaFile").onchange = async (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = "";
+    const cur = shotsList()[selectedShot];
+    if (!file || !cur || !bundle) return;
+    try {
+      const up = await uploadAttachment(file, "assets");
+      if (!up || !up.path) { toast("Media upload failed", true); return; }
+      cur.media_path = up.path;
+      cur.media_kind = up.media_kind || (file.type.startsWith("video/") ? "video" : "image");
+      if (up.duration_ms && up.duration_ms >= 500) cur.duration_ms = up.duration_ms;
+      await persistShot(cur);
+      renderShots();
+      toast(`Attached ${file.name} to ${shotLabel(selectedShot)}`);
+    } catch (err) { toast(err.message, true); }
+  };
+
+  $("edSynthVo").onclick = async () => {
+    const cur = shotsList()[selectedShot];
+    if (!cur || !bundle) return;
+    if (cur.lock_audio) { toast("Unlock AUD before synthesizing voiceover", true); return; }
+    const voiceObj = catalog.voices.find((v) => v.id === $("vVoice").value) || catalog.voices[0];
+    cur._building = true;
+    renderShots();
+    try {
+      await api(`/api/projects/${bundle.project.id}/shots/${cur.id}/tts`, "POST", {
+        provider: voiceObj?.provider || "espeak-ng",
+        voice: voiceObj?.voice || "",
+        auto_fit_duration: true,
+      });
+      bundle = await api(`/api/projects/${bundle.project.id}`);
+      renderShots();
+      toast(`Voiceover synthesized for ${shotLabel(selectedShot)}`);
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      shotsList().forEach((s) => { s._building = false; });
+      renderShots();
+    }
   };
 
   async function moveSelectedShot(delta) {
