@@ -421,7 +421,13 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
         </div>
         <div class="grid-2">
           <div class="field"><label>Harness</label><select class="ctrl" id="vHarness"></select></div>
-          <div class="field"><label>Model</label><select class="ctrl" id="vModel"></select></div>
+          <div class="field">
+            <div class="row" style="justify-content:space-between;">
+              <label>Model</label>
+              <button type="button" id="btnFetchModels" class="ver-btn" title="Fetch all available models from selected provider">↻ Fetch</button>
+            </div>
+            <select class="ctrl" id="vModel"></select>
+          </div>
         </div>
         <div class="row">
           <label style="font-size:11px; color:var(--muted); font-weight:600; min-width:58px;">Voiceover</label>
@@ -1404,12 +1410,44 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
       <div class="row" style="justify-content:space-between; gap:6px; align-items:center;">
         <span id="mEdTestOut" style="font-size:10.5px; color:var(--muted);"></span>
         <div class="row" style="gap:6px;">
+          <button type="button" class="btn" id="mEdFetch" style="padding:4px 10px; font-size:11px;">Fetch Models</button>
           <button type="button" class="btn" id="mEdTest" style="padding:4px 10px; font-size:11px;">Test</button>
           <button type="button" class="btn primary" id="mEdSave" style="padding:4px 10px; font-size:11px;">Apply</button>
         </div>
       </div>
+      <div id="mEdModelsWrap" class="hidden" style="margin-top:4px;">
+        <select class="ctrl" id="mEdModelsSel"></select>
+      </div>
     `;
     $("closeModelEd").onclick = () => box.classList.add("hidden");
+    $("mEdFetch").onclick = async () => {
+      const out = $("mEdTestOut");
+      out.style.color = "var(--muted)";
+      out.textContent = "Fetching models…";
+      try {
+        const res = await api("/api/studio/list-models", "POST", {
+          model_id: item.id,
+          model_endpoint: $("mEdUrl").value.trim(),
+          model_name: $("mEdModel").value.trim(),
+          api_key_env: $("mEdKeyEnv").value.trim(),
+        });
+        if (res.ok && Array.isArray(res.models) && res.models.length) {
+          item.discovered_models = res.models;
+          $("mEdModelsWrap").classList.remove("hidden");
+          $("mEdModelsSel").innerHTML = res.models.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join("");
+          $("mEdModelsSel").onchange = () => { $("mEdModel").value = $("mEdModelsSel").value; };
+          out.style.color = "var(--green)";
+          out.textContent = `Loaded ${res.models.length} model(s)`;
+          populateVideoDropdowns();
+        } else {
+          out.style.color = "var(--danger)";
+          out.textContent = res.message || "No models returned";
+        }
+      } catch (err) {
+        out.style.color = "var(--danger)";
+        out.textContent = err.message;
+      }
+    };
     $("mEdTest").onclick = async () => {
       const out = $("mEdTestOut");
       out.style.color = "var(--muted)";
@@ -1490,9 +1528,29 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     if (list.some((i) => i.id === prev)) sel.value = prev;
   }
 
+  function populateModelOptions() {
+    const sel = $("vModel");
+    const prev = sel.value;
+    const opts = [];
+    (catalog.models || []).filter((i) => i.on).forEach((prov) => {
+      if (Array.isArray(prov.discovered_models) && prov.discovered_models.length) {
+        prov.discovered_models.forEach((mid) => {
+          opts.push({ val: `${prov.id}::${mid}`, label: `${prov.label} · ${mid}` });
+        });
+      } else {
+        opts.push({ val: prov.id, label: prov.label });
+      }
+    });
+    if (!opts.length && catalog.models.length) {
+      opts.push({ val: catalog.models[0].id, label: catalog.models[0].label });
+    }
+    sel.innerHTML = opts.map((o) => `<option value="${esc(o.val)}">${esc(o.label)}</option>`).join("");
+    if (opts.some((o) => o.val === prev)) sel.value = prev;
+  }
+
   function populateVideoDropdowns() {
     fillSelect("vHarness", catalog.harnesses);
-    fillSelect("vModel", catalog.models);
+    populateModelOptions();
     fillSelect("vVoice", catalog.voices);
     fillSelect("vPacing", catalog.pacing);
     fillSelect("vStyle", catalog.styles);
@@ -1500,6 +1558,28 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     fillSelect("vFps", catalog.fps);
     syncSettingsUI();
   }
+
+  $("btnFetchModels").onclick = async () => {
+    const activeProvs = (catalog.models || []).filter((m) => m.on);
+    if (!activeProvs.length) { toast("Enable a provider in Settings first", true); return; }
+    let loaded = 0;
+    for (const prov of activeProvs) {
+      try {
+        const res = await api("/api/studio/list-models", "POST", {
+          model_id: prov.id,
+          model_endpoint: prov.endpoint || "",
+          model_name: prov.model_name || "",
+          api_key_env: prov.api_key_env || "",
+        });
+        if (res.ok && Array.isArray(res.models) && res.models.length) {
+          prov.discovered_models = res.models;
+          loaded += res.models.length;
+        }
+      } catch (_) {}
+    }
+    populateVideoDropdowns();
+    toast(loaded ? `Loaded ${loaded} model(s) across ${activeProvs.length} provider(s)` : "No reachable providers returned models", !loaded);
+  };
 
   function syncSettingsUI() {
     const voOn = $("vVoToggle").checked;
@@ -1761,7 +1841,10 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     $("directorStatus").textContent = "Building…";
     try {
       const attNames = (refs || []).map((a) => `${a.kind}:${a.name}`);
-      const selModelId = $("vModel").value || "h66";
+      const rawSel = $("vModel").value || "h66";
+      const parts = rawSel.split("::");
+      const selModelId = parts[0];
+      const selSpecificModel = parts.length > 1 ? parts.slice(1).join("::") : "";
       const modelObj = (catalog.models || []).find((m) => m.id === selModelId);
       const isCustomModel = !!(modelObj && modelObj.endpoint);
       const resp = await api(`/api/projects/${bundle.project.id}/direct`, "POST", {
@@ -1770,7 +1853,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
         harness: $("vHarness").value || "none",
         model_id: isCustomModel ? "custom" : selModelId,
         model_endpoint: (modelObj && modelObj.endpoint) || "",
-        model_name: (modelObj && modelObj.model_name) || "",
+        model_name: selSpecificModel || (modelObj && modelObj.model_name) || "",
         api_key_env: (modelObj && modelObj.api_key_env) || "",
         temperature: (modelObj && typeof modelObj.temperature === "number") ? modelObj.temperature : 0.4,
         timeout_s: (modelObj && typeof modelObj.timeout_s === "number") ? modelObj.timeout_s : 120,

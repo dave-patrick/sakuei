@@ -63,6 +63,7 @@ priv const R_PROJECT_EXPORT_FCPXML: u32 = 60u32
 priv const R_SHOT_MEDIA_GET: u32 = 61u32
 priv const R_SHOT_MEDIA_HEAD: u32 = 62u32
 priv const R_STUDIO_TEST_MODEL: u32 = 63u32
+priv const R_STUDIO_LIST_MODELS: u32 = 64u32
 
 priv const MAX_UPLOAD_BYTES: u64 = 52_428_800u64
 
@@ -1043,6 +1044,80 @@ priv fn handle_test_model(
     }
 }
 
+@derive(std.Json)
+priv struct ModelsApiEntry {
+    id: str = ""
+}
+
+@derive(std.Json)
+priv struct ModelsApiResp {
+    data: Vec<ModelsApiEntry> = []
+}
+
+@derive(std.Json)
+priv struct ListModelsResp {
+    ok: bool
+    models: Vec<str> = []
+    message: str = ""
+}
+
+priv fn handle_list_models(
+    req: http.Request,
+    data_dir: str,
+) -> http.Response needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let body = decode_json_body<sakuei.model.DirectorReq>(req) catch { e => return err_response(e) }
+    let (ep_url, _, api_key) = resolve_director_endpoint(body)
+    if ep_url.is_empty() {
+        return http.Response.json(200u16, ListModelsResp { ok: false, models: [], message: "No endpoint URL configured." })
+    }
+    let models_url = ep_url.replace("/chat/completions", "/models")
+    let tmp_path = std.path.join(data_dir, "models_list_resp.json")
+    let cmd = std.sys.command("curl")
+    std.sys.arg(mut cmd, "-fsSL")
+    std.sys.arg(mut cmd, "--max-time")
+    std.sys.arg(mut cmd, "10")
+    std.sys.arg(mut cmd, models_url)
+    if !api_key.is_empty() {
+        std.sys.arg(mut cmd, "-H")
+        std.sys.arg(mut cmd, "Authorization: Bearer ${api_key}")
+    }
+    std.sys.arg(mut cmd, "-o")
+    std.sys.arg(mut cmd, tmp_path)
+    let res = std.sys.Process.run_status(cmd) catch {
+        err => return http.Response.json(200u16, ListModelsResp { ok: false, models: [], message: "curl failed: ${err}" })
+    }
+    let ok = match res.status {
+        .Code { code } => code == 0u8
+        _ => false
+    }
+    if !ok {
+        return http.Response.json(200u16, ListModelsResp { ok: false, models: [], message: "Failed: ${res.stderr.trim()}" })
+    }
+    let raw_opt: Option<str> = try std.sys.Fs.read_text(tmp_path)
+    match (try std.sys.Fs.remove(tmp_path)) {
+        .Ok(_) => ()
+        .Err(_) => ()
+    }
+    let raw = match raw_opt {
+        .Some(txt) => move txt
+        .None => return http.Response.json(200u16, ListModelsResp { ok: false, models: [], message: "Empty response." })
+    }
+    let parsed = std.json.decode<ModelsApiResp>(raw) catch {
+        err => return http.Response.json(200u16, ListModelsResp { ok: false, models: [], message: "Invalid JSON: ${err}" })
+    }
+    let out: Vec<str> = []
+    for entry in parsed.data {
+        if !entry.id.trim().is_empty() {
+            out.push(entry.id.clone())
+        }
+    }
+    http.Response.json(200u16, ListModelsResp {
+        ok: true
+        message: "Found ${out.len()} model(s) from ${models_url}"
+        models: move out
+    })
+}
+
 /// Main HTTP application layer serving Sakuei Studio (Desktop, Android PWA, Web),
 /// JSON REST API, MCP HTTP endpoint (`/mcp`), binary uploads, Brand Kits/Presets, Piper voices, and media files.
 pub layer SakueiApp(data_dir: str): http.App needs {
@@ -1103,6 +1178,7 @@ pub layer SakueiApp(data_dir: str): http.App needs {
         b.add(.Get, "/api/projects/{id}/shots/{shot_id}/media", R_SHOT_MEDIA_GET)?
         b.add(.Head, "/api/projects/{id}/shots/{shot_id}/media", R_SHOT_MEDIA_HEAD)?
         b.add(.Post, "/api/studio/test-model", R_STUDIO_TEST_MODEL)?
+        b.add(.Post, "/api/studio/list-models", R_STUDIO_LIST_MODELS)?
         b.add(.Post, "/api/projects/{id}/plan", R_PROJECT_PLAN)?
         b.add(.Post, "/api/projects/{id}/script", R_PROJECT_SCRIPT)?
         b.add(.Get, "/api/projects/{id}/brand", R_PROJECT_BRAND_GET)?
@@ -1344,7 +1420,8 @@ pub layer SakueiApp(data_dir: str): http.App needs {
             }
             61u32 => handle_shot_media(req, data_dir)
             62u32 => handle_shot_media(req, data_dir)
-            63u32 => handle_test_model(req),
+            63u32 => handle_test_model(req)
+            64u32 => handle_list_models(req, data_dir),
             _ => http.Response.json(404u16, sakuei.model.ErrorResp { error: "Not found" })
         }
     }
