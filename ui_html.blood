@@ -488,8 +488,25 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
       <div class="card">
         <div class="card-title">Available Options (shown in each video)</div>
         <small style="color:var(--muted); font-size:11px;">Check the harnesses, models, voices, presets, and resolutions you want available when creating or editing videos.</small>
-        <div class="field"><label>Harnesses</label><div class="chips" id="cfgHarnesses"></div></div>
-        <div class="field"><label>Models</label><div class="chips" id="cfgModels"></div></div>
+        <div class="field">
+          <label>Harnesses</label>
+          <div class="chips" id="cfgHarnesses"></div>
+          <div class="row" style="gap:6px; margin-top:4px;">
+            <input class="ctrl" id="addHarnessLabel" placeholder="New harness name (e.g. Goose)" style="flex:1;" />
+            <input class="ctrl" id="addHarnessCmd" placeholder="Command / note (optional)" style="flex:1;" />
+            <button class="btn" id="btnAddHarness" type="button" style="padding:5px 10px; font-size:11px;">+ Add</button>
+          </div>
+        </div>
+        <div class="field">
+          <label>Models / Providers</label>
+          <div class="chips" id="cfgModels"></div>
+          <div class="row" style="gap:6px; margin-top:4px; flex-wrap:wrap;">
+            <input class="ctrl" id="addModelLabel" placeholder="Label (e.g. Groq Llama)" style="flex:1; min-width:120px;" />
+            <input class="ctrl" id="addModelName" placeholder="Model ID (e.g. llama-3.3-70b)" style="flex:1; min-width:130px;" />
+            <input class="ctrl" id="addModelEndpoint" placeholder="OpenAI-compat /v1 URL" style="flex:2; min-width:170px;" />
+            <button class="btn" id="btnAddModel" type="button" style="padding:5px 10px; font-size:11px;">+ Add</button>
+          </div>
+        </div>
         <div class="field"><label>Voices</label><div class="chips" id="cfgVoices"></div></div>
         <div class="field"><label>Pacing Presets</label><div class="chips" id="cfgPacing"></div></div>
         <div class="field"><label>Vibe / Style Presets</label><div class="chips" id="cfgStyles"></div></div>
@@ -883,10 +900,9 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     const ov = pick(s.overlay_url);
     if (ov.url) return ov;
     if (s.media_path) {
-      const base = String(s.media_path).replace(/\\/g, "/").split("/").pop();
-      if (base) {
-        const mapped = `/media/projects/${bundle.project.id}/assets/${encodeURIComponent(base)}`;
-        return pick(mapped);
+      const m = pick(s.media_path);
+      if (m.kind) {
+        return { url: `/api/projects/${bundle.project.id}/shots/${s.id}/media`, kind: m.kind };
       }
     }
     return { url: "", kind: "" };
@@ -1032,7 +1048,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
       const thumbHtml = media.url
         ? (media.kind === "video"
           ? `<video class="shot-thumb" src="${esc(media.url)}" muted loop playsinline preload="metadata"></video>`
-          : `<img class="shot-thumb" src="${esc(media.url)}" alt="" loading="lazy" />`)
+          : `<img class="shot-thumb" src="${esc(media.url)}" alt="" loading="lazy" onerror="this.style.display='none'" />`)
         : "";
       return `
         <div class="shot ${i === selectedShot ? 'selected' : ''} ${s._building ? 'building' : ''}" data-idx="${i}" draggable="true">
@@ -1306,14 +1322,24 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     Object.entries(map).forEach(([key, elId]) => {
       const el = $(elId);
       el.innerHTML = (catalog[key] || []).map((item, idx) => `
-        <label class="chip" style="display:inline-flex; align-items:center; gap:5px;">
+        <label class="chip" style="display:inline-flex; align-items:center; gap:5px;" title="${esc(item.endpoint || item.cmd || '')}">
           <input type="checkbox" ${item.on ? "checked" : ""} data-cat="${key}" data-idx="${idx}" />
           <span>${esc(item.label)}</span>
+          ${item.custom ? `<button type="button" class="att-x" data-rm-cat="${key}" data-rm-idx="${idx}" title="Remove custom item">×</button>` : ""}
         </label>
       `).join("");
       el.querySelectorAll("input").forEach((cb) => {
         cb.onchange = () => {
           catalog[cb.dataset.cat][+cb.dataset.idx].on = cb.checked;
+          populateVideoDropdowns();
+        };
+      });
+      el.querySelectorAll("[data-rm-cat]").forEach((btn) => {
+        btn.onclick = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          catalog[btn.dataset.rmCat].splice(+btn.dataset.rmIdx, 1);
+          renderCatalogChecks();
           populateVideoDropdowns();
         };
       });
@@ -1435,6 +1461,34 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
       $("mcpConfigWrap").style.display = s.mcpEnabled ? "flex" : "none";
     }
   }
+
+  $("btnAddHarness").onclick = () => {
+    const label = $("addHarnessLabel").value.trim();
+    if (!label) { toast("Enter a harness name", true); return; }
+    const cmd = $("addHarnessCmd").value.trim();
+    const id = label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || `harness-${Date.now()}`;
+    catalog.harnesses.push({ id, label, cmd, on: true, custom: true });
+    $("addHarnessLabel").value = "";
+    $("addHarnessCmd").value = "";
+    renderCatalogChecks();
+    populateVideoDropdowns();
+    toast(`Added harness: ${label}`);
+  };
+
+  $("btnAddModel").onclick = () => {
+    const label = $("addModelLabel").value.trim();
+    const model_name = $("addModelName").value.trim();
+    const endpoint = $("addModelEndpoint").value.trim();
+    if (!label) { toast("Enter a model/provider label", true); return; }
+    const id = label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || `model-${Date.now()}`;
+    catalog.models.push({ id, label, model_name, endpoint, on: true, custom: true });
+    $("addModelLabel").value = "";
+    $("addModelName").value = "";
+    $("addModelEndpoint").value = "";
+    renderCatalogChecks();
+    populateVideoDropdowns();
+    toast(`Added model/provider: ${label}`);
+  };
 
   // Settings Modal
   const openSettings = () => $("settingsBackdrop").classList.add("open");
@@ -1568,13 +1622,16 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     $("directorStatus").textContent = "Building…";
     try {
       const attNames = (refs || []).map((a) => `${a.kind}:${a.name}`);
+      const selModelId = $("vModel").value || "h66";
+      const modelObj = (catalog.models || []).find((m) => m.id === selModelId);
+      const isCustomModel = !!(modelObj && modelObj.endpoint);
       const resp = await api(`/api/projects/${bundle.project.id}/direct`, "POST", {
         mode,
         prompt: text,
         harness: $("vHarness").value || "none",
-        model_id: $("vModel").value || "h66",
-        model_endpoint: "",
-        model_name: "",
+        model_id: isCustomModel ? "custom" : selModelId,
+        model_endpoint: (modelObj && modelObj.endpoint) || "",
+        model_name: (modelObj && modelObj.model_name) || "",
         house_style: $("houseStyle").value || "",
         pacing: $("vPacing").value || "hype",
         style: $("vStyle").value || "cyan",

@@ -60,6 +60,8 @@ priv const R_PROJECT_DIRECT: u32 = 57u32
 priv const R_SHOT_TAKES: u32 = 58u32
 priv const R_SHOT_TAKE_RESTORE: u32 = 59u32
 priv const R_PROJECT_EXPORT_FCPXML: u32 = 60u32
+priv const R_SHOT_MEDIA_GET: u32 = 61u32
+priv const R_SHOT_MEDIA_HEAD: u32 = 62u32
 
 priv const MAX_UPLOAD_BYTES: u64 = 52_428_800u64
 
@@ -580,6 +582,30 @@ priv fn handle_render_project(
     http.Response.json(200u16, job)
 }
 
+priv fn handle_shot_media(req: http.Request, data_dir: str) -> http.Response needs { sql.Db, std.sys.Fs } {
+    let id = parse_id_param(req, 0u64) catch { e => return err_response(e) }
+    let shot_id = parse_id_param(req, 1u64) catch { e => return err_response(e) }
+    let sh = sakuei.store.get_shot(id, shot_id) catch { e => return err_response(e) }
+    let raw_path = if !sh.media_path.trim().is_empty() { sh.media_path.trim() } else { sh.overlay_path.trim() }
+    if raw_path.is_empty() {
+        return http.Response.status(404u16)
+    }
+    let norm_data = data_dir.replace("\\", "/")
+    let norm_file = raw_path.replace("\\", "/")
+    if norm_file.contains("..") {
+        return http.Response.status(403u16)
+    }
+    let low_data = std.text.ascii_lower_str(norm_data)
+    let low_file = std.text.ascii_lower_str(norm_file)
+    if !low_file.starts_with(low_data) {
+        return http.Response.status(404u16)
+    }
+    let rel = norm_file[norm_data.len()..norm_file.len()].clone()
+    let clean_rel = if rel.starts_with("/") { rel } else { "/$rel" }
+    let root = std.path.OsPath.from_str(data_dir)
+    http.serve_file(root, clean_rel, req)
+}
+
 priv fn handle_media(req: http.Request, data_dir: str) -> http.Response needs { std.sys.Fs } {
     let .Some(id_s) = req.param(0u64) else { return http.Response.status(404u16) }
     let .Some(kind) = req.param(1u64) else { return http.Response.status(404u16) }
@@ -1033,6 +1059,8 @@ pub layer SakueiApp(data_dir: str): http.App needs {
         b.add(.Get, "/api/projects/{id}/shots/{shot_id}/takes", R_SHOT_TAKES)?
         b.add(.Post, "/api/projects/{id}/shots/{shot_id}/takes/{take_id}/restore", R_SHOT_TAKE_RESTORE)?
         b.add(.Get, "/api/projects/{id}/export/fcpxml", R_PROJECT_EXPORT_FCPXML)?
+        b.add(.Get, "/api/projects/{id}/shots/{shot_id}/media", R_SHOT_MEDIA_GET)?
+        b.add(.Head, "/api/projects/{id}/shots/{shot_id}/media", R_SHOT_MEDIA_HEAD)?
         b.add(.Post, "/api/projects/{id}/plan", R_PROJECT_PLAN)?
         b.add(.Post, "/api/projects/{id}/script", R_PROJECT_SCRIPT)?
         b.add(.Get, "/api/projects/{id}/brand", R_PROJECT_BRAND_GET)?
@@ -1271,7 +1299,9 @@ pub layer SakueiApp(data_dir: str): http.App needs {
                 let bundle = sakuei.store.get_project_bundle(id) catch { e => return err_response(e) }
                 let xml = build_fcpxml(bundle)
                 http.Response.text(200u16, move xml).with_content_type("application/xml; charset=utf-8")
-            },
+            }
+            61u32 => handle_shot_media(req, data_dir)
+            62u32 => handle_shot_media(req, data_dir),
             _ => http.Response.json(404u16, sakuei.model.ErrorResp { error: "Not found" })
         }
     }
