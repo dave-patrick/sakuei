@@ -888,7 +888,7 @@ priv fn handle_direct_project(
         }
     }
 
-    let (ep_url, ep_model, api_key) = resolve_director_endpoint(body.clone())
+    let (ep_url, ep_model, api_key) = resolve_director_endpoint(body)
     let att_note = if body.attachments.is_empty() { "" } else { "Attachments: ${std.json.encode(body.attachments)}" }
     let sys_prompt = "You are Sakuei AI Director. Return ONLY a JSON array of shot objects with keys: title, voiceover, visual_prompt, motion (zoom_in|zoom_out|pan_left|pan_right|static), transition (cut|fade|wipeleft|wiperight|smoothleft|smoothright|slideup|circleopen), duration_ms (integer 1500..10000). House style: ${body.house_style}. Pacing: ${body.pacing}. Style: ${body.style}."
     let user_prompt = "Project: ${proj.title}\nMode: ${body.mode}\nPrompt: ${body.prompt}\n${att_note}"
