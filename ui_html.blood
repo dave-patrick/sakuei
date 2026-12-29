@@ -164,7 +164,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
   /* 3. Storyboard Shots Grid */
   .shots-panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 8px 10px; flex-shrink: 0; }
   .shots-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 11px; color: var(--muted); }
-  .shots { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; max-height: 210px; overflow-y: auto; padding-right: 2px; }
+  .shots { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
   .shot { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 6px 7px; cursor: pointer; transition: border-color 0.12s; position: relative; }
   .shot:hover { border-color: rgba(120,182,255,0.45); }
   .shot.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
