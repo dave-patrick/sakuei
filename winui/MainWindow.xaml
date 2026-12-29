@@ -20,10 +20,13 @@
             </Grid.ColumnDefinitions>
 
             <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                <Border Width="28" Height="28" CornerRadius="7" Background="#1E293B" BorderBrush="#38BDF8" BorderThickness="1">
-                    <FontIcon Glyph="&#xE714;" FontSize="14" Foreground="#38BDF8" />
+                <Border Width="28" Height="28" CornerRadius="7" Background="#10141C" BorderBrush="#2E4059" BorderThickness="1">
+                    <Image Source="ms-appx:///Assets/sakuei-icon.png" Stretch="UniformToFill" />
                 </Border>
-                <TextBlock Text="SAKUEI" FontSize="15" FontWeight="SemiBold" CharacterSpacing="60" VerticalAlignment="Center" Foreground="#F1F5F9" />
+                <TextBlock Text="SAKUEI" FontSize="15" FontWeight="Bold" CharacterSpacing="60" VerticalAlignment="Center" Foreground="#F1F5F9" />
+                <Border BorderBrush="#3B82F6" BorderThickness="1.5" CornerRadius="10" Padding="7,1" VerticalAlignment="Center">
+                    <TextBlock Text="STUDIO" FontSize="10" FontWeight="SemiBold" CharacterSpacing="80" Foreground="#F1F5F9" />
+                </Border>
                 <Border Background="#1E293B" BorderBrush="#334155" BorderThickness="1" CornerRadius="10" Padding="8,2" VerticalAlignment="Center">
                     <TextBlock x:Name="VersionBadgeText" Text="v..." FontSize="11" Foreground="#7DD3FC" />
                 </Border>
@@ -100,8 +103,8 @@
                             <Grid>
                                 <Image x:Name="PreviewImage" Stretch="Uniform" />
                                 <StackPanel x:Name="PreviewPlaceholder" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6" Visibility="Visible">
-                                    <FontIcon Glyph="&#xE714;" FontSize="36" Foreground="#334155" />
-                                    <TextBlock x:Name="PreviewPlaceholderText" Text="No shot selected" FontSize="12" Foreground="#64748B" />
+                                    <Image Source="ms-appx:///Assets/sakuei-logo.png" Width="136" Height="136" Stretch="Uniform" Opacity="0.92" />
+                                    <TextBlock x:Name="PreviewPlaceholderText" Text="No shot selected" FontSize="12" Foreground="#64748B" HorizontalAlignment="Center" />
                                 </StackPanel>
                                 <Border x:Name="CaptionOverlay" Background="#CC090D14" CornerRadius="6" Padding="12,5" Margin="16,0,16,12" HorizontalAlignment="Center" VerticalAlignment="Bottom" Visibility="Collapsed">
                                     <TextBlock x:Name="CaptionOverlayText" FontSize="13" FontWeight="SemiBold" Foreground="#F8FAFC" TextAlignment="Center" TextWrapping="Wrap" />

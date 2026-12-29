@@ -66,6 +66,12 @@ public sealed partial class MainWindow : Window
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBarGrid);
 
+        var iconPath = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "sakuei-icon.ico");
+        if (System.IO.File.Exists(iconPath))
+        {
+            AppWindow.SetIcon(iconPath);
+        }
+
         ProjectCombo.ItemsSource = _projects;
         ModelSummaryText.Text = _modelChoice.SummaryLine;
 

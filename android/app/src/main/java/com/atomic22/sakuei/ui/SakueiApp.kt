@@ -1,6 +1,7 @@
 package com.atomic22.sakuei.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -83,12 +84,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.atomic22.sakuei.R
 import com.atomic22.sakuei.data.DirectorRequest
 import com.atomic22.sakuei.data.ShotItem
 import com.atomic22.sakuei.ui.theme.SakueiColors
@@ -337,10 +340,20 @@ private fun SakueiTopBar(
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        Image(
+            painter = painterResource(R.drawable.sakuei_icon),
+            contentDescription = "Sakuei",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(28.dp)
+                .clip(RoundedCornerShape(7.dp))
+                .border(1.dp, Color(0xFF2E4059), RoundedCornerShape(7.dp))
+        )
+        Spacer(Modifier.width(8.dp))
         Text(
             text = "Sakuei",
             color = SakueiColors.TextPrimary,
-            fontSize = 21.sp,
+            fontSize = 20.sp,
             fontWeight = FontWeight.SemiBold
         )
         Spacer(Modifier.width(8.dp))
@@ -434,6 +447,15 @@ private fun PreviewCard(state: SakueiUiState, holder: SakueiStateHolder) {
                     contentDescription = shot.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Image(
+                    painter = painterResource(R.drawable.sakuei_logo),
+                    contentDescription = "Sakuei Studio",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .size(132.dp)
+                        .align(Alignment.Center)
                 )
             }
 
