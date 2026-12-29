@@ -29,7 +29,12 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     --mono: Consolas, "SF Mono", "Cascadia Mono", monospace;
   }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
+  * { box-sizing: border-box; margin: 0; padding: 0; scrollbar-width: thin; scrollbar-color: rgba(148,163,184,0.28) transparent; }
+  *::-webkit-scrollbar { width: 6px; height: 6px; }
+  *::-webkit-scrollbar-track { background: transparent; }
+  *::-webkit-scrollbar-thumb { background: rgba(148,163,184,0.26); border-radius: 999px; }
+  *::-webkit-scrollbar-thumb:hover { background: rgba(148,163,184,0.45); }
+  *::-webkit-scrollbar-corner { background: transparent; }
   body {
     font-family: var(--font);
     background: var(--bg);
@@ -73,7 +78,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
   /* 1. Main Preview Window (vertically resizable) */
   .preview-wrap {
     flex: 0 0 auto;
-    height: 300px;
+    height: 440px;
     background: #070b12;
     border: 1px solid var(--border);
     border-radius: 14px;
@@ -169,10 +174,17 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     border-top: 6px solid var(--danger);
   }
 
-  /* 3. Storyboard Shots Grid */
-  .shots-panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 8px 10px; flex-shrink: 0; }
-  .shots-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 11px; color: var(--muted); }
-  .shots { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
+  /* 3. Storyboard Shots Grid (inside right dock) */
+  .shots-panel { background: transparent; border: none; border-radius: 0; padding: 10px 12px; flex: 1; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; }
+  .shots-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 11px; color: var(--muted); flex-shrink: 0; }
+  .shots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+  .dock-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 2px; flex: 1; }
+  .dock-tab { border: none; background: transparent; color: var(--muted); font-size: 11.5px; font-weight: 700; padding: 5px 8px; border-radius: 6px; cursor: pointer; }
+  .dock-tab.active { background: var(--accent-soft); color: var(--accent); }
+  .cfg-pill { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; background: var(--panel-2); border: 1px solid var(--border); border-radius: 9px; padding: 8px 10px; color: var(--text); font-size: 11px; cursor: pointer; text-align: left; }
+  .cfg-pill:hover { border-color: var(--accent); }
+  .cfg-pill small { display: block; color: var(--muted); font-size: 10px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .workspace { flex: 1; display: grid; grid-template-columns: 1fr 420px; min-height: 0; transition: grid-template-columns 0.16s ease; }
   .shot { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 6px 7px; cursor: pointer; transition: border-color 0.12s; position: relative; }
   .shot:hover { border-color: rgba(120,182,255,0.45); }
   .shot.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
@@ -371,128 +383,27 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
       <div class="render-prog hidden" id="renderProgWrap"><div class="render-prog-fill" id="renderProgFill"></div></div>
       <div id="renderProgText" class="hidden" style="font-family:var(--mono); font-size:10px; color:var(--accent);"></div>
     </div>
-
-    <!-- 3. STORYBOARD SHOTS -->
-    <div class="shots-panel" id="shotsPanel">
-      <div class="shots-head">
-        <div class="row" style="gap:6px;">
-          <button class="collapse-btn" id="btnCollapseShots" title="Collapse/expand Storyboard Shots">▾</button>
-          <strong>Storyboard Shots</strong>
-        </div>
-        <div class="row" style="gap:8px;">
-          <span id="shotsSummary">0 shots · 0.0s</span>
-          <button class="btn" id="btnAddShot" type="button" style="padding:3px 9px; font-size:11px;">+ Add Shot</button>
-        </div>
-      </div>
-      <div class="shots" id="shotsGrid"></div>
-      <div class="shot-editor hidden" id="shotEditor" style="flex-direction:column; align-items:stretch; gap:6px;">
-        <div class="row" style="gap:6px; flex-wrap:wrap; align-items:flex-end;">
-          <div class="row" style="gap:3px; padding-bottom:2px;">
-            <button class="ver-btn" id="edMoveLeft" title="Move shot earlier">◀</button>
-            <button class="ver-btn" id="edMoveRight" title="Move shot later">▶</button>
-          </div>
-          <div class="ed-field" style="flex:1; min-width:140px;">
-            <label for="edTitle">Title</label>
-            <input class="ctrl" id="edTitle" placeholder="Shot title" style="width:100%;" />
-          </div>
-          <div class="ed-field" style="width:74px;">
-            <label for="edDur">Duration (s)</label>
-            <input class="ctrl" id="edDur" type="number" step="0.1" min="0.5" style="width:100%;" />
-          </div>
-          <div class="ed-field">
-            <label for="edMotion">Motion</label>
-            <select class="ctrl" id="edMotion">
-              <option value="zoom_in">Zoom In</option>
-              <option value="zoom_out">Zoom Out</option>
-              <option value="pan_left">Pan Left</option>
-              <option value="pan_right">Pan Right</option>
-              <option value="static">Static</option>
-            </select>
-          </div>
-          <div class="ed-field">
-            <label for="edTransition">Transition</label>
-            <select class="ctrl" id="edTransition">
-              <option value="cut">Cut</option>
-              <option value="fade">Fade</option>
-              <option value="wipeleft">Wipe Left</option>
-              <option value="wiperight">Wipe Right</option>
-              <option value="smoothleft">Smooth Left</option>
-              <option value="smoothright">Smooth Right</option>
-              <option value="slideup">Slide Up</option>
-              <option value="circleopen">Circle Open</option>
-            </select>
-          </div>
-          <div class="ed-field">
-            <label for="edAccent">Color</label>
-            <input type="color" id="edAccent" title="Accent color" style="width:30px; height:25px; border:1px solid var(--border); border-radius:6px; background:var(--bg); cursor:pointer; padding:1px;" />
-          </div>
-        </div>
-        <div class="grid-2" style="gap:6px;">
-          <div class="ed-field">
-            <label for="edNarr">Narration / Voiceover</label>
-            <input class="ctrl" id="edNarr" placeholder="Spoken voiceover script" style="width:100%;" />
-          </div>
-          <div class="ed-field">
-            <label for="edCaption">On-screen Caption</label>
-            <input class="ctrl" id="edCaption" placeholder="Defaults to narration" style="width:100%;" />
-          </div>
-        </div>
-        <div class="ed-field">
-          <label for="edVisualPrompt">Visual Prompt / Art Direction</label>
-          <input class="ctrl" id="edVisualPrompt" placeholder="Describe the visual look, framing, and motion" style="width:100%;" />
-        </div>
-        <div class="row" style="justify-content:space-between; gap:6px; flex-wrap:wrap;">
-          <div class="row" style="gap:6px;">
-            <label class="btn" style="padding:4px 9px; font-size:11px; cursor:pointer;">
-              <span>+ Upload Media</span>
-              <input type="file" id="edMediaFile" accept="image/*,video/*" hidden />
-            </label>
-            <button class="btn" id="edSynthVo" type="button" style="padding:4px 9px; font-size:11px;">Synthesize VO</button>
-            <button class="ver-btn" id="edTakesBtn" type="button" title="Switch between previous takes">↺ Takes ▾</button>
-            <button class="ver-btn" id="edDelBtn" type="button" title="Delete selected shot" style="color:var(--danger);">✕ Delete</button>
-          </div>
-          <button class="btn primary" id="edSave" type="button" style="padding:4px 12px; font-size:11px;">Save Shot</button>
-        </div>
-      </div>
-    </div>
   </section>
 
-  <!-- RIGHT PANE: PURE AI DIRECTOR -->
+  <!-- RIGHT PANE: TABBED AI DIRECTOR + STORYBOARD -->
   <aside class="dock">
-    <div class="dock-head">
-      <strong>AI Director</strong>
+    <div class="dock-head" style="gap:8px;">
+      <div class="dock-tabs">
+        <button type="button" class="dock-tab active" data-docktab="director">AI Director</button>
+        <button type="button" class="dock-tab" data-docktab="storyboard">Storyboard</button>
+      </div>
       <span class="status-badge" id="directorStatus">Ready</span>
     </div>
 
     <div class="dock-body" id="dockBody">
-      <!-- Per-video selectors (options controlled in Settings) -->
-      <div class="card" style="gap:7px; padding:9px 10px;">
-        <div class="row" style="justify-content:space-between;">
-          <strong style="font-size:11px; color:var(--accent); text-transform:uppercase; letter-spacing:.04em;">This Video</strong>
-          <span class="summary-link" id="openAvailLink" style="font-size:10.5px; cursor:pointer;">Customize options →</span>
+      <!-- Compact summary pill that opens expandable Video Config Modal -->
+      <button type="button" class="cfg-pill" id="btnOpenVideoCfg">
+        <div style="min-width:0; flex:1;">
+          <strong style="color:var(--accent); font-size:10.5px; text-transform:uppercase; letter-spacing:.04em;">Model / Harness / Export</strong>
+          <small id="videoCfgSummary">Direct · h66 · VO ON · 1080p · 30 FPS</small>
         </div>
-        <div class="grid-2">
-          <div class="field"><label>Harness</label><select class="ctrl" id="vHarness"></select></div>
-          <div class="field">
-            <div class="row" style="justify-content:space-between;">
-              <label>Model</label>
-              <button type="button" id="btnFetchModels" class="ver-btn" title="Fetch all available models from selected provider">↻ Fetch</button>
-            </div>
-            <select class="ctrl" id="vModel"></select>
-          </div>
-        </div>
-        <div class="row">
-          <label style="font-size:11px; color:var(--muted); font-weight:600; min-width:58px;">Voiceover</label>
-          <label class="toggle"><input type="checkbox" id="vVoToggle" checked /><span class="track"></span><span id="vVoLabel">ON</span></label>
-          <select class="ctrl" id="vVoice"></select>
-        </div>
-        <div class="grid-2">
-          <div class="field"><label>Pacing</label><select class="ctrl" id="vPacing"></select></div>
-          <div class="field"><label>Vibe / Style</label><select class="ctrl" id="vStyle"></select></div>
-          <div class="field"><label>Resolution</label><select class="ctrl" id="vRes"></select></div>
-          <div class="field"><label>Frame Rate</label><select class="ctrl" id="vFps"></select></div>
-        </div>
-      </div>
+        <span style="color:var(--accent); font-weight:700; white-space:nowrap;">Configure ▾</span>
+      </button>
 
       <div class="seg-tabs">
         <button class="seg-tab active" data-mode="direction">Direction</button>
@@ -538,12 +449,132 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
       </div>
     </div>
 
-    <div class="composer-foot">
+    <div class="composer-foot" id="dockFoot">
       <span id="modeHint" style="font-size:11px; color:var(--muted);">Mode: Direction</span>
       <button class="btn primary" id="btnRunAi">Build / Update Video</button>
     </div>
+
+    <!-- STORYBOARD TAB IN RIGHT DOCK -->
+    <div class="shots-panel hidden" id="shotsPanel">
+      <div class="shots-head">
+        <div class="row" style="gap:6px;">
+          <button class="collapse-btn" id="btnCollapseShots" title="Collapse/expand Storyboard Shots">▾</button>
+          <strong>Storyboard Shots</strong>
+        </div>
+        <div class="row" style="gap:8px;">
+          <span id="shotsSummary">0 shots · 0.0s</span>
+          <button class="btn" id="btnAddShot" type="button" style="padding:3px 9px; font-size:11px;">+ Add Shot</button>
+        </div>
+      </div>
+      <div class="shots" id="shotsGrid"></div>
+      <div class="shot-editor hidden" id="shotEditor" style="flex-direction:column; align-items:stretch; gap:6px;">
+        <div class="row" style="gap:6px; flex-wrap:wrap; align-items:flex-end;">
+          <div class="row" style="gap:3px; padding-bottom:2px;">
+            <button class="ver-btn" id="edMoveLeft" title="Move shot earlier">◀</button>
+            <button class="ver-btn" id="edMoveRight" title="Move shot later">▶</button>
+          </div>
+          <div class="ed-field" style="flex:1; min-width:120px;">
+            <label for="edTitle">Title</label>
+            <input class="ctrl" id="edTitle" placeholder="Shot title" style="width:100%;" />
+          </div>
+          <div class="ed-field" style="width:68px;">
+            <label for="edDur">Sec</label>
+            <input class="ctrl" id="edDur" type="number" step="0.1" min="0.5" style="width:100%;" />
+          </div>
+        </div>
+        <div class="grid-2" style="gap:6px;">
+          <div class="ed-field">
+            <label for="edMotion">Motion</label>
+            <select class="ctrl" id="edMotion" style="width:100%;">
+              <option value="zoom_in">Zoom In</option>
+              <option value="zoom_out">Zoom Out</option>
+              <option value="pan_left">Pan Left</option>
+              <option value="pan_right">Pan Right</option>
+              <option value="static">Static</option>
+            </select>
+          </div>
+          <div class="ed-field">
+            <label for="edTransition">Transition</label>
+            <select class="ctrl" id="edTransition" style="width:100%;">
+              <option value="cut">Cut</option>
+              <option value="fade">Fade</option>
+              <option value="wipeleft">Wipe Left</option>
+              <option value="wiperight">Wipe Right</option>
+              <option value="smoothleft">Smooth Left</option>
+              <option value="smoothright">Smooth Right</option>
+              <option value="slideup">Slide Up</option>
+              <option value="circleopen">Circle Open</option>
+            </select>
+          </div>
+        </div>
+        <div class="ed-field">
+          <label for="edNarr">Narration / Voiceover</label>
+          <input class="ctrl" id="edNarr" placeholder="Spoken voiceover script" style="width:100%;" />
+        </div>
+        <div class="ed-field">
+          <label for="edCaption">On-screen Caption</label>
+          <input class="ctrl" id="edCaption" placeholder="Defaults to narration" style="width:100%;" />
+        </div>
+        <div class="ed-field">
+          <label for="edVisualPrompt">Visual Prompt / Art Direction</label>
+          <input class="ctrl" id="edVisualPrompt" placeholder="Describe the visual look, framing, and motion" style="width:100%;" />
+        </div>
+        <div class="row" style="justify-content:space-between; gap:6px; flex-wrap:wrap; align-items:center;">
+          <div class="row" style="gap:5px; flex-wrap:wrap; align-items:center;">
+            <input type="color" id="edAccent" title="Accent color" style="width:26px; height:24px; border:1px solid var(--border); border-radius:6px; background:var(--bg); cursor:pointer; padding:1px;" />
+            <label class="btn" style="padding:4px 8px; font-size:10.5px; cursor:pointer;">
+              <span>+ Media</span>
+              <input type="file" id="edMediaFile" accept="image/*,video/*" hidden />
+            </label>
+            <button class="btn" id="edSynthVo" type="button" style="padding:4px 8px; font-size:10.5px;">VO</button>
+            <button class="ver-btn" id="edTakesBtn" type="button" title="Switch between previous takes">↺ Takes ▾</button>
+            <button class="ver-btn" id="edDelBtn" type="button" title="Delete selected shot" style="color:var(--danger);">✕</button>
+          </div>
+          <button class="btn primary" id="edSave" type="button" style="padding:4px 10px; font-size:11px;">Save Shot</button>
+        </div>
+      </div>
+    </div>
   </aside>
 </main>
+
+<!-- EXPANDABLE MODEL / HARNESS / VIDEO CONFIG MODAL -->
+<div class="backdrop" id="videoCfgBackdrop">
+  <div class="modal narrow">
+    <div class="modal-head">
+      <strong>This Video — Model &amp; Harness</strong>
+      <button class="btn ghost" id="btnCloseVideoCfg">✕</button>
+    </div>
+    <div class="modal-body" style="gap:10px;">
+      <div class="grid-2">
+        <div class="field"><label>Harness</label><select class="ctrl" id="vHarness"></select></div>
+        <div class="field">
+          <div class="row" style="justify-content:space-between;">
+            <label>Model</label>
+            <button type="button" id="btnFetchModels" class="ver-btn" title="Fetch all available models from selected provider">↻ Fetch</button>
+          </div>
+          <select class="ctrl" id="vModel"></select>
+        </div>
+      </div>
+      <div class="row">
+        <label style="font-size:11px; color:var(--muted); font-weight:600; min-width:58px;">Voiceover</label>
+        <label class="toggle"><input type="checkbox" id="vVoToggle" checked /><span class="track"></span><span id="vVoLabel">ON</span></label>
+        <select class="ctrl" id="vVoice"></select>
+      </div>
+      <div class="grid-2">
+        <div class="field"><label>Pacing</label><select class="ctrl" id="vPacing"></select></div>
+        <div class="field"><label>Vibe / Style</label><select class="ctrl" id="vStyle"></select></div>
+        <div class="field"><label>Resolution</label><select class="ctrl" id="vRes"></select></div>
+        <div class="field"><label>Frame Rate</label><select class="ctrl" id="vFps"></select></div>
+      </div>
+      <div class="row" style="justify-content:space-between; padding-top:4px;">
+        <span class="summary-link" id="openAvailLink" style="font-size:11px; cursor:pointer;">Customize / add providers in Settings →</span>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn primary" id="btnDoneVideoCfg">Done</button>
+    </div>
+  </div>
+</div>
 
 <!-- NEW PROJECT MODAL -->
 <div class="backdrop" id="newProjBackdrop">
@@ -1648,6 +1679,12 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
     document.documentElement.style.setProperty("--accent", col);
     $("pvPresetMeta").textContent = `${res} · ${fps} · ${pacing} · ${styleName}`;
     $("pvVoStatus").textContent = voOn ? `Voiceover: ON · ${voiceSel.selectedOptions[0]?.text || ""}` : "Voiceover: OFF";
+    const sumEl = $("videoCfgSummary");
+    if (sumEl) {
+      const hName = $("vHarness").selectedOptions[0]?.text || "Direct";
+      const mName = $("vModel").selectedOptions[0]?.text || "h66";
+      sumEl.textContent = `${hName} · ${mName} · VO ${voOn ? "ON" : "OFF"} · ${res}`;
+    }
     $("bgmTrack").textContent = $("duckBeatToggle").checked
       ? "128 BPM Hype Beat (auto-ducked & beat-synced)"
       : "128 BPM Hype Beat (flat volume)";
@@ -2269,6 +2306,23 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
       apply(next);
     };
   }
+  // Dock tab switcher (AI Director | Storyboard) + Video Config Modal
+  document.querySelectorAll(".dock-tab").forEach((tab) => {
+    tab.onclick = () => {
+      const target = tab.dataset.docktab;
+      document.querySelectorAll(".dock-tab").forEach((t) => t.classList.toggle("active", t === tab));
+      $("dockBody").classList.toggle("hidden", target !== "director");
+      $("dockFoot").classList.toggle("hidden", target !== "director");
+      $("shotsPanel").classList.toggle("hidden", target !== "storyboard");
+    };
+  });
+  const openVideoCfg = () => $("videoCfgBackdrop").classList.add("open");
+  const closeVideoCfg = () => $("videoCfgBackdrop").classList.remove("open");
+  $("btnOpenVideoCfg").onclick = openVideoCfg;
+  $("btnCloseVideoCfg").onclick = closeVideoCfg;
+  $("btnDoneVideoCfg").onclick = closeVideoCfg;
+  $("videoCfgBackdrop").addEventListener("click", (e) => { if (e.target.id === "videoCfgBackdrop") closeVideoCfg(); });
+
   initCollapse("btnCollapseTl", "timelinePanel", "sakuei_col_tl", false);
   initCollapse("btnCollapseShots", "shotsPanel", "sakuei_col_shots", false);
   initCollapse("btnToggleDock", "workspace", "sakuei_col_dock", true);
