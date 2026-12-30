@@ -1537,13 +1537,18 @@ priv fn probe_cli_tool(bin: str) -> bool needs { std.sys.Process } {
     }
 }
 
-pub fn probe_local_models_json(ff_ok: bool, espeak_ok: bool) -> str needs { std.sys.Process } {
+pub struct CoreToolProbes {
+    pub ffmpeg: bool
+    pub espeak: bool
+}
+
+pub fn probe_local_models_json(core: CoreToolProbes) -> str needs { std.sys.Process } {
     let pi = probe_cli_tool("piper")
     let wh = probe_cli_tool("whisper")
     let ol = probe_cli_tool("ollama")
     let list: Vec<sakuei.model.LocalModelStatus> = [
-        sakuei.model.LocalModelStatus { id: "ffmpeg", name: "FFmpeg", kind: "render", available: ff_ok, detail: if ff_ok { "Installed on PATH" } else { "Missing" } },
-        sakuei.model.LocalModelStatus { id: "espeak-ng", name: "eSpeak NG", kind: "tts", available: espeak_ok, detail: if espeak_ok { "Offline TTS ready" } else { "Not found" } },
+        sakuei.model.LocalModelStatus { id: "ffmpeg", name: "FFmpeg", kind: "render", available: core.ffmpeg, detail: if core.ffmpeg { "Installed on PATH" } else { "Missing" } },
+        sakuei.model.LocalModelStatus { id: "espeak-ng", name: "eSpeak NG", kind: "tts", available: core.espeak, detail: if core.espeak { "Offline TTS ready" } else { "Not found" } },
         sakuei.model.LocalModelStatus { id: "piper", name: "Piper Neural TTS", kind: "tts", available: pi, detail: if pi { "Neural voice engine ready" } else { "Optional binary" } },
         sakuei.model.LocalModelStatus { id: "whisper", name: "Whisper STT", kind: "transcript", available: wh, detail: if wh { "Offline transcription ready" } else { "Optional local install" } },
         sakuei.model.LocalModelStatus { id: "ollama", name: "Ollama Local LLM", kind: "llm", available: ol, detail: if ol { "Local CLI detected" } else { "Optional local LLM" } },
