@@ -142,7 +142,9 @@ priv fn cmd_serve(args: Vec<str>, data_dir: str) -> u8 needs { std.sys.Host } {
                 out_line("LAN / Android mDNS: _sakuei._tcp. (${mdns_backend}, active=${mdns_ok})")
             }
             out_line("Data directory: ${data_dir} (SQLite: ${db_path})")
-            provide { sakuei.server.SakueiApp(data_dir) } {
+            let (ff_ok, ff_ver) = sakuei.renderer.detect_ffmpeg()
+            let espeak_ok = sakuei.tts.detect_espeak()
+            provide { sakuei.server.SakueiApp(data_dir, ff_ok, ff_ver, espeak_ok) } {
                 let serve_opts = http.ServeOptions { addr: bind_addr }
                 http.serve_with(port, serve_opts, { _ => .Continue }) catch {
                     _ => {

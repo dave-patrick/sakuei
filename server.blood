@@ -174,15 +174,12 @@ pub fn classify_media_kind(filename: str) -> str {
     }
 }
 
-priv fn handle_health(data_dir: str) -> http.Response needs {
+priv fn handle_health(data_dir: str, ff_ok: bool, ff_ver: str, espeak_ok: bool) -> http.Response needs {
     sql.Db,
-    std.sys.Process,
     sakuei.providers.MediaProvider,
     sakuei.tts.VoiceProvider,
     sakuei.stock.StockProvider,
 } {
-    let (ff_ok, ff_ver) = sakuei.renderer.detect_ffmpeg()
-    let espeak_ok = sakuei.tts.detect_espeak()
     let cfg = match (try sakuei.store.get_mcp_config()) {
         .Ok(c) => move c
         .Err(_) => sakuei.model.McpConfig {
@@ -221,7 +218,7 @@ priv fn handle_health(data_dir: str) -> http.Response needs {
         app: "Sakuei Studio"
         version: "0.9.3"
         ffmpeg_available: ff_ok
-        ffmpeg_version: move ff_ver
+        ffmpeg_version: ff_ver.clone()
         espeak_available: espeak_ok
         data_dir: data_dir.clone()
         providers_configured: conf_count
@@ -1577,7 +1574,7 @@ priv fn handle_jobs_list(data_dir: str) -> http.Response needs { sql.Db, std.sys
 
 /// Main HTTP application layer serving Sakuei Studio (Desktop, Android PWA, Web),
 /// JSON REST API, MCP HTTP endpoint (`/mcp`), binary uploads, Brand Kits/Presets, Piper voices, and media files.
-pub layer SakueiApp(data_dir: str): http.App needs {
+pub layer SakueiApp(data_dir: str, ff_ok: bool, ff_ver: str, espeak_ok: bool): http.App needs {
     sql.Db,
     sql.sqlite.Sqlite,
     std.sys.Fs,
@@ -1674,7 +1671,7 @@ pub layer SakueiApp(data_dir: str): http.App needs {
             1u32 => http.Response.text(200u16, sakuei.ui.STUDIO_HTML.clone()).with_content_type("text/html; charset=utf-8")
             2u32 => http.Response.text(200u16, PWA_MANIFEST_JSON.clone()).with_content_type("application/manifest+json; charset=utf-8")
             3u32 => http.Response.text(200u16, SAKUEI_ICON_SVG.clone()).with_content_type("image/svg+xml; charset=utf-8")
-            4u32 => handle_health(data_dir)
+            4u32 => handle_health(data_dir, ff_ok, ff_ver, espeak_ok)
             5u32 => http.Response.json(200u16, sakuei.pipelines.load_pipelines(data_dir))
             6u32 => handle_validate_yaml(req)
             7u32 => http.Response.json(200u16, sakuei.providers.MediaProvider.list_providers())
