@@ -434,7 +434,9 @@ private fun PreviewCard(state: SakueiUiState, holder: SakueiStateHolder) {
 
     Card(
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF0A0F18)),
+        colors = CardDefaults.cardColors(
+            containerColor = if (shot != null) Color(0xFF0A0F18) else Color(0xFF10141C)
+        ),
         border = BorderStroke(1.dp, SakueiColors.Outline),
         modifier = Modifier
             .fillMaxWidth()
@@ -489,23 +491,25 @@ private fun PreviewCard(state: SakueiUiState, holder: SakueiStateHolder) {
                 }
             }
 
-            // Center Play/Pause circle
-            Box(
-                modifier = Modifier
-                    .size(54.dp)
-                    .align(Alignment.Center)
-                    .clip(CircleShape)
-                    .background(Color(0x990D131D))
-                    .border(1.dp, Color(0x88FFFFFF), CircleShape)
-                    .clickable { holder.togglePlay() },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    contentDescription = "Play/Pause",
-                    tint = Color.White,
-                    modifier = Modifier.size(30.dp)
-                )
+            // Center Play/Pause circle (only when a shot is loaded)
+            if (shot != null) {
+                Box(
+                    modifier = Modifier
+                        .size(54.dp)
+                        .align(Alignment.Center)
+                        .clip(CircleShape)
+                        .background(Color(0x990D131D))
+                        .border(1.dp, Color(0x88FFFFFF), CircleShape)
+                        .clickable { holder.togglePlay() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = "Play/Pause",
+                        tint = Color.White,
+                        modifier = Modifier.size(30.dp)
+                    )
+                }
             }
 
             // Bottom seek bar
