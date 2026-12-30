@@ -1537,6 +1537,7 @@ priv fn probe_cli_tool(bin: str) -> bool needs { std.sys.Process } {
     }
 }
 
+@derive(Copy)
 pub struct CoreToolProbes {
     pub ffmpeg: bool
     pub espeak: bool
