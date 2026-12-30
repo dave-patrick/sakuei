@@ -40,10 +40,10 @@ class MainActivityTest {
     @Test
     fun apiClient_parsesHealthBundleAndDirectorJson() {
         val health = SakueiApiClient.parseHealth(
-            """{"ok":true,"app":"Sakuei Studio","version":"0.9.3","ffmpeg_available":true,"espeak_available":false,"mcp_policy_mode":"auto"}"""
+            """{"ok":true,"app":"Sakuei Studio","version":"0.10.0","ffmpeg_available":true,"espeak_available":false,"mcp_policy_mode":"auto"}"""
         )
         assertTrue(health.ok)
-        assertEquals("0.9.3", health.version)
+        assertEquals("0.10.0", health.version)
         assertTrue(health.ffmpegAvailable)
         assertFalse(health.espeakAvailable)
 

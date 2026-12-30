@@ -332,7 +332,7 @@ pub const STUDIO_HTML: str = r####"<!doctype html>
 <body>
 
 <header class="topbar">
-  <div class="brand"><span class="brand-dot"></span> SAKUEI <span id="appVersion" style="font-family:var(--mono); font-size:10px; font-weight:500; color:var(--muted); background:var(--panel-2); border:1px solid var(--border); padding:2px 6px; border-radius:999px;">v0.9.3</span></div>
+  <div class="brand"><span class="brand-dot"></span> SAKUEI <span id="appVersion" style="font-family:var(--mono); font-size:10px; font-weight:500; color:var(--muted); background:var(--panel-2); border:1px solid var(--border); padding:2px 6px; border-radius:999px;">v0.10.0</span></div>
   <select class="proj-select" id="projSelect"></select>
   <button class="btn" id="btnNewProject">+ New</button>
   <button class="btn ghost" id="btnSaveTemplate" title="Save this video's style, pacing, transitions &amp; resolution as a reusable template">Save Template</button>

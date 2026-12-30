@@ -34,7 +34,7 @@ enum class SakueiTab(val label: String) {
 
 data class SakueiUiState(
     val serverUrl: String = "",
-    val version: String = "0.9.3",
+    val version: String = "0.10.0",
     val isConnected: Boolean = false,
     val isLoading: Boolean = false,
     val activeTab: SakueiTab = SakueiTab.Shots,

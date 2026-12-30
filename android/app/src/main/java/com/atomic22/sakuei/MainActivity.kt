@@ -27,7 +27,7 @@ import com.atomic22.sakuei.ui.theme.SakueiTheme
 import java.io.File
 
 /**
- * Native Jetpack Compose (Material 3 Dark) Android companion app for Sakuei Studio (v0.9.3).
+ * Native Jetpack Compose (Material 3 Dark) Android companion app for Sakuei Studio (v0.10.0).
  * Connects directly to the Sakuei REST API over LAN (with NSD/mDNS auto-discovery) or Tailscale.
  */
 class MainActivity : AppCompatActivity() {
