@@ -1537,20 +1537,18 @@ priv fn probe_cli_tool(bin: str) -> bool needs { std.sys.Process } {
     }
 }
 
-priv fn handle_local_models() -> http.Response needs { std.sys.Process } {
-    let ff = probe_cli_tool("ffmpeg")
-    let es = probe_cli_tool("espeak-ng")
+pub fn probe_local_models_json(ff_ok: bool, espeak_ok: bool) -> str needs { std.sys.Process } {
     let pi = probe_cli_tool("piper")
     let wh = probe_cli_tool("whisper")
     let ol = probe_cli_tool("ollama")
     let list: Vec<sakuei.model.LocalModelStatus> = [
-        sakuei.model.LocalModelStatus { id: "ffmpeg", name: "FFmpeg", kind: "render", available: ff, detail: if ff { "Installed on PATH" } else { "Missing" } },
-        sakuei.model.LocalModelStatus { id: "espeak-ng", name: "eSpeak NG", kind: "tts", available: es, detail: if es { "Offline TTS ready" } else { "Not found" } },
+        sakuei.model.LocalModelStatus { id: "ffmpeg", name: "FFmpeg", kind: "render", available: ff_ok, detail: if ff_ok { "Installed on PATH" } else { "Missing" } },
+        sakuei.model.LocalModelStatus { id: "espeak-ng", name: "eSpeak NG", kind: "tts", available: espeak_ok, detail: if espeak_ok { "Offline TTS ready" } else { "Not found" } },
         sakuei.model.LocalModelStatus { id: "piper", name: "Piper Neural TTS", kind: "tts", available: pi, detail: if pi { "Neural voice engine ready" } else { "Optional binary" } },
         sakuei.model.LocalModelStatus { id: "whisper", name: "Whisper STT", kind: "transcript", available: wh, detail: if wh { "Offline transcription ready" } else { "Optional local install" } },
         sakuei.model.LocalModelStatus { id: "ollama", name: "Ollama Local LLM", kind: "llm", available: ol, detail: if ol { "Local CLI detected" } else { "Optional local LLM" } },
     ]
-    http.Response.json(200u16, list)
+    std.json.encode(list)
 }
 
 priv fn handle_jobs_list(data_dir: str) -> http.Response needs { sql.Db, std.sys.Fs } {
@@ -1574,7 +1572,7 @@ priv fn handle_jobs_list(data_dir: str) -> http.Response needs { sql.Db, std.sys
 
 /// Main HTTP application layer serving Sakuei Studio (Desktop, Android PWA, Web),
 /// JSON REST API, MCP HTTP endpoint (`/mcp`), binary uploads, Brand Kits/Presets, Piper voices, and media files.
-pub layer SakueiApp(data_dir: str, ff_ok: bool, ff_ver: str, espeak_ok: bool): http.App needs {
+pub layer SakueiApp(data_dir: str, ff_ok: bool, ff_ver: str, espeak_ok: bool, local_models_json: str): http.App needs {
     sql.Db,
     sql.sqlite.Sqlite,
     std.sys.Fs,
@@ -1926,7 +1924,7 @@ pub layer SakueiApp(data_dir: str, ff_ok: bool, ff_ver: str, espeak_ok: bool): h
             74u32 => handle_transcript_get(req)
             75u32 => handle_transcript_edit(req)
             76u32 => handle_trim_silence(req, data_dir)
-            77u32 => handle_local_models()
+            77u32 => http.Response.text(200u16, local_models_json.clone()).with_content_type("application/json; charset=utf-8")
             78u32 => handle_jobs_list(data_dir),
             _ => http.Response.json(404u16, sakuei.model.ErrorResp { error: "Not found" })
         }

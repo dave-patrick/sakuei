@@ -346,7 +346,7 @@ test "HTTP API end-to-end over loopback without sockets (PWA, MCP, Brand Kit, Sc
         sakuei.providers.MediaProvider.Mock,
         sakuei.tts.VoiceProvider.Mock,
         sakuei.stock.StockProvider.Mock,
-        sakuei.server.SakueiApp("/memdata", false, "", false),
+        sakuei.server.SakueiApp("/memdata", false, "", false, "[]"),
     } {
         sakuei.store.init_schema()?
 
@@ -945,7 +945,7 @@ test "v0.5.0 HTTP endpoints: /api/network/info, SSE render-progress stream, and 
         sakuei.providers.MediaProvider.Mock,
         sakuei.tts.VoiceProvider.Mock,
         sakuei.stock.StockProvider.Mock,
-        sakuei.server.SakueiApp("/memdata", false, "", false),
+        sakuei.server.SakueiApp("/memdata", false, "", false, "[]"),
     } {
         sakuei.store.init_schema()?
         let net_res = http.call(.Get, "/api/network/info")
